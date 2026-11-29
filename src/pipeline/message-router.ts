@@ -35,6 +35,8 @@ export interface MessageRouterOptions {
   sendGuidePdfHandler?: (chatId: string, transport: IMessagingTransport) => Promise<boolean>;
   publicBaseUrl?: string;
   viewsHub?: ViewsHubService;
+  /** Optional multi-message burst debounce window (ms). Auto-enabled (~2300ms) on live WhatsApp transports. */
+  burstWindowMs?: number;
 }
 
 export class MessageRouter {
@@ -58,6 +60,18 @@ export class MessageRouter {
   private groupVcfCooldown: Map<string, { sentAt: number; joinsSince: number }> = new Map();
   private tenantId: string;
   private isOwnerTenant: boolean;
+  private burstWindowMsOverride?: number;
+  private messageBurstBuffers: Map<
+    string,
+    {
+      messages: IncomingMessage[];
+      resolvers: Array<(res: { handled: boolean; reason?: string }) => void>;
+      rejecters: Array<(err: any) => void>;
+      timer: NodeJS.Timeout | null;
+      startedAt: number;
+      transport: IMessagingTransport;
+    }
+  > = new Map();
 
   constructor(
     engine: StudentAdvisorEngine,
@@ -88,6 +102,7 @@ export class MessageRouter {
     ).replace(/\/+$/, '');
     this.tenantId = options?.tenantId || 'owner';
     this.isOwnerTenant = this.tenantId === 'owner';
+    this.burstWindowMsOverride = options?.burstWindowMs;
     if (options?.viewsHub) {
       this.viewsHub = options.viewsHub;
     } else if (this.isOwnerTenant && memory instanceof SQLiteStudentMemory) {
@@ -521,11 +536,34 @@ SHURUUCDA DUGSIIYA:
     return out.length > MAX ? out.slice(0, MAX) + '…' : out;
   }
 
-  public async handleIncomingMessage(
+  private resolveBurstWindowMs(transport: IMessagingTransport): number {
+    if (this.burstWindowMsOverride !== undefined) {
+      return Math.max(0, this.burstWindowMsOverride);
+    }
+    const tName = String(transport?.name || '').toLowerCase();
+    if (tName.includes('baileys') || tName.includes('whatsapp') || tName.includes('webhook')) {
+      const envVal = Number(process.env.WHATSAPP_BURST_MS ?? 2300);
+      return Number.isFinite(envVal) && envVal >= 0 ? envVal : 2300;
+    }
+    return 0;
+  }
+
+  private isBatchableConversationMessage(message: IncomingMessage): boolean {
+    if (message.isFromMe) return false;
+    if ((message as any).media) return false;
+    if (message.isStoryReply || message.quotedMessageId) return false;
+    const text = (message.content || '').trim();
+    if (!text || text.length > 400) return false;
+    if (/^[!./#@]/.test(text)) return false;
+    if (/^(?:views|vcf|status\s*views)$/i.test(text)) return false;
+    return true;
+  }
+
+  private enqueueChatTask(
+    queueKey: string,
     message: IncomingMessage,
     transport: IMessagingTransport
   ): Promise<{ handled: boolean; reason?: string }> {
-    const queueKey = message.chatId || message.senderId;
     const previousPromise = this.chatQueues.get(queueKey) || Promise.resolve();
 
     const task = previousPromise
@@ -545,6 +583,104 @@ SHURUUCDA DUGSIIYA:
     });
 
     return task;
+  }
+
+  private flushBurst(burstKey: string): void {
+    const burst = this.messageBurstBuffers.get(burstKey);
+    if (!burst) return;
+    if (burst.timer) {
+      clearTimeout(burst.timer);
+      burst.timer = null;
+    }
+    this.messageBurstBuffers.delete(burstKey);
+
+    const msgs = burst.messages;
+    if (msgs.length === 0) return;
+
+    const latest = msgs[msgs.length - 1];
+    // Deduplicate earlier merged message IDs cleanly while keeping `latest.id` fresh for processMessageInternal
+    for (let i = 0; i < msgs.length - 1; i++) {
+      this.deduplicator.isDuplicate(msgs[i].id);
+    }
+
+    const mergedMessage: IncomingMessage =
+      msgs.length === 1
+        ? latest
+        : {
+            ...latest,
+            content: msgs
+              .map((m) => (m.content || '').trim())
+              .filter(Boolean)
+              .join('\n'),
+          };
+
+    if (msgs.length > 1) {
+      console.log(`💬 [BurstBatch] Combined ${msgs.length} rapid messages from ${latest.senderName || latest.senderId} into 1 natural reply.`);
+    }
+
+    const queueKey = mergedMessage.chatId || mergedMessage.senderId;
+    this.enqueueChatTask(queueKey, mergedMessage, burst.transport)
+      .then((result) => {
+        for (let i = 0; i < burst.resolvers.length; i++) {
+          if (i === burst.resolvers.length - 1) {
+            burst.resolvers[i](result);
+          } else {
+            burst.resolvers[i]({ handled: true, reason: 'Merged into multi-message burst' });
+          }
+        }
+      })
+      .catch((err) => {
+        for (const rej of burst.rejecters) {
+          rej(err);
+        }
+      });
+  }
+
+  public async handleIncomingMessage(
+    message: IncomingMessage,
+    transport: IMessagingTransport
+  ): Promise<{ handled: boolean; reason?: string }> {
+    const queueKey = message.chatId || message.senderId;
+    const burstKey = `${queueKey}::${message.senderId}`;
+    const burstWindowMs = this.resolveBurstWindowMs(transport);
+
+    if (burstWindowMs > 0 && this.isBatchableConversationMessage(message)) {
+      return new Promise<{ handled: boolean; reason?: string }>((resolve, reject) => {
+        const now = Date.now();
+        let burst = this.messageBurstBuffers.get(burstKey);
+        if (!burst) {
+          burst = {
+            messages: [],
+            resolvers: [],
+            rejecters: [],
+            timer: null,
+            startedAt: now,
+            transport,
+          };
+          this.messageBurstBuffers.set(burstKey, burst);
+        }
+        burst.messages.push(message);
+        burst.resolvers.push(resolve);
+        burst.rejecters.push(reject);
+        burst.transport = transport;
+
+        if (burst.timer) {
+          clearTimeout(burst.timer);
+          burst.timer = null;
+        }
+        const maxWaitMs = Math.max(burstWindowMs * 3, 6500);
+        const remaining = maxWaitMs - (now - burst.startedAt);
+        const delay = remaining <= 120 ? 0 : Math.min(burstWindowMs, remaining);
+        burst.timer = setTimeout(() => this.flushBurst(burstKey), delay);
+      });
+    }
+
+    // If a command or media arrives while a text burst is waiting, flush that burst first to preserve order
+    if (this.messageBurstBuffers.has(burstKey)) {
+      this.flushBurst(burstKey);
+    }
+
+    return this.enqueueChatTask(queueKey, message, transport);
   }
 
   private async processMessageInternal(

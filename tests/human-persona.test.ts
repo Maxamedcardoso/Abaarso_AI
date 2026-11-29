@@ -93,6 +93,56 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
   assert(polishSomaliReply('Adigichi sidee tahay?').includes('Adiguna'), 'Polish fixes Adigichi → Adiguna');
   assert(!polishSomaliReply('Maxaan kugu caawin karaa maanta? Haye walaal.').startsWith('Maxaan kugu'), 'Polish strips robotic opener');
 
+  // 7. Casual Somali texting slang & emoji-only messages must NEVER be misclassified as gibberish!
+  const { IntentClassifier } = await import('../src/advisor/intent-classifier.js');
+  for (const casual of ['kk', 'kkkk', 'wll', 'wlhi', 'sxp', 'hye', 'hmm', 'mcn', '😂', '❤️', '🔥👍']) {
+    assert(!IntentClassifier.isGibberish(casual), `Casual WhatsApp message "${casual}" is NOT flagged as gibberish`);
+  }
+  assert(IntentClassifier.isGibberish('asdfgh'), 'True keyboard smash "asdfgh" is still caught as gibberish');
+  assert(IntentClassifier.isGibberish('????'), 'Punctuation-only "????" is still caught as gibberish');
+
+  // 8. All 3 Roles (Personal, Business/Ganacsi, Education/Waxbarasho) are 100% natural, lean & honest
+  const pPers = PromptBuilder.buildSystemInstruction({ detectedLanguage: 'so', roleCategory: 'personal', ownerDisplayName: 'Maxamed' });
+  const pBiz = PromptBuilder.buildSystemInstruction({ detectedLanguage: 'so', roleCategory: 'business', ownerDisplayName: 'Hargeysa Shop' });
+  const pEdu = PromptBuilder.buildSystemInstruction({ detectedLanguage: 'so', roleCategory: 'education', ownerDisplayName: 'Abaarso Academy' });
+  assert(pPers.length < 16000, `Lean personal prompt avoids 54KB token bloat (actual=${pPers.length} chars)`);
+  assert(pPers.includes('HONESTY ABOUT AI') && pPers.includes('MULTI-MESSAGE BURSTS'), 'Personal prompt enforces casual WhatsApp style, honesty about AI, and multi-message batching');
+  assert(pBiz.includes('BUSINESS SALES') && pBiz.includes('100% HUMAN STYLE') && pBiz.includes('<!-- lead: order'), 'Business role uses human WhatsApp shopkeeper tone + lead capture');
+  assert(pEdu.includes('EDUCATION') && pEdu.includes('100% HUMAN STYLE') && pEdu.includes('<!-- lead: student_inquiry'), 'Education role uses human WhatsApp mentor tone + lead capture');
+
+  // 9. Multi-Message Burst Combiner: 2+ rapid consecutive WhatsApp messages combine into ONE natural reply!
+  const { MessageRouter } = await import('../src/pipeline/message-router.js');
+  const { config } = await import('../src/config/env.js');
+  const seenInputs: string[] = [];
+  const sentReplies: string[] = [];
+  const mockEngine: any = {
+    processMessage: async (inp: any) => {
+      seenInputs.push(inp.content);
+      return { replyText: 'Haye wll qiimuhu waa $15, xaafaddee joogtaa?', studentId: 's1', intent: 'general', language: 'so', latencyMs: 5 };
+    },
+  };
+  const mockTransport: any = {
+    name: 'whatsapp-baileys',
+    isConnected: true,
+    sendMessage: async (_chatId: string, text: string) => {
+      sentReplies.push(text);
+      return true;
+    },
+  };
+  const burstRouter = new MessageRouter(mockEngine, config, undefined, undefined, undefined, { burstWindowMs: 90 });
+  const p1 = burstRouter.handleIncomingMessage(
+    { id: 'burst_1', senderId: '252634111222', chatId: '252634111222@s.whatsapp.net', isGroup: false, content: 'wll', rawTimestamp: Date.now(), senderName: 'Cali' },
+    mockTransport
+  );
+  await new Promise((r) => setTimeout(r, 30));
+  const p2 = burstRouter.handleIncomingMessage(
+    { id: 'burst_2', senderId: '252634111222', chatId: '252634111222@s.whatsapp.net', isGroup: false, content: 'saacaddii madowayd qiimaheedu waa imisa?', rawTimestamp: Date.now(), senderName: 'Cali' },
+    mockTransport
+  );
+  await Promise.all([p1, p2]);
+  assert(seenInputs.length === 1 && seenInputs[0].includes('wll') && seenInputs[0].includes('qiimaheedu waa imisa?'), 'Two rapid consecutive messages are combined into ONE single AI turn');
+  assert(sentReplies.length === 1, `Bot sends exactly 1 unified reply instead of 2 separate replies (got ${sentReplies.length})`);
+
   console.log('----------------------------------------');
   console.log(`Suite Summary: ${passed} Passed, ${failed} Failed`);
   console.log('----------------------------------------\n');

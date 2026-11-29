@@ -142,13 +142,14 @@ export class StudentAdvisorEngine {
     if (intentResult.intent === 'gibberish' && !media) {
       const gibberishReplies = lang === 'en'
         ? [
-            "Hi there! Did you want to ask me something? Please type your question clearly and I'll be happy to help! 😊",
-            "Hello! I am here and listening. Please type what you need clearly! ✨",
+            "Haha did your hand slip? 😂",
+            "Wait what did you mean?",
+            "Huh? Type that again haha",
           ]
         : [
-            "Haa walaal, wax ma i weydiinaysaa? Fariintaada si fiican iigu soo qor waan kula socdaaye! 😊",
-            "Haa sxb, waan ku maqlayaaye maxaad doonaysay? Fariinta si fiican iigu soo qor! ✨",
-            "Waan kula socdaa walaal! Wixii su'aal ama caawimaad ah ee aad u baahan tahay si cad iigu soo qor 😊",
+            "Haha ma gacanta baa kaa dhacday wll? 😂",
+            "Haye wll? Bal dib u qor",
+            "Waar maxaad qortay haha 😂",
           ];
       const reply = gibberishReplies[Math.floor(Math.random() * gibberishReplies.length)];
 
@@ -377,27 +378,40 @@ export class StudentAdvisorEngine {
       content: m.content,
     }));
 
-    // 7. Handle pure greeting intent — with warm onboarding for first-time users
+    // 7. Handle pure greeting intent — natural, short everyday WhatsApp replies (varied, zero promo pitch)
     if (intentResult.intent === 'greeting') {
       const clean = content.toLowerCase().trim();
-      const isFirstTime = student.totalMessagesCount <= 1;
+      const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
       let greetingReply: string;
 
       if (/^(s[\s.]*c[\s.]*w|scw|sallallahu\s*calayhi\s*wasallam|calayhi\s*salaatu\s*wasalaam|nnkh)/i.test(clean)) {
-        greetingReply = 'Sallallaahu Calayhi Wasallam 🌿 (SCW ﷺ)';
+        greetingReply = 'Sallallaahu Calayhi Wasallam ﷺ';
       } else if (/^(hello|hi|hey|how\s+are\s+you|good\s+(morning|afternoon|evening)|wassup|whats\s*up|howdy)/i.test(clean)) {
-        greetingReply = isFirstTime
-          ? 'Hi! Welcome to *CARDOSO AI*! 🌟 I am your smart personal companion — feel free to ask me anything, send voice notes, photos, or ask me to generate images. How are you? 😊'
-          : 'Hi! How are you? 😊';
+        greetingReply = pick([
+          "Hey, what's up?",
+          "Hi! How's it going?",
+          "Yo, all good?",
+          "Hey there, what's new?",
+        ]);
       } else if (/^(asc|assalamu|assalaamu|salaam|salaan)/i.test(clean)) {
-        greetingReply = isFirstTime
-          ? 'Wcs! Waan fiicanahay, ku soo dhawow *CARDOSO AI*! 🌟 Waxaan ahay saaxiibkaaga caqliga badan — i weydii wax kasta, iigu soo dir codadka/sawirrada, ama iga codso inaan sawir kuu sameeyo. Adiguna sidee tahay? 😊'
-          : 'Wcs! Waan fiicanahay. Adiguna? 😊';
+        greetingReply = pick([
+          'Wcs wll, see tahay?',
+          'Wa Calaykum Salaam, nabad miyaa?',
+          'Wcs! Xaggaaga maxaa cusub?',
+          'Wa Calaykum Salaam wll',
+        ]);
       } else if (/^(iska\s*warr?an|iskawarr?an)/i.test(clean)) {
-        greetingReply = 'Waa nabad, adiguna sidee tahay? 😊';
+        greetingReply = pick([
+          'Waa nabad wll, xaggaaga?',
+          'Alx waa fiicanahay, adna?',
+          'Nabad iyo khayr wll',
+        ]);
       } else {
-        // iwaran, see tahay, maxaa cusub, nabad, etc.
-        greetingReply = 'Waan fiicanahay, mahadsanid. Adiguna? 😊';
+        greetingReply = pick([
+          'Fiican wlhi, adna?',
+          'Alx waa nabad wll',
+          'Waan fiicanahay, maxaa cusub?',
+        ]);
       }
 
       return {
@@ -409,53 +423,51 @@ export class StudentAdvisorEngine {
       };
     }
 
-    // 7.5. Handle Creator / Author inquiry — reply in the SAME language the user asked
+    // 7.5. Handle Creator / Author inquiry — natural & concise WhatsApp reply in user's language
     if (intentResult.intent === 'creator') {
-      // Somali & English: fast hardcoded polished answers
       if (lang === 'so') {
         const isLocationQuery = /(halkee|meelkee|halkuu|xaggee|xagguu)/i.test(content);
         const creatorReply = isLocationQuery
-          ? `📍 *Goobta Uu Joogo Qofka I Sameeyay*\n\n*Maxamed Daahir* wuxuu joogaa oo uu ku nool yahay magaalada qadiimiga ah ee *Berbera*, gaar ahaan *Xaafadda Jamalaaye*! 🌊📍`
-          : `🌟 *QOFKA KA DAMBEEYA CARDOSO AI*\n\nCARDOSO AI waxaa hindisay, naqshadeeyay, isla markaana horumariyay *Maxamed Daahir*, oo ah Software Engineer haysta shahaadada *Bachelor's Degree in Computer Science*, kana tirsanaa *Faculty of Software Engineering* ee Jaamacadda Abaarso Tech University, halkaas oo uu ku qalin-jabiyay sharaf (Honors). 🎓🏆\n\nWaa hal-abuur leh aragti fog, dadaal iyo jacayl uu u qabo teknoolojiyadda. Wuxuu ku nool yahay magaalada *Berbera (Xaafadda Jamalaaye)*.\n\n*Maxamed Daahir — aqoon, hal-abuur iyo himilo teknoolojiyadeed oo mustaqbalka wax ka beddeli karta.* 🚀`;
+          ? `Maxamed Daahir wuxuu joogaa Berbera, gaar ahaan Xaafadda Jamalaaye wll.`
+          : `Waxaa i sameeyay Maxamed Daahir wll — waa Software Engineer ka qalin-jabiyay Abaarso Tech University (Honors, Computer Science), wuxuuna deggan yahay Berbera (Xaafadda Jamalaaye).`;
         return { replyText: creatorReply, studentId: student.studentId, intent: 'creator', language: 'so', latencyMs: Date.now() - startTime };
       }
       if (lang === 'en') {
         const isLocationQuery = /(where\s+(does|is)|located|live)/i.test(content);
         const creatorReply = isLocationQuery
-          ? `📍 *Creator's Location*\n\n*Mohamed Dahir* is based and lives in the historic coastal city of *Berbera*, specifically in the *Jamalaaye neighborhood*! 🌊🏢`
-          : `🌟 *MEET THE CREATOR OF CARDOSO AI*\n\nCARDOSO AI was envisioned, designed, and developed by *Mohamed Dahir*, a Software Engineer holding a *Bachelor's Degree in Computer Science* from Abaarso Tech University, where he studied in the *Faculty of Software Engineering and graduated with Honors*. 🎓🏆\n\nHe is an ambitious technology innovator driven by creativity, dedication, and a passion for building intelligent solutions. He resides in *Berbera (Jamalaaye neighborhood)*.\n\n*Mohamed Dahir — combining knowledge, innovation, and vision to create technology that makes a difference.* 🚀`;
+          ? `Mohamed Dahir lives in Berbera, in the Jamalaaye neighborhood.`
+          : `I was built by Mohamed Dahir — a Software Engineer who graduated with Honors in Computer Science from Abaarso Tech University, based in Berbera (Jamalaaye).`;
         return { replyText: creatorReply, studentId: student.studentId, intent: 'creator', language: 'en', latencyMs: Date.now() - startTime };
       }
       if (lang === 'ar') {
         const isLocationQuery = /(أين|فين|مكان|يسكن|يقيم|يعيش)/i.test(content);
         const creatorReply = isLocationQuery
-          ? `📍 *موقع المبدع*\n\n*محمد داهر (Maxamed Daahir)* يقيم ويسكن في مدينة *بربرة* الساحلية التاريخية، تحديداً في *حي جمالية*! 🌊📍`
-          : `🌟 *مُنشئ CARDOSO AI*\n\nCARDOSO AI صمّمه وطوّره *محمد داهر (Maxamed Daahir)*، مهندس برمجيات حاصل على درجة البكالوريوس في علوم الحاسوب من جامعة *Abaarso Tech University*، من كلية هندسة البرمجيات، وتخرّج بمرتبة الشرف. 🎓🏆\n\nيمتلك رؤية تقنية طموحة، ويسعى لجعل الذكاء الاصطناعي والتقنية في متناول الجميع. يقيم في مدينة *بربرة (حي جمالية)*. 🌊📍\n\n*محمد داهر — يجمع بين المعرفة والابتكار والرؤية لصناعة مستقبل مختلف.* 🚀`;
+          ? `محمد داهر يعيش في مدينة بربرة، في حي جمالية.`
+          : `صمّمني محمد داهر، مهندس برمجيات تخرّج بمرتبة الشرف في علوم الحاسوب من جامعة Abaarso Tech University، ويعيش في بربرة (حي جمالية).`;
         return { replyText: creatorReply, studentId: student.studentId, intent: 'creator', language: 'ar', latencyMs: Date.now() - startTime };
       }
-      // French, Turkish, or any other language — Gemini translates from the system prompt
       const creatorSys = PromptBuilder.buildSystemInstruction({ detectedLanguage: lang, isGroupChat: isGroup, emotionResult });
-      const creatorPrompt = `The user wants to know who created CARDOSO AI. Reply warmly in the SAME language the user is using (detected: ${lang}). Include: Mohamed Dahir, Software Engineer, Bachelor's CS with Honors, Abaarso Tech University, Faculty of Software Engineering, lives in Berbera Jamalaaye. Format nicely for WhatsApp with emojis.`;
+      const creatorPrompt = `The user asked who created you. Reply casually and concisely (1-2 natural WhatsApp sentences, no headings) in the user's language (${lang}): Mohamed Dahir, Software Engineer, Computer Science Honors graduate from Abaarso Tech University, lives in Berbera (Jamalaaye).`;
       const aiCreator = await this.ai.generateResponse(creatorPrompt, [], { systemInstruction: creatorSys, studentId: student.studentId });
       return { replyText: aiCreator.text, studentId: student.studentId, intent: 'creator', language: lang, latencyMs: Date.now() - startTime };
     }
 
-    // 7.6. Handle WhatsApp Owner inquiry ("Qofkii WhatsApp-ka lahaa aaway?", "Ninkii lambarka lahaa aaway?")
+    // 7.6. Handle WhatsApp Owner inquiry — relaxed, honest, natural WhatsApp reply
     if (intentResult.intent === 'owner_inquiry') {
       const ownerLabel = this.ownerDisplayName?.trim();
       let ownerReply: string;
       if (lang === 'so') {
         ownerReply = ownerLabel
-          ? `Walaal, hadda aniga ayaa maamulaya oo haya lambarkan, ${ownerLabel} hadda ma joogo (wuu maqan yahay). Ma jirtaa fariin aan u reebo ama wax aan kuu qaban karo? 😊`
-          : `Walaal, hadda aniga ayaa maamulaya oo haya lambarkan, qofkii lambarka lahaa hadda ma joogo (wuu maqan yahay). Ma jirtaa fariin ama wax aan kuu qaban karo oo aan u reebo ama kaa caawiyo? 😊`;
+          ? `Wll ${ownerLabel} hadda wuu mashquulsan yahay, anigaa CARDOSO ah oo fariimaha u qabanaya — ii reeb wixii fariin ah oo aad u waddo.`
+          : `Wll qofkii lambarka lahaa hadda wuu mashquulsan yahay, anigaa CARDOSO ah oo fariinta u qabanaya — ii sheeg wixii aan u gaarsiiyo.`;
       } else if (lang === 'en') {
         ownerReply = ownerLabel
-          ? `Hello! I am currently managing and holding this number; ${ownerLabel} isn't around right now. Is there a message you'd like me to leave for them, or anything I can help you with? 😊`
-          : `Hello! I am currently managing and holding this number; the owner of the number isn't around right now. Is there a message you'd like me to leave for them, or anything I can help you with? 😊`;
+          ? `Hey, ${ownerLabel} is away right now — I'm CARDOSO handling messages for them. Want me to pass along a note?`
+          : `Hey, the owner is busy right now — I'm CARDOSO catching messages for them. Want to leave a note?`;
       } else if (lang === 'ar') {
-        ownerReply = `أهلاً بك! أنا حالياً من يدير ويحمل هذا الرقم، وصاحب الرقم غير متواجد حالياً. هل هناك رسالة تود تركها له أو أي شيء يمكنني مساعدتك به؟ 😊`;
+        ownerReply = `أهلاً، صاحب الرقم مشغول حالياً وأنا CARDOSO أستقبل الرسائل عنه — تقدر تترك له رسالة هنا.`;
       } else {
-        ownerReply = `Hello! I am currently managing and holding this number; the owner of the number isn't around right now. Is there a message or anything I can help you with? 😊`;
+        ownerReply = `Hey, the owner is away right now — I'm CARDOSO catching messages for them. Want to leave a note?`;
       }
       if (this.memory.recordLead && (!this.planGuard || this.planGuard.checkFeature('leads').allowed)) {
         await this.memory.recordLead({
@@ -577,17 +589,15 @@ export class StudentAdvisorEngine {
       customConfig,
     });
 
-    // 10. Enrich prompt with glossary hints, audio comprehension directive, and optional web search context
-    // For Somali/mixed: prefer spelling-normalized text so the model understands informal chat better
-    const promptSource =
-      (lang === 'so' || lang === 'mixed') && langResult.normalizedText
-        ? langResult.normalizedText
-        : content;
+    // 10. Preserve user's raw everyday texting vibe (slang, typos, multi-line bursts) so AI matches their energy naturally!
     let enrichedPrompt = PromptBuilder.enrichUserPrompt(
-      promptSource,
+      content,
       lang,
       customConfig?.knowledgeBase || ''
     );
+    if (content.includes('\n') && content.split('\n').filter((l) => l.trim().length > 0).length >= 2) {
+      enrichedPrompt = `[Note: The user sent these lines together in one quick burst — reply naturally once to the whole thought.]\n${enrichedPrompt}`;
+    }
 
     // Spoken Voice Note Natural & Proportional Guidance:
     if (wantsVoice) {
@@ -642,8 +652,8 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       }
     }
 
-    // 10.5. Check Smart Response Cache (scoped per tenant, instant response)
-    if (!media && ResponseCacheService.isCacheable(content)) {
+    // 10.5. Check Smart Response Cache ONLY for longer factual questions (never reuse verbatim canned lines in casual short chats!)
+    if (!media && content.trim().length >= 36 && ResponseCacheService.isCacheable(content)) {
       const cached = ResponseCacheService.get(content, lang, this.cacheScope);
       if (cached) {
         return {
@@ -708,11 +718,13 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       }
     }
 
-    // 11. Call AI provider (with optional media attachment for voice/image/document)
+    // 11. Call AI provider (lively natural temperature for personal chat, crisp & accurate for business/education)
+    const roleTemperature = this.tenantCategory === 'business' ? 0.65 : this.tenantCategory === 'education' ? 0.72 : 0.85;
     const aiResult = await this.ai.generateResponse(enrichedPrompt, aiHistory, {
       systemInstruction,
       studentId: student.studentId,
-      maxOutputTokens: wantsVoice ? 2000 : 1000,
+      temperature: roleTemperature,
+      maxOutputTokens: wantsVoice ? 1800 : 750,
       media: media ? { mimeType: media.mimeType, dataBase64: media.dataBase64 } : undefined,
     });
     if (!aiResult.text.includes('Zero-Cost Safeguard') && !aiResult.text.includes('API key is missing')) {
@@ -778,8 +790,8 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       aiResult.text = polishSomaliReply(aiResult.text);
     }
 
-    // Store successful generic responses in scoped cache for subsequent users
-    if (!media && ResponseCacheService.isCacheable(content) && aiResult.text.length > 15 && !aiResult.text.includes('Error') && aiResult.text !== '[SILENCE]') {
+    // Store only longer factual responses in scoped cache so casual chat never repeats verbatim
+    if (!media && content.trim().length >= 36 && ResponseCacheService.isCacheable(content) && aiResult.text.length > 15 && !aiResult.text.includes('Error') && aiResult.text !== '[SILENCE]') {
       ResponseCacheService.set(content, lang, aiResult.text, undefined, this.cacheScope);
     }
 

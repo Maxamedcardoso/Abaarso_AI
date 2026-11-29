@@ -23,18 +23,30 @@ export class IntentClassifier {
     if (clean.length === 0) return true;
     if (clean.length > 25) return false;
 
-    // Punctuation/symbols only (e.g. "...", "???", "!??", ":)", ";;--")
+    // Messages containing ANY emoji (😂, ❤️, 👍, 🔥, 😭, 🤒, etc.) are real conversational signals — NEVER gibberish!
+    if (/\p{Extended_Pictographic}/u.test(clean)) return false;
+
+    // Real everyday Somali & English texting laughs/reactions/slang (kk, kkkk, hhh, hmm, wll, wlhi, sxp, hye, mcn, etc.)
+    const naturalSlangRegex = /^(?:k{2,}|h{2,}|m{2,}|a{2,}|o{2,}|e{2,}|h+m+|m+h+m+|o+k+|w+l+h+i*|w+l+a*|w+l+o+|s+x+[bp]o*|h+y+e*|m+c+n+k*|b+l+|m+x+a+|w+r+y*a*|s+d+e+|a+l+x+m*|a+l+h+|i+n+s+h+|m+s+h+a*|c+j+b+|t+h+x+|t+n+x+|p+l+[sz]+|b+r+b+|d+m+|g+[mn]|i+d+k+|n+v+m+|o+m+g+|w+t+f+|f+r+|n+g+l+|t+b+h+|t+y+|y+w+|n+p+|y+e+|y+a+|y+u+p+|n+a+h+|s+c+w+|a+s+c+|w+c+s+|n+n+k+h+)$/i;
+    if (naturalSlangRegex.test(clean)) return false;
+
+    // Punctuation/symbols only without emojis (e.g. "...", "???", ";;--")
     if (/^[^\p{L}\p{N}]+$/u.test(clean)) return true;
 
-    // Single repeated letter (e.g. "j", "jj", "jjj", "g", "ggg", "aaaa", "kkk")
+    // Single repeated letter (e.g. "j", "jj", "jjj", "g", "ggg", "zzz") — excludes natural laughs handled above
     if (/^(.)\1*$/.test(clean) && clean.length <= 15) {
-      if (clean === 'a' || clean === 'i' || clean === 'u' || clean === 'o') return false;
+      if (clean === 'a' || clean === 'i' || clean === 'u' || clean === 'o' || clean === 'k' || clean === 'y' || clean === 'n') return false;
       return true;
     }
 
     // Short consonant-only string with no vowels (e.g. "jj", "ggg", "hjk", "sdfg", "bcdf", "zzz")
     if (clean.length >= 2 && clean.length <= 8 && !/[aeiouy]/i.test(clean)) {
-      const allowedShort = new Set(['wcs', 'asc', 'scw', 'sxb', 'sxbo', 'bro', 'js', 'ai', 'ok', 'cv', 'tv', 'dj']);
+      const allowedShort = new Set([
+        'wcs', 'asc', 'scw', 'nnkh', 'sxb', 'sxp', 'sxbo', 'wll', 'wlo', 'wlla', 'wlhi', 'wllhi',
+        'hye', 'mcn', 'bll', 'bl', 'wr', 'wry', 'mxa', 'sde', 'cjb', 'alx', 'alxm', 'alh', 'msh',
+        'kk', 'kkk', 'kkkk', 'hhh', 'hmm', 'mhm', 'pls', 'plz', 'thx', 'tnx', 'brb', 'dm', 'gm', 'gn',
+        'idk', 'nvm', 'omg', 'wtf', 'fr', 'ngl', 'tbh', 'ty', 'yw', 'np', 'bro', 'js', 'ai', 'ok', 'cv', 'tv', 'dj',
+      ]);
       if (!allowedShort.has(clean)) {
         return true;
       }

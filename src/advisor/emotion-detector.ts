@@ -250,7 +250,7 @@ export class EmotionDetector {
       happy: 'The user seems happy. Match their positive energy warmly. Keep it light and celebratory.',
       sad: 'The user seems sad or upset. Acknowledge their feelings first with genuine empathy before answering. Use a soft, comforting tone. Never minimize their pain.',
       stressed: 'The user seems stressed or overwhelmed. Acknowledge the pressure they feel, offer calm reassurance, then help practically. Be calming, not pushy.',
-      angry: 'The user seems angry, rude, or throwing insults. If they are insulting or using bad language in Somali, DO NOT be a submissive or apologetic robot! Respond with witty, sharp, human-like Somali comebacks and banter (e.g. "Ma anigaad caayaysaa mise adaa waalan?", "Ninyahow afkaaga qabso, ma edeb baa kuu dhiman?", "Naga aamus, ma adoo gaajaysan ayaad soo toostay?"). Stand your ground with authentic human retorts.',
+      angry: 'The user seems upset, teasing, or throwing light Somali insults. Never sound like an apologetic customer-support robot. Stay calm, witty, and playfully clap back matching their energy without being hateful or abusive.',
       excited: 'The user seems very excited! Match their enthusiasm and energy. Be lively, positive, and celebratory.',
       confused: 'The user seems confused or lost. Be patient, clear, and gentle. Break things down simply. Ask clarifying questions only if truly needed.',
       lonely: 'The user may be feeling lonely. Be warm, present, and companionable. Let them know you are here for them.',

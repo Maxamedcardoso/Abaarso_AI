@@ -148,8 +148,8 @@ export class GeminiProvider implements IAIProvider {
                 model: currentModelName,
                 systemInstruction,
                 generationConfig: {
-                  temperature: options.temperature ?? 0.7,
-                  maxOutputTokens: options.maxOutputTokens ?? 1000,
+                  temperature: options.temperature ?? 0.85,
+                  maxOutputTokens: options.maxOutputTokens ?? 800,
                   ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
                 },
               });
@@ -252,7 +252,7 @@ export class GeminiProvider implements IAIProvider {
     const isRateLimit = lastError?.status === 429 || (lastError?.message && lastError.message.includes('429'));
     if (isRateLimit) {
       return {
-        text: 'Walaal, xilligan server-ka AI ayaa mashquul ah maadaama fariimo badan soo gaadheen. Fadlan ilbiriqsiyo yar kadib dib iigu soo qor waan kula socdaaye! 😊',
+        text: 'Sug yar wll, fariimo badan baa hadda isku soo dhacay — ilbiriqsi yar kadib dib iigu soo qor.',
         provider: 'gemini',
         modelUsed: this.modelName,
         latencyMs: Date.now() - startTime,
@@ -262,14 +262,14 @@ export class GeminiProvider implements IAIProvider {
     const isHighDemand = lastError?.status === 503 || (lastError?.message && (lastError.message.includes('503') || lastError.message.includes('high demand') || lastError.message.includes('Service Unavailable')));
     if (isHighDemand) {
       return {
-        text: 'Waan ka xumahay walaal, server-ka Gemini AI ayaa hadda aad u mashquulsan. Fadlan wax yar kadib dib ii weydii! 😊',
+        text: 'Khadku yara mashquul buu noqday wll, hal daqiiqo kadib mar kale soo tuur.',
         provider: 'gemini',
         modelUsed: this.modelName,
         latencyMs: Date.now() - startTime,
       };
     }
 
-    const gracefulFallback = "Walaal, hadda xiriirka wuu yara mashquulsan yahay, fadlan daqiiqad yar kadib codka mar kale ii soo duub ama fariin ii soo qor! 😊";
+    const gracefulFallback = 'Yara hakad baa dhacay wll, bal mar kale ii soo qor.';
 
     return {
       text: gracefulFallback,
