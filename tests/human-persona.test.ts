@@ -51,7 +51,7 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
   assert(genderMaleCue === 'male', 'Detects male gender from self-identification "nin baan ahay"');
 
   // 3.5. Instant Islamic/Somali greeting & Saliga Nabiga (SCW vs WCS)
-  const { detectInstantGreetingReply } = await import('../src/advisor/somali-dictionary.ts');
+  const { detectInstantGreetingReply } = await import('../src/advisor/somali-dictionary.js');
   const scwReply = detectInstantGreetingReply('scw');
   assert(scwReply !== null && (scwReply.toLowerCase().includes('sallallaahu calayhi wasallam') || scwReply.includes('SCW')), 'Replies with Saliga Nabiga to "scw" (NOT wcs)');
 
@@ -87,7 +87,7 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
   assert(somaliInstruction.includes('FEW-SHOT TUSAALOOYIN'), 'Somali directive includes few-shot natural examples');
 
   // 6. Spelling normalize + polish filter
-  const { normalizeSomaliSpelling, polishSomaliReply } = await import('../src/advisor/somali-dictionary.ts');
+  const { normalizeSomaliSpelling, polishSomaliReply } = await import('../src/advisor/somali-dictionary.js');
   assert(normalizeSomaliSpelling('waxan raba inaan barto').includes('waxaan'), 'Normalizes waxan → waxaan');
   assert(normalizeSomaliSpelling('see tahy').toLowerCase().includes('tahay'), 'Normalizes tahy → tahay');
   assert(polishSomaliReply('Adigichi sidee tahay?').includes('Adiguna'), 'Polish fixes Adigichi → Adiguna');
@@ -131,12 +131,12 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
   };
   const burstRouter = new MessageRouter(mockEngine, config, undefined, undefined, undefined, { burstWindowMs: 90 });
   const p1 = burstRouter.handleIncomingMessage(
-    { id: 'burst_1', senderId: '252634111222', chatId: '252634111222@s.whatsapp.net', isGroup: false, content: 'wll', rawTimestamp: Date.now(), senderName: 'Cali' },
+    { id: 'burst_1', senderId: '252634111222', chatId: '252634111222@s.whatsapp.net', isGroup: false, isMentioned: false, content: 'wll', rawTimestamp: Date.now(), senderName: 'Cali' },
     mockTransport
   );
   await new Promise((r) => setTimeout(r, 30));
   const p2 = burstRouter.handleIncomingMessage(
-    { id: 'burst_2', senderId: '252634111222', chatId: '252634111222@s.whatsapp.net', isGroup: false, content: 'saacaddii madowayd qiimaheedu waa imisa?', rawTimestamp: Date.now(), senderName: 'Cali' },
+    { id: 'burst_2', senderId: '252634111222', chatId: '252634111222@s.whatsapp.net', isGroup: false, isMentioned: false, content: 'saacaddii madowayd qiimaheedu waa imisa?', rawTimestamp: Date.now(), senderName: 'Cali' },
     mockTransport
   );
   await Promise.all([p1, p2]);
