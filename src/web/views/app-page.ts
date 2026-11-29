@@ -2574,6 +2574,9 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
         if (!res.ok || data.status !== 'ok') {
           throw new Error(data.message || 'Jawaab lama helin');
         }
+        if (data.silent || !data.reply || data.reply === '[SILENCE]') {
+          return;
+        }
         const aiMsg = {
           role: 'model',
           content: data.reply || '...',

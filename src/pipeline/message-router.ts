@@ -17,6 +17,11 @@ import { codeRunnerService } from '../services/code-runner.service.js';
 import { errorLogService, formatClock, formatDuration } from '../services/error-log.service.js';
 import { ViewsHubError, ViewsHubService, normalizeViewsPhone } from '../services/views-hub.service.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
+import {
+  BotPingPongGuard,
+  checkBotPeerIncoming,
+  stripCardosoPeerMark,
+} from './bot-peer-guard.js';
 
 export interface MessageRouterOptions {
   /** Tenant id (used to scope `!info` error output for subscribers). Defaults to 'owner'. */
@@ -37,6 +42,8 @@ export interface MessageRouterOptions {
   viewsHub?: ViewsHubService;
   /** Optional multi-message burst debounce window (ms). Auto-enabled (~2300ms) on live WhatsApp transports. */
   burstWindowMs?: number;
+  /** Optional override to enable/disable rapid bot-to-bot ping-pong loop breaker (auto-enabled on WhatsApp transports). */
+  enablePingPongGuard?: boolean;
 }
 
 export class MessageRouter {
@@ -61,6 +68,8 @@ export class MessageRouter {
   private tenantId: string;
   private isOwnerTenant: boolean;
   private burstWindowMsOverride?: number;
+  private enablePingPongGuardOverride?: boolean;
+  private pingPongGuard: BotPingPongGuard = new BotPingPongGuard();
   private messageBurstBuffers: Map<
     string,
     {
@@ -103,6 +112,7 @@ export class MessageRouter {
     this.tenantId = options?.tenantId || 'owner';
     this.isOwnerTenant = this.tenantId === 'owner';
     this.burstWindowMsOverride = options?.burstWindowMs;
+    this.enablePingPongGuardOverride = options?.enablePingPongGuard;
     if (options?.viewsHub) {
       this.viewsHub = options.viewsHub;
     } else if (this.isOwnerTenant && memory instanceof SQLiteStudentMemory) {
@@ -550,13 +560,34 @@ SHURUUCDA DUGSIIYA:
 
   private isBatchableConversationMessage(message: IncomingMessage): boolean {
     if (message.isFromMe) return false;
+    if (message.isSticker) return false;
     if ((message as any).media) return false;
     if (message.isStoryReply || message.quotedMessageId) return false;
     const text = (message.content || '').trim();
     if (!text || text.length > 400) return false;
+    if (text.startsWith('🏷️ [WhatsApp Sticker')) return false;
     if (/^[!./#@]/.test(text)) return false;
     if (/^(?:views|vcf|status\s*views)$/i.test(text)) return false;
+    // Never buffer messages coming from another bot
+    const peerCheck = checkBotPeerIncoming({
+      tenantId: this.tenantId,
+      senderId: message.senderId,
+      senderPhone: message.senderPhone,
+      chatId: message.chatId,
+      content: message.content,
+      isFromMe: message.isFromMe,
+      isGroup: message.isGroup,
+    });
+    if (peerCheck.blocked) return false;
     return true;
+  }
+
+  private shouldUsePingPongGuard(transport: IMessagingTransport): boolean {
+    if (this.enablePingPongGuardOverride !== undefined) {
+      return this.enablePingPongGuardOverride;
+    }
+    const tName = String(transport?.name || '').toLowerCase();
+    return tName.includes('baileys') || tName.includes('whatsapp') || tName.includes('webhook');
   }
 
   private enqueueChatTask(
@@ -692,7 +723,44 @@ SHURUUCDA DUGSIIYA:
       return { handled: false, reason: 'Duplicate message ID dropped' };
     }
 
-    const text = message.content.trim();
+    const rawText = message.content || '';
+    const text = stripCardosoPeerMark(rawText).trim();
+
+    // 1a. Multi-Layer Bot-to-Bot Anti-Loop Shield (Two bots MUST NEVER talk to each other!)
+    if (!message.isFromMe) {
+      const peerCheck = checkBotPeerIncoming({
+        tenantId: this.tenantId,
+        senderId: message.senderId,
+        senderPhone: message.senderPhone,
+        chatId: message.chatId,
+        content: rawText,
+        isFromMe: message.isFromMe,
+        isGroup: message.isGroup,
+      });
+      if (peerCheck.blocked) {
+        console.log(`🛡️ [BotPeerGuard:${this.tenantId}] Dropped bot-to-bot message from ${message.senderPhone || message.senderId}: ${peerCheck.reason}`);
+        return { handled: false, reason: peerCheck.reason || 'Bot-to-bot loop prevented' };
+      }
+
+      if (this.shouldUsePingPongGuard(transport) && !/^[!./#]/.test(text)) {
+        const pingPongCheck = this.pingPongGuard.checkIncomingTurn(message.chatId, message.rawTimestamp || Date.now());
+        if (pingPongCheck.blocked) {
+          console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${pingPongCheck.reason} (${message.chatId})`);
+          return { handled: false, reason: pingPongCheck.reason || 'Bot ping-pong loop prevented' };
+        }
+      }
+    }
+
+    // 1a-sticker. Stickers -> 100% SILENT (never reply with text to a sticker!)
+    if (
+      !message.isFromMe &&
+      (message.isSticker ||
+        text.startsWith('🏷️ [WhatsApp Sticker') ||
+        (message.media?.mimeType === 'image/webp' && (!text || text.startsWith('🏷️'))))
+    ) {
+      return { handled: true, reason: 'Silent on sticker (no text reply)' };
+    }
+
     // Allow empty-text messages that carry a media attachment (e.g. a voice note reply in a group).
     // Only drop truly empty messages with NO media.
     if (!text && !(message as any).media) {
@@ -3710,6 +3778,7 @@ SHURUUCDA DUGSIIYA:
       forceVoiceReply: hasVoiceCommand,
       forbidVoiceReply: hasCardosoText,
       hasCardosoMention: hasCardosoText,
+      isSticker: Boolean(message.isSticker),
       rawContent: text,
       senderName: message.senderName,
     });
@@ -3760,6 +3829,7 @@ SHURUUCDA DUGSIIYA:
       });
     }
 
+    this.pingPongGuard.recordBotReply(message.chatId, Date.now());
     console.log(`✅ [Router] Jawaabtii si guul leh ayaa loogu diray WhatsApp!`);
 
     return { handled: true };

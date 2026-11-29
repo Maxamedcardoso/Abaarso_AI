@@ -40,7 +40,7 @@ suite.test('Engine replies politely and naturally to WhatsApp owner inquiry', as
   const ai = new AIOrchestrator(config);
   const engine = new StudentAdvisorEngine(memory, ai);
 
-  // Somali query
+  // Somali query (normal mode -> identifies directly as the phone owner!)
   const resSo = await engine.processMessage({
     rawSenderId: 'user_test_1',
     chatId: 'chat_1',
@@ -49,10 +49,9 @@ suite.test('Engine replies politely and naturally to WhatsApp owner inquiry', as
   });
 
   assertEqual(resSo.intent, 'owner_inquiry', 'Intent must be owner_inquiry');
-  assertTrue(resSo.replyText.includes('maamulaya oo haya lambarkan'), 'Should state managing the number');
-  assertTrue(resSo.replyText.includes('ma joogo'), 'Should state owner is not around');
+  assertTrue(resSo.replyText.includes('Waa aniga') && !resSo.replyText.includes('CARDOSO'), 'Normal mode should reply directly as the phone owner (never admitting bot)');
 
-  // English query
+  // English query (normal mode -> identifies directly as the phone owner!)
   const resEn = await engine.processMessage({
     rawSenderId: 'user_test_2',
     chatId: 'chat_2',
@@ -61,8 +60,20 @@ suite.test('Engine replies politely and naturally to WhatsApp owner inquiry', as
   });
 
   assertEqual(resEn.intent, 'owner_inquiry', 'Intent must be owner_inquiry');
-  assertTrue(resEn.replyText.includes('managing and holding this number'), 'English reply should explain managing number');
-  assertTrue(resEn.replyText.includes('around right now'), 'English reply should say owner is not around');
+  assertTrue(resEn.replyText.includes("It's Mohamed Dahir") && !resEn.replyText.includes('CARDOSO'), 'English reply should identify directly as the phone owner');
+
+  // Away mode -> politely notes owner is busy
+  const awayEngine = new StudentAdvisorEngine(memory, ai, {
+    ownerDisplayName: 'Maxamed',
+    isAwayMode: () => true,
+  });
+  const resAway = await awayEngine.processMessage({
+    rawSenderId: 'user_test_away',
+    chatId: 'chat_away',
+    isGroup: false,
+    content: 'qofkii whatsapp lahaa aaway?',
+  });
+  assertTrue(resAway.replyText.includes('Maxamed') && resAway.replyText.includes('mashquulsan'), 'Away mode should politely note owner is busy');
 
   await memory.close();
   try {
@@ -70,18 +81,17 @@ suite.test('Engine replies politely and naturally to WhatsApp owner inquiry', as
   } catch { }
 });
 
-suite.test('PromptBuilder embeds strict topic discipline, proportional length, and human persona', () => {
+suite.test('PromptBuilder embeds strict topic discipline, ultra-short texting, and 100% human owner persona', () => {
   const prompt = PromptBuilder.buildSystemInstruction({
     detectedLanguage: 'so',
     isGroupChat: false,
     isVoiceReply: false,
   });
 
-  assertTrue(prompt.includes('CORE PERSONA: HUMAN-LIKE WHATSAPP MANAGER'), 'Should define human-like WhatsApp manager persona');
-  assertTrue(prompt.includes('AI LA MOODIN'), 'Must include AI la moodin directive');
-  assertTrue(prompt.includes('STRICT TOPIC DISCIPLINE — ANSWER ONLY WHAT WAS ASKED'), 'Must strictly forbid off-topic');
-  assertTrue(prompt.includes('PROPORTIONAL RESPONSE LENGTH'), 'Must enforce proportional length');
-  assertTrue(prompt.includes('STRICT @CARDOSO TEXT-ONLY RULE'), 'Must enforce text-only on @cardoso');
+  assertTrue(prompt.includes('REAL HUMAN IDENTITY (STRICT)'), 'Should define strict 100% real human owner persona');
+  assertTrue(prompt.includes('ULTRA-SHORT REAL WHATSAPP TEXTS'), 'Must enforce ultra-short everyday WhatsApp texting');
+  assertTrue(prompt.includes('STRICT TOPIC FOCUS'), 'Must strictly forbid off-topic');
+  assertTrue(prompt.includes('STOP ENDLESS CHAT LOOPS') && prompt.includes('[SILENCE]'), 'Must enforce [SILENCE] anti-loop closure');
 });
 
 suite.test('When @cardoso is written, router and engine NEVER return voice note', async () => {

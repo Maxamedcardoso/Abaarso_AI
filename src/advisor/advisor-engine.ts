@@ -14,6 +14,7 @@ import { VoiceReplyService } from '../services/voice-reply.service.js';
 import { ResponseCacheService } from '../services/response-cache.service.js';
 import { EmotionDetector } from './emotion-detector.js';
 import { detectInstantGreetingReply, polishSomaliReply } from './somali-dictionary.js';
+import { evaluateNaturalSilence } from './conversation-filter.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 import { BroadcastService, broadcastService } from '../services/broadcast.service.js';
 import { BotCategory, PlanGuard } from '../tenants/plan-catalog.js';
@@ -39,6 +40,7 @@ export interface ProcessMessageInput {
   forceVoiceReply?: boolean;
   forbidVoiceReply?: boolean;
   hasCardosoMention?: boolean;
+  isSticker?: boolean;
   rawContent?: string;
   senderName?: string;
 }
@@ -114,7 +116,46 @@ export class StudentAdvisorEngine {
       } catch {}
     }
 
-    // 1.5. Instant Islamic/Somali greeting shortcut — personalized by person + bot role (0 AI quota!)
+    // 3c. Fetch recent isolated conversation history early so silence & greeting closure are context-aware
+    const storedHistory = await this.memory.getConversationHistory(student.studentId, 14);
+    const lastBotMsgObj = [...storedHistory].reverse().find((m) => m.role === 'model');
+    const lastBotMessage = lastBotMsgObj?.content;
+
+    // 3d. Natural Human Silence Filter:
+    // - Stickers -> NEVER reply with text
+    // - Meaningless noise ("w", "w,", "w,w,ri", "ri", "...", "asdfgh") -> SILENT
+    // - "I'm fine / Alx" with NO follow-up question -> SILENT (stops endless loops!)
+    // - Pure acknowledgments/laughs/casual reaction emojis (unless answering an active substantive question) -> SILENT
+    const silenceDecision = evaluateNaturalSilence({
+      text: content,
+      isSticker: Boolean(input.isSticker),
+      hasMedia: Boolean(media && !input.isSticker),
+      mediaMimeType: media?.mimeType,
+      lastBotMessage,
+      roleCategory: this.tenantCategory,
+      isExplicitMention: Boolean(input.hasCardosoMention),
+    });
+    if (silenceDecision.silent) {
+      if (silenceDecision.reason === 'wellbeing_closure' || silenceDecision.reason === 'pure_acknowledgment') {
+        await this.memory.saveMessage({
+          studentId: student.studentId,
+          chatId,
+          role: 'user',
+          content,
+          languageDetected: lang,
+          timestamp,
+        });
+      }
+      return {
+        replyText: '[SILENCE]',
+        studentId: student.studentId,
+        intent: 'general',
+        language: lang,
+        latencyMs: Date.now() - startTime,
+      };
+    }
+
+    // 1.5. Instant Islamic/Somali greeting shortcut — ultra-short natural WhatsApp replies (0 AI quota!)
     const instantReply = detectInstantGreetingReply(content, {
       userName: knownUserName,
       userGender: knownGender,
@@ -138,26 +179,10 @@ export class StudentAdvisorEngine {
       };
     }
 
-    // 1.5. Handle Gibberish / Keyboard Smash Guard (Zero AI Quota Burn)
+    // 1.5. Handle Gibberish / Keyboard Smash Guard — Stay 100% SILENT like a real human (Zero AI Quota Burn)
     if (intentResult.intent === 'gibberish' && !media) {
-      const gibberishReplies = lang === 'en'
-        ? [
-            "Haha did your hand slip? 😂",
-            "Wait what did you mean?",
-            "Huh? Type that again haha",
-          ]
-        : [
-            "Haha ma gacanta baa kaa dhacday wll? 😂",
-            "Haye wll? Bal dib u qor",
-            "Waar maxaad qortay haha 😂",
-          ];
-      const reply = gibberishReplies[Math.floor(Math.random() * gibberishReplies.length)];
-
-      await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'user', content, languageDetected: lang, timestamp });
-      await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'model', content: reply, languageDetected: lang, timestamp: Date.now() });
-
       return {
-        replyText: reply,
+        replyText: '[SILENCE]',
         studentId: student.studentId,
         intent: 'gibberish',
         language: lang,
@@ -371,14 +396,13 @@ export class StudentAdvisorEngine {
       }
     }
 
-    // 6. Retrieve isolated conversation history (max 14 turns for context)
-    const storedHistory = await this.memory.getConversationHistory(student.studentId, 14);
+    // 6. Map isolated conversation history fetched above (max 14 turns for context)
     const aiHistory: ConversationMessage[] = storedHistory.map(m => ({
       role: m.role,
       content: m.content,
     }));
 
-    // 7. Handle pure greeting intent — natural, short everyday WhatsApp replies (varied, zero promo pitch)
+    // 7. Handle pure greeting intent — ultra-short natural everyday WhatsApp replies
     if (intentResult.intent === 'greeting') {
       const clean = content.toLowerCase().trim();
       const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
@@ -387,32 +411,17 @@ export class StudentAdvisorEngine {
       if (/^(s[\s.]*c[\s.]*w|scw|sallallahu\s*calayhi\s*wasallam|calayhi\s*salaatu\s*wasalaam|nnkh)/i.test(clean)) {
         greetingReply = 'Sallallaahu Calayhi Wasallam ﷺ';
       } else if (/^(hello|hi|hey|how\s+are\s+you|good\s+(morning|afternoon|evening)|wassup|whats\s*up|howdy)/i.test(clean)) {
-        greetingReply = pick([
-          "Hey, what's up?",
-          "Hi! How's it going?",
-          "Yo, all good?",
-          "Hey there, what's new?",
-        ]);
+        greetingReply = pick(['Hey', 'Hi', "Yo, what's up?"]);
       } else if (/^(asc|assalamu|assalaamu|salaam|salaan)/i.test(clean)) {
-        greetingReply = pick([
-          'Wcs wll, see tahay?',
-          'Wa Calaykum Salaam, nabad miyaa?',
-          'Wcs! Xaggaaga maxaa cusub?',
-          'Wa Calaykum Salaam wll',
-        ]);
-      } else if (/^(iska\s*warr?an|iskawarr?an)/i.test(clean)) {
-        greetingReply = pick([
-          'Waa nabad wll, xaggaaga?',
-          'Alx waa fiicanahay, adna?',
-          'Nabad iyo khayr wll',
-        ]);
+        greetingReply = 'Wcs';
+      } else if (/^(iska\s*warr?an|iskawarr?an|ii?\s*warr?an|iwaran|sidee?d?\s*tahay|see\s*tahay)/i.test(clean)) {
+        greetingReply = pick(['Alx adna?', 'Alx, adna?', 'Nabad, adna?']);
       } else {
-        greetingReply = pick([
-          'Fiican wlhi, adna?',
-          'Alx waa nabad wll',
-          'Waan fiicanahay, maxaa cusub?',
-        ]);
+        greetingReply = pick(['Alx adna?', 'Nabad wll']);
       }
+
+      await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'user', content, languageDetected: lang, timestamp });
+      await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'model', content: greetingReply, languageDetected: lang, timestamp: Date.now() });
 
       return {
         replyText: greetingReply,
@@ -452,24 +461,27 @@ export class StudentAdvisorEngine {
       return { replyText: aiCreator.text, studentId: student.studentId, intent: 'creator', language: lang, latencyMs: Date.now() - startTime };
     }
 
-    // 7.6. Handle WhatsApp Owner inquiry — relaxed, honest, natural WhatsApp reply
+    // 7.6. Handle WhatsApp Owner inquiry — 100% phone owner identity (only mention away when awayMode is explicitly ON)
     if (intentResult.intent === 'owner_inquiry') {
-      const ownerLabel = this.ownerDisplayName?.trim();
+      const ownerLabel = this.ownerDisplayName?.trim() || cachedCustomConfig?.businessName?.trim() || 'Mohamed Dahir';
+      const isAway = Boolean(this.isAwayMode?.());
       let ownerReply: string;
-      if (lang === 'so') {
-        ownerReply = ownerLabel
-          ? `Wll ${ownerLabel} hadda wuu mashquulsan yahay, anigaa CARDOSO ah oo fariimaha u qabanaya — ii reeb wixii fariin ah oo aad u waddo.`
-          : `Wll qofkii lambarka lahaa hadda wuu mashquulsan yahay, anigaa CARDOSO ah oo fariinta u qabanaya — ii sheeg wixii aan u gaarsiiyo.`;
-      } else if (lang === 'en') {
-        ownerReply = ownerLabel
-          ? `Hey, ${ownerLabel} is away right now — I'm CARDOSO handling messages for them. Want me to pass along a note?`
-          : `Hey, the owner is busy right now — I'm CARDOSO catching messages for them. Want to leave a note?`;
-      } else if (lang === 'ar') {
-        ownerReply = `أهلاً، صاحب الرقم مشغول حالياً وأنا CARDOSO أستقبل الرسائل عنه — تقدر تترك له رسالة هنا.`;
+      if (isAway) {
+        ownerReply =
+          lang === 'en'
+            ? `Hey, ${ownerLabel} is a bit busy right now — leave a note and they'll get back to you.`
+            : lang === 'ar'
+              ? `أهلاً، ${ownerLabel} مشغول حالياً — اترك رسالتك هنا وسيرد عليك.`
+              : `Wll ${ownerLabel} hadda wuu mashquulsan yahay, fariinta ii reeb.`;
       } else {
-        ownerReply = `Hey, the owner is away right now — I'm CARDOSO catching messages for them. Want to leave a note?`;
+        ownerReply =
+          lang === 'en'
+            ? `It's ${ownerLabel}, what's up?`
+            : lang === 'ar'
+              ? `أنا ${ownerLabel}، تفضل؟`
+              : `Waa aniga ${ownerLabel} wll, maxaa dhacay?`;
       }
-      if (this.memory.recordLead && (!this.planGuard || this.planGuard.checkFeature('leads').allowed)) {
+      if (isAway && this.memory.recordLead && (!this.planGuard || this.planGuard.checkFeature('leads').allowed)) {
         await this.memory.recordLead({
           chatId,
           senderName: knownUserName || '',
@@ -478,6 +490,8 @@ export class StudentAdvisorEngine {
           summary: `${knownUserName || rawSenderId} asked for owner (${content.slice(0, 120)})`,
         });
       }
+      await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'user', content, languageDetected: lang, timestamp });
+      await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'model', content: ownerReply, languageDetected: lang, timestamp: Date.now() });
       return {
         replyText: ownerReply,
         studentId: student.studentId,
@@ -796,7 +810,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     }
 
     // 11.4. Track opening phrase of bot reply to avoid repeating same openers per chat
-    if (this.memory instanceof SQLiteStudentMemory && aiResult.text.length > 5) {
+    if (this.memory instanceof SQLiteStudentMemory && aiResult.text !== '[SILENCE]' && aiResult.text.length > 5) {
       // Extract first sentence / first 80 chars as the "phrase fingerprint"
       const firstPhrase = aiResult.text.split(/[.!?\n]/)[0]?.trim().slice(0, 80) || '';
       if (firstPhrase.length > 5) {
@@ -805,10 +819,10 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     }
 
     // 11.5. Synthesize voice reply if user sent a voice note or explicitly requested voice.
-    // Also respond with voice when user is replying in a group via voice (media.type === 'audio').
+    // Never synthesize voice when reply is [SILENCE].
     let replyMedia: OutgoingMedia | undefined;
 
-    if (wantsVoice && (!this.planGuard || this.planGuard.checkFeature('voice').allowed)) {
+    if (wantsVoice && aiResult.text !== '[SILENCE]' && (!this.planGuard || this.planGuard.checkFeature('voice').allowed)) {
       let voiceEmotion = emotionResult.tone;
       if (voiceEmotion === 'neutral' && userTurnSavedContent !== content) {
         const transcriptEmotion = EmotionDetector.detect(userTurnSavedContent);
@@ -855,7 +869,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       aiResult.text.includes('Gemini API request failed') ||
       aiResult.text.includes('Zero-Cost Safeguard');
 
-    if (!isErrorOutput) {
+    if (!isErrorOutput && aiResult.text !== '[SILENCE]') {
       await this.memory.saveMessage({
         studentId: student.studentId,
         chatId,

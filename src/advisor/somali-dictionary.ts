@@ -214,127 +214,143 @@ export function detectInstantGreetingReply(text: string, context?: GreetingConte
 
   const firstName = context?.userName ? context.userName.split(/\s+/)[0]?.trim() : undefined;
   const nameTag = firstName && firstName.length >= 2 && !/^\d+$/.test(firstName) ? ` ${firstName}` : '';
-  const politeTerm = context?.userGender === 'female' ? 'abaayo' : context?.userGender === 'male' ? 'sxb' : 'walaal';
+  const politeTerm = context?.userGender === 'female' ? 'abaayo' : context?.userGender === 'male' ? 'sxb' : 'wll';
   const brand = context?.businessName?.trim();
 
   const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
 
-  // Role-tailored natural WhatsApp greetings across Personal, Business (Ganacsi) & Education (Waxbarasho)
+  // Role-tailored ultra-short natural WhatsApp greetings across Personal, Business (Ganacsi) & Education (Waxbarasho)
   if (context && !/^(s[\s.]*c[\s.]*w|scw|sallallahu|calayhi\s*salaatu|nnkh)/i.test(t)) {
-    const isGoodbye = /^(?:macasalaam[ao]|macasalaama|nabad[\s-]?gelyo|is\s*arag\s*dambe|ha\s*isku\s*aragno|bye+|goodbye|good\s*bye|bye\s*bye|ok\s*bye|okay\s*bye|haye\s*bye|hye\s*bye|haye\s*nabad[\s-]?gelyo|hye\s*nabad[\s-]?gelyo|haye\s*macasalaam[ao]|hye\s*macasalaam[ao])(?:\s+(?:sxb|wll|walaal|abti|inaadeer|saaxiib))?[.!👋]*$/i.test(t);
+    const isGoodbye = /^(?:macasalaam[ao]|macasalaama|nabad[\s-]?gelyo|is\s*arag\s*dambe|ha\s*isku\s*aragno|bye+|goodbye|good\s*bye|bye\s*bye|ok\s*bye|okay\s*bye|haye\s*bye|hye\s*bye|haye\s*nabad[\s-]?gelyo|hye\s*nabad[\s-]?gelyo|haye\s*macasalaam[ao]|hye\s*macasalaam[ao])(?:\s+(?:sxb|sxp|wll|walaal|walaalo|abaayo|abti|inaadeer|saaxiib|bro))?[.!👋]*$/i.test(t);
     if (isGoodbye) {
-      return nameTag
-        ? pick([`Haye${nameTag}, nabad gelyo 👋`, `Macasalaama${nameTag}`, `Haye${nameTag}, is arag dambe`])
-        : pick([`Haye ${politeTerm}, nabad gelyo 👋`, `Macasalaama ${politeTerm}`, `Nabad gelyo ${politeTerm}`]);
+      return pick(['Nabad gelyo 👋', 'Haye 👋', 'Macasalaama']);
     }
 
-    const isIslamicSalam = /^(assalaamu?\s*calaykum|a[\s.]*s[\s.]*c|asc|salaam(u?\s*(calaykum)?)?|al[\s-]?salaam[\s-]?calaykum|alsalamu alaykum)(\s+warahmatullahi\s+wabarakaatuh)?$/i.test(t);
-    const isSomaliCheckin = /^(iska\s*warran|iskawarran|warran|ii\s*warran|iwaran|sidee\s*tahay|see\s*tahy|see\s*tahay|sideed\s*tahay)(\?)?$/i.test(t);
-    const isEnglishHi = /^(hi+|hey+|hello+|helo|howdy)(\s+there)?[.!]?$/i.test(t);
+    const optVocative = '(?:\\s+(?:sxb|sxp|wll|wlo|walaal|walaalo|abaayo|saaxiib|bro|abti|inaadeer))?';
+    const isIslamicSalam = new RegExp(
+      `^(?:assalaamu?\\s*calaykum|asalamu?\\s*calaykum|a[\\s.]*s[\\s.]*c|asc|salaam(?:u?\\s*(?:calaykum)?)?|al[\\s-]?salaam[\\s-]?calaykum|alsalamu\\s+alaykum)(?:\\s+warahmatullahi(?:\\s+wabarakaatuh)?)?${optVocative}$`,
+      'i'
+    ).test(t);
+    const isSalamPlusCheckin = new RegExp(
+      `^(?:assalaamu?\\s*calaykum|asalamu?\\s*calaykum|a[\\s.]*s[\\s.]*c|asc|salaam)${optVocative}\\s+(?:iska\\s*warr?an|iskawarr?an|iska\\s*wrn|ii?\\s*warr?an|iwaran|iwrn|sidee?d?\\s*tahay|see\\s*tahy|see\\s*tahay|nabad\\s*miyaa)${optVocative}$`,
+      'i'
+    ).test(t);
+    const isSomaliCheckin = new RegExp(
+      `^(?:iska\\s*warr?an|iskawarr?an|iska\\s*wrn|warr?an|ii?\\s*warr?an|iwaran|iwrn|sidee?d?\\s*tahay|see\\s*tahy|see\\s*tahay|nabad\\s*miyaa)${optVocative}$`,
+      'i'
+    ).test(t);
+    const isEnglishHi = /^(?:hi+|hey+|hello+|helo|howdy)(?:\s+(?:there|bro|man|dude))?[.!]?$/i.test(t);
 
     if (context.roleCategory === 'business' && brand) {
+      if (isSalamPlusCheckin) {
+        return pick([
+          `Wcs${nameTag}, alx. Waa ${brand}, maxaad rabtay ${politeTerm}?`,
+          `Wcs, alx waa nabad. Waa ${brand}, bal maxaa alaab ah oo aad eegaysay?`,
+        ]);
+      }
       if (isIslamicSalam) {
         return pick([
-          `Wa Calaykum Salaam${nameTag}! Waa ${brand}, bal maxaa alaab ah oo aad eegaysay ${politeTerm}?`,
-          `Wa Calaykum Salaam${nameTag}, ku soo dhawow ${brand} — maxaa kuu daran maanta?`,
-          `Wcs${nameTag}! Waa ${brand}, see tahay ${politeTerm}?`,
+          `Wcs${nameTag}, waa ${brand} — maxaa alaab ah oo aad eegaysay ${politeTerm}?`,
+          `Wcs${nameTag}, waa ${brand}. Bal ii sheeg waxaad rabto`,
         ]);
       }
       if (isSomaliCheckin) {
         return pick([
-          `Alx${nameTag} waa nabad ${politeTerm}, waa ${brand} — maxaa alaab ah oo aad rabtay?`,
-          `Nabad iyo khayr${nameTag}! ${brand} waa diyaar, bal ii sheeg waxaad raadinayso`,
+          `Alx adna? Waa ${brand}, maxaa alaab ah oo aad rabtay ${politeTerm}?`,
+          `Alx waa nabad, waa ${brand}. Maxaad raadinaysay?`,
         ]);
       }
       if (isEnglishHi) {
         return pick([
-          `Hey${nameTag}! Welcome to ${brand}, what are you looking for today?`,
-          `Hi${nameTag}, ${brand} here — let me know what you need`,
+          `Hey${nameTag}, ${brand} here — what are you looking for?`,
+          `Hi, ${brand} here. How can we sort you out?`,
         ]);
       }
     }
 
     if (context.roleCategory === 'education' && brand) {
+      if (isSalamPlusCheckin) {
+        return pick([
+          `Wcs${nameTag}, alx. Waa ${brand}, bal ma koorso mise cashar baad rabtay ${politeTerm}?`,
+          `Wcs, alx waa nabad. Waa ${brand}, maxaan kuu hayaa?`,
+        ]);
+      }
       if (isIslamicSalam) {
         return pick([
-          `Wa Calaykum Salaam${nameTag}! Waa ${brand}, bal ma koorso mise cashar baad rabtay ${politeTerm}?`,
-          `Wcs${nameTag}, see tahay ${politeTerm}? ${brand} waa diyaar`,
+          `Wcs${nameTag}, waa ${brand} — ma koorso mise cashar baad rabtay ${politeTerm}?`,
+          `Wcs ${politeTerm}, waa ${brand}. Bal ii sheeg`,
         ]);
       }
       if (isSomaliCheckin) {
         return pick([
-          `Alx${nameTag} waa nabad ${politeTerm}, xaggaaga iyo waxbarashadu sidee yihiin? (${brand})`,
-          `Waan fiicanahay${nameTag}! Waa ${brand}, maxaa cusub maanta?`,
+          `Alx adna? Waa ${brand}, ma koorso mise su'aal waxbarasho baad qabtay ${politeTerm}?`,
+          `Alx waa nabad, waa ${brand}. Bal ii sheeg`,
         ]);
       }
       if (isEnglishHi) {
         return pick([
-          `Hey${nameTag}! ${brand} here — looking for a course or study help?`,
-          `Hi${nameTag}, welcome to ${brand}! What's up?`,
+          `Hey${nameTag}, ${brand} here — looking for a course or study help?`,
+          `Hi, ${brand} here. What do you need help with?`,
         ]);
       }
     }
 
-    if (nameTag) {
-      if (isIslamicSalam) {
-        return context.isReturning
-          ? pick([
-              `Wa Calaykum Salaam${nameTag}, see tahay ${politeTerm}?`,
-              `Wcs${nameTag} ${politeTerm}, xaggaaga maxaa cusub?`,
-              `Wa Calaykum Salaam${nameTag}, waa nabad ${politeTerm} 😄`,
-            ])
-          : pick([
-              `Wa Calaykum Salaam${nameTag}, see tahay ${politeTerm}?`,
-              `Wa Calaykum Salaam${nameTag} ${politeTerm}`,
-            ]);
-      }
-      if (isSomaliCheckin) {
-        return pick([
-          `Alx${nameTag} waa nabad ${politeTerm}, xaggaaga?`,
-          `Waan fiicanahay${nameTag}, adna see tahay?`,
-          `Nabad${nameTag} ${politeTerm}, maxaa cusub?`,
-        ]);
-      }
-      if (isEnglishHi) {
-        return context.isReturning
-          ? pick([`Hey${nameTag}, what's up?`, `Yo${nameTag}, how's it going?`, `Hey${nameTag}!`])
-          : pick([`Hey${nameTag}, how's it going?`, `Hi${nameTag}!`]);
-      }
+    // Personal / Owner mode: 100% real Somali WhatsApp ultra-short texting!
+    // "qof asc dhaho wcs kaliya hadho, iwaran hadii dhahana alx adna ha dhaho"
+    if (isSalamPlusCheckin) {
+      return pick(['Wcs, alx adna?', 'Wcs, nabad adna?']);
+    }
+    if (isIslamicSalam) {
+      return /^asc\b/i.test(t) ? 'Wcs' : pick(['Wcs', 'Wa Calaykum Salaam']);
+    }
+    if (isSomaliCheckin) {
+      return pick(['Alx adna?', 'Alx, adna?', 'Nabad, adna?']);
+    }
+    if (isEnglishHi) {
+      return pick(['Hey', 'Hi', 'Yo']);
     }
   }
 
-  // Natural everyday WhatsApp greeting pools (varied, short, zero robotic "How can I help?")
+  // Fallback ultra-short everyday WhatsApp greetings
   const GREETING_PAIRS: Array<[RegExp, string[]]> = [
     // Saliga Nabiga (SCW - Sallallaahu Calayhi Wasallam) — STRICT: Never reply with WCS!
     [/^(s[\s.]*c[\s.]*w|scw|sallallahu\s*calayhi\s*wasallam|calayhi\s*salaatu\s*wasalaam|nnkh)(\s+(sxb|wll|walaal|nabiga|rasuulka))?$/i,
      ['Sallallaahu Calayhi Wasallam ﷺ', 'SCW ﷺ', 'SCW — Calayhi Salaatu Wasalaam ﷺ']],
 
-    // Islamic greetings
-    [/^(assalaamu?\s*calaykum|a[\s.]*s[\s.]*c|asc|salaam(u?\s*(calaykum)?)?|al[\s-]?salaam[\s-]?calaykum|alsalamu alaykum)(\s+warahmatullahi\s+wabarakaatuh)?$/i,
-     ['Wa Calaykum Salaam wll, see tahay?', 'Wa Calaykum Salaam, nabad miyaa?', 'Wa Calaykum Salaam warahmatullah', 'Wa Calaykum Salaam, xaggaaga maxaa cusub?']],
+    // Combined salam + check-in ("asc sxb iska wrn")
+    [/^(?:assalaamu?\s*calaykum|asalamu?\s*calaykum|a[\s.]*s[\s.]*c|asc|salaam)(?:\s+(?:sxb|sxp|wll|wlo|walaal|abaayo|bro))?\s+(?:iska\s*warr?an|iskawarr?an|iska\s*wrn|ii?\s*warr?an|iwaran|iwrn|sidee?d?\s*tahay|see\s*tahy|see\s*tahay)$/i,
+     ['Wcs, alx adna?', 'Wcs, nabad adna?']],
+
+    // Islamic greetings ("asc" -> "Wcs")
+    [/^(?:assalaamu?\s*calaykum|asalamu?\s*calaykum|a[\s.]*s[\s.]*c|asc|salaam(?:u?\s*(?:calaykum)?)?|al[\s-]?salaam[\s-]?calaykum|alsalamu\s+alaykum)(?:\s+warahmatullahi(?:\s+wabarakaatuh)?)?(?:\s+(?:sxb|sxp|wll|wlo|walaal|abaayo|bro))?$/i,
+     ['Wcs']],
 
     // Reply to wcs
-    [/^(wa[\s.]*calaykum[\s.]*salaam?|w[\s.]*c[\s.]*s|wcs)(\s+warahmatullahi.*)?$/i,
-     ['Alx wll, maxaa cusub?', 'Nabad iyo khayr wll', 'Haye see tahay?']],
+    [/^(?:wa[\s.]*calaykum[\s.]*salaam?|w[\s.]*c[\s.]*s|wcs)(?:\s+warahmatullahi.*)?(?:\s+(?:sxb|wll|walaal))?$/i,
+     ['Iwaran?', 'See tahay?', 'Alx, adna?']],
 
-    // Goodbyes / Farewells (short, zero trailing questions)
-    [/^(?:macasalaam[ao]|macasalaama|nabad[\s-]?gelyo|is\s*arag\s*dambe|ha\s*isku\s*aragno|bye+|goodbye|good\s*bye|bye\s*bye|ok\s*bye|okay\s*bye|haye\s*bye|hye\s*bye|haye\s*nabad[\s-]?gelyo|hye\s*nabad[\s-]?gelyo|haye\s*macasalaam[ao]|hye\s*macasalaam[ao])(?:\s+(?:sxb|wll|walaal|abti|inaadeer|saaxiib))?[.!👋]*$/i,
-     ['Haye wll, nabad gelyo 👋', 'Macasalaama', 'Is arag dambe wll', 'Nabad gelyo 👋']],
+    // Goodbyes / Farewells (ultra-short, zero trailing questions)
+    [/^(?:macasalaam[ao]|macasalaama|nabad[\s-]?gelyo|is\s*arag\s*dambe|ha\s*isku\s*aragno|bye+|goodbye|good\s*bye|bye\s*bye|ok\s*bye|okay\s*bye|haye\s*bye|hye\s*bye|haye\s*nabad[\s-]?gelyo|hye\s*nabad[\s-]?gelyo|haye\s*macasalaam[ao]|hye\s*macasalaam[ao])(?:\s+(?:sxb|sxp|wll|walaal|abaayo|abti|inaadeer|saaxiib|bro))?[.!👋]*$/i,
+     ['Nabad gelyo 👋', 'Haye 👋', 'Macasalaama']],
 
-    // Somali check-ins
-    [/^(nabad[\s-]?miyaa|nabad)$/i,
-     ['Nabad wll, xaggaaga?', 'Nabad iyo khayr', 'Alx waa nabad, adna?']],
+    // Somali check-ins ("iwaran" -> "Alx adna?")
+    [/^(?:nabad[\s-]?miyaa)$/i,
+     ['Alx adna?', 'Nabad, adna?']],
 
-    [/^(iska\s*warran|iskawarran|warran|ii\s*warran|iwaran|sidee\s*tahay|see\s*tahy|see\s*tahay|sideed\s*tahay)(\?)?$/i,
-     ['Waa nabad wll, adna?', 'Alx waan fiicanahay, maxaa cusub?', 'Nabad iyo khayr, xaggaaga see wax yihiin?', 'Fiican wlhi, adna see tahay?']],
+    [/^(?:iska\s*warr?an|iskawarr?an|iska\s*wrn|warr?an|ii?\s*warr?an|iwaran|iwrn|sidee?d?\s*tahay|see\s*tahy|see\s*tahay)(?:\s+(?:sxb|sxp|wll|wlo|walaal|abaayo|bro))?(\?)?$/i,
+     ['Alx adna?', 'Alx, adna?', 'Nabad, adna?']],
 
     // Hi / Hello / Hey
-    [/^(hi+|hey+|hello+|helo|howdy)(\s+there)?[.!]?$/i,
-     ['Hey, what\'s up?', 'Hi! How\'s it going?', 'Heyyy, all good?', 'Yo, what\'s good?']],
+    [/^(?:hi+|hey+|hello+|helo|howdy)(?:\s+(?:there|bro|man))?[.!]?$/i,
+     ['Hey', 'Hi', 'Yo']],
 
     // Somali time-of-day greetings
-    [/^(subax\s*wanaagsan|subax[\s-]?nabad|galab\s*wanaagsan|galab[\s-]?nabad|habeenimo\s*wanaagsan|habeenkii\s*wanaagsan)$/i,
-     ['Subax wanaagsan wll, see tahay?', 'Galab wanaagsan wll', 'Habeenimo wanaagsan, nabad miyaa?']],
+    [/^(?:subax\s*wanaagsan|subax[\s-]?nabad)$/i,
+     ['Subax wanaagsan', 'Subax nabad']],
+    [/^(?:galab\s*wanaagsan|galab[\s-]?nabad)$/i,
+     ['Galab wanaagsan']],
+    [/^(?:habeenimo\s*wanaagsan|habeenkii\s*wanaagsan)$/i,
+     ['Habeen wanaagsan']],
   ];
 
   for (const [pattern, replies] of GREETING_PAIRS) {

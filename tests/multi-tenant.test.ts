@@ -246,7 +246,7 @@ async function runTests() {
       roleCategory: 'personal',
       isReturning: true,
     });
-    assert(returningPersonalGreeting && returningPersonalGreeting.includes('Hodan') && returningPersonalGreeting.includes('abaayo'));
+    assert(returningPersonalGreeting === 'Wcs', 'Personal greeting to "asc" must be ultra-short "Wcs"');
 
     const sysPromptBiz = PromptBuilder.buildSystemInstruction({
       detectedLanguage: 'so',

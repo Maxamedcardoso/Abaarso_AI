@@ -745,9 +745,11 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
       tenantManager?.markTenantDirty(target.tenantId, ['db'], false);
 
+      const isSilentReply = !output.replyText || output.replyText.trim() === '[SILENCE]';
       res.json({
         status: 'ok',
-        reply: output.replyText,
+        reply: isSilentReply ? '' : output.replyText,
+        silent: isSilentReply,
         intent: output.intent,
         language: output.language,
         latencyMs: output.latencyMs,

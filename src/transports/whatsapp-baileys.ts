@@ -28,6 +28,13 @@ import { broadcastService, BroadcastService, normalizePhoneNumber } from '../ser
 import { whatsappManagerService, WhatsAppManagerService } from '../services/whatsapp-manager.service.js';
 import { statusReactorService, StatusReactorService } from '../services/status-reactor.service.js';
 import { StatusEngineService, StatusEngineTelemetry } from '../services/status-engine.service.js';
+import {
+  botPeerRegistry,
+  checkBotPeerIncoming,
+  stripCardosoPeerMark,
+  tagOutboundBotText,
+} from '../pipeline/bot-peer-guard.js';
+import { isPreTypingSilent } from '../advisor/conversation-filter.js';
 
 export interface BaileysTransportOptions {
   authDir?: string;
@@ -873,6 +880,13 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           }, 4500);
         }
         console.log(`\n✅ [WhatsAppBaileys:${this.tenantId}] Successfully connected to WhatsApp Multi-Device network!`);
+        // Register our connected phone/JID/LID in the global BotPeerRegistry so two CARDOSO bots NEVER talk to each other
+        botPeerRegistry.registerOwnIdentity(
+          this.tenantId,
+          this.socket?.user?.id,
+          (this.socket?.user as any)?.lid,
+          this.allowedPhone
+        );
         // Notify WhatsApp network that companion is active/available so live status updates stream reliably
         this.socket?.sendPresenceUpdate?.('available').catch(() => {});
         // Explicitly subscribe to status@broadcast presence so WhatsApp server keeps routing status updates to companion
@@ -1545,8 +1559,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     }
 
     // ─── Download & encode media (including View Once 1️⃣) to base64 for Gemini ─
+    // Skip downloading stickers — user rule: never reply with text to stickers!
+    const isIncomingSticker = unwrapped.msgType === 'stickerMessage' || unwrapped.baileysMediaType === 'sticker';
     let mediaAttachment: { type: 'image' | 'audio' | 'document' | 'video'; mimeType: string; dataBase64: string; fileName?: string; isViewOnce?: boolean } | undefined;
-    if (isMedia && unwrapped.mediaContent && unwrapped.baileysMediaType && unwrapped.mediaKind) {
+    if (!isIncomingSticker && isMedia && unwrapped.mediaContent && unwrapped.baileysMediaType && unwrapped.mediaKind) {
       try {
         const stream = await downloadContentFromMessage(unwrapped.mediaContent as any, unwrapped.baileysMediaType as any);
         const rawMime = (unwrapped.mediaContent as any)?.mimetype || '';
@@ -1807,6 +1823,31 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     const isSticker = unwrapped.msgType === 'stickerMessage' || unwrapped.baileysMediaType === 'sticker';
 
+    // 1. STICKERS -> 100% SILENT (never reply with text to a sticker and never flash "Typing...")
+    if (isSticker && !text && !msg.key.fromMe) {
+      console.log(`🏷️ [WhatsAppBaileys:${this.tenantId}] Sticker laga helay ${msg.pushName || senderId} — aamusnaan (qoraal lama dirayo).`);
+      return;
+    }
+
+    // 2. BOT-TO-BOT SHIELD -> Drop messages from any other CARDOSO bot or automated external bot BEFORE typing indicator!
+    if (!msg.key.fromMe) {
+      const peerGuardCheck = checkBotPeerIncoming({
+        tenantId: this.tenantId,
+        senderId,
+        senderPhone: resolvedSenderPhone || undefined,
+        chatId,
+        content: text,
+        isFromMe: false,
+        isGroup,
+      });
+      if (peerGuardCheck.blocked) {
+        console.log(`🛡️ [BotPeerGuard:${this.tenantId}] Dropped bot-to-bot message from ${resolvedSenderPhone || senderId}: ${peerGuardCheck.reason}`);
+        return;
+      }
+    }
+
+    const cleanIncomingText = stripCardosoPeerMark(text);
+
     const incoming: IncomingMessage = {
       id: msg.key.id || `baileys_${Date.now()}`,
       senderId,
@@ -1814,7 +1855,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       senderName: msg.pushName || undefined,
       chatId,
       isGroup,
-      content: text || (isSticker ? '🏷️ [WhatsApp Sticker – Qofku wuxuu soo diray Sticker/Istiikar. Eeg waxa ku qoran (sida Save me, qosol, salaam) oo si dabiici ah ugu jawaab]' : isAudio || mediaAttachment?.type === 'audio' ? '🎙️ [Voice Note – Fadlan codkan dhagayso oo jawaab sii]' : isImage || mediaAttachment?.type === 'image' ? '🖼️ [Sawir – Fadlan sawirkan eeg oo ka hadal waxa ku jira]' : isVideo || mediaAttachment?.type === 'video' ? '🎬 [Muuqaal – Fadlan muuqaalkan daawo oo dhagayso kadibna ka jawaab]' : isDocument || mediaAttachment?.type === 'document' ? '📄 [Dukumenti – Fadlan soo koob macluumaadka muhiimka ah]' : ''),
+      content: cleanIncomingText || (isAudio || mediaAttachment?.type === 'audio' ? '🎙️ [Voice Note – Fadlan codkan dhagayso oo jawaab sii]' : isImage || mediaAttachment?.type === 'image' ? '🖼️ [Sawir – Fadlan sawirkan eeg oo ka hadal waxa ku jira]' : isVideo || mediaAttachment?.type === 'video' ? '🎬 [Muuqaal – Fadlan muuqaalkan daawo oo dhagayso kadibna ka jawaab]' : isDocument || mediaAttachment?.type === 'document' ? '📄 [Dukumenti – Fadlan soo koob macluumaadka muhiimka ah]' : ''),
       rawTimestamp: WhatsAppBaileysTransport.toNumber(msg.messageTimestamp) * 1000 || Date.now(),
       isMentioned,
       isFromMe: Boolean(msg.key.fromMe),
@@ -1823,14 +1864,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       quotedParticipant: quotedSender || undefined,
       quotedText: quotedText || undefined,
       isStoryReply: isStoryReply || undefined,
+      isSticker: isSticker || undefined,
       mentionedJids: mentionedJids.length > 0 ? mentionedJids : undefined,
       media: mediaAttachment,
     };
 
     if (this.messageHandler) {
-      // Live authentic presence: show "Recording audio..." when user sends a Voice Note or requests voice/podcast,
-      // and "Typing..." for regular text chats (never send presence to @broadcast JIDs).
-      const canShowPresence = Boolean(this.socket && !isBroadcastList && chatId !== 'status@broadcast');
+      // Live authentic presence: show "Recording audio..." for voice notes, and "Typing..." ONLY when
+      // the message isn't obvious silent noise/closure/sticker (so silent messages never flash "Typing...").
+      const willLikelyStaySilent = !mediaAttachment && isPreTypingSilent(cleanIncomingText, isSticker);
+      const canShowPresence = Boolean(this.socket && !isBroadcastList && chatId !== 'status@broadcast' && !willLikelyStaySilent);
       const wantsRecordingPresence = Boolean(
         isAudio ||
         mediaAttachment?.type === 'audio' ||
@@ -1867,6 +1910,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
   public async stop(): Promise<void> {
     this.connected = false;
+    botPeerRegistry.unregisterOwnIdentity(this.tenantId);
     this.statusEngine.disposeTimers();
     if (this.statusPresenceInterval) {
       clearInterval(this.statusPresenceInterval);
@@ -1918,14 +1962,28 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     return this.outboundQueue.enqueue(async () => {
       try {
-        // Quick natural typing presence before immediate send (250-450ms)
-        const typingMs = 250 + Math.floor(Math.random() * 200);
-        await this.socket!.sendPresenceUpdate('composing', chatId).catch(() => {});
-        await new Promise(resolve => setTimeout(resolve, typingMs));
-        await this.socket!.sendPresenceUpdate('paused', chatId).catch(() => {});
-
         const rawQuoted = options?.replyToMessageId ? this.rawMessages.get(options.replyToMessageId) : undefined;
         const isStatus = chatId === 'status@broadcast';
+
+        // Realistic human typing pacing proportional to message length (skip on status updates)
+        if (!isStatus) {
+          const envPace = process.env.WHATSAPP_TYPING_PACE_MS;
+          let typingMs: number;
+          if (envPace !== undefined && Number.isFinite(Number(envPace)) && Number(envPace) >= 0) {
+            typingMs = Number(envPace);
+          } else if (text.length <= 14) {
+            typingMs = 900 + Math.floor(Math.random() * 600);      // 0.9s – 1.5s ("Wcs", "Alx adna?")
+          } else if (text.length <= 80) {
+            typingMs = 1500 + Math.floor(Math.random() * 1200);    // 1.5s – 2.7s (1–2 short lines)
+          } else {
+            typingMs = 2400 + Math.floor(Math.random() * 1800);    // 2.4s – 4.2s (detailed reply)
+          }
+          if (typingMs > 0) {
+            await this.socket!.sendPresenceUpdate('composing', chatId).catch(() => {});
+            await new Promise(resolve => setTimeout(resolve, typingMs));
+            await this.socket!.sendPresenceUpdate('paused', chatId).catch(() => {});
+          }
+        }
         const customStatusJids = (options as any)?.statusJidList?.length
           ? (options as any).statusJidList
           : (isStatus ? this.whatsappManager.getStatusRecipients() : undefined);
@@ -1944,7 +2002,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
 
         let sentMsg: any = undefined;
-        const msgPayload: any = { text };
+        // Append invisible cross-server CARDOSO peer signature to chat replies so two bots never loop
+        const outboundText = isStatus ? text : tagOutboundBotText(text);
+        const msgPayload: any = { text: outboundText };
         if (options?.mentions && options.mentions.length > 0) {
           msgPayload.mentions = options.mentions;
         }

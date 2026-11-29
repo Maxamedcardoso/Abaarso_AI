@@ -207,7 +207,7 @@ async function runPwaAppTests(): Promise<void> {
     });
     assert(chatRes.status === 200, '/api/app/chat should return 200');
     const chatJson = chatRes.json();
-    assert(chatJson.status === 'ok' && typeof chatJson.reply === 'string' && chatJson.reply.length > 5, 'chat should return Somali greeting reply');
+    assert(chatJson.status === 'ok' && typeof chatJson.reply === 'string' && /wcs|calaykum/i.test(chatJson.reply), 'chat should return Somali greeting reply');
 
     const histRes = await invokeServer('GET', `/api/app/history?sessionId=${sessionId}`);
     const histJson = histRes.json();
