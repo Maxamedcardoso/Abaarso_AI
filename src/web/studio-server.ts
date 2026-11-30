@@ -467,7 +467,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.get('/pwa/prayer-client.js', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.send(getPrayerClientJS());
   });
 

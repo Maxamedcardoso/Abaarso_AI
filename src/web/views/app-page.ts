@@ -3058,7 +3058,7 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
 
     ${renderLiveCallClientJS()}
   </script>
-  <script src="/pwa/prayer-client.js" defer></script>
+  <script src="/pwa/prayer-client.js?v=8" defer></script>
 </body>
 </html>`;
 }

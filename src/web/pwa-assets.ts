@@ -360,12 +360,11 @@ export function getAppIconPng(size: number = 192, maskable: boolean = false): Bu
  * offline Adhan MP3 caching (with HTTP Range 206 support), and background Web Push prayer notifications.
  */
 export function getServiceWorkerJS(): string {
-  return `const CACHE_NAME = 'cardoso-ai-pwa-v7';
+  return `const CACHE_NAME = 'cardoso-ai-pwa-v8';
 const AUDIO_CACHE_NAME = 'cardoso-ai-athan-audio-v1';
 const SHELL_ASSETS = [
   '/pwa/icon.svg',
   '/pwa/icon-192.png',
-  '/pwa/prayer-client.js',
   '/manifest.webmanifest',
   '/pwa/offline'
 ];
@@ -638,6 +637,22 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/ws/')
   ) return;
 
+  // Network-first for prayer-client.js so UI & prayer logic updates always apply immediately on deploy (cached fallback offline)
+  if (url.pathname === '/pwa/prayer-client.js') {
+    event.respondWith(
+      fetch(new Request(req, { cache: 'no-store' }))
+        .then((res) => {
+          if (res && res.status === 200 && !res.redirected) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/pwa/prayer-client.js', copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match('/pwa/prayer-client.js'))
+    );
+    return;
+  }
+
   // Cache-first for static PWA assets (icons & manifest)
   if (url.pathname.startsWith('/pwa/') || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
@@ -806,7 +821,9 @@ export const PWA_INSTALL_CLIENT_JS = `
         refreshInstallButtons();
         // Register SW promptly so Web Push & offline Adhan audio work reliably
         setTimeout(function() {
-          navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+          navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(function(r) {
+            if (r && typeof r.update === 'function') r.update().catch(function() {});
+          }).catch(function() {});
         }, 700);
       });
 
