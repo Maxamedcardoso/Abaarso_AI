@@ -28,6 +28,7 @@ import {
   pickBareGroupTagReply,
   stripSelfMentionsFromGroupText,
 } from './group-mention.js';
+import { normalizeGroupMemberKey } from '../services/group-dm-broadcast.service.js';
 
 export interface MessageRouterOptions {
   /** Tenant id (used to scope `!info` error output for subscribers). Defaults to 'owner'. */
@@ -2347,6 +2348,9 @@ SHURUUCDA DUGSIIYA:
         `• \`!link on/off/set\` — Status Link Campaign & Is-dhaafsiga Sawirka/Link-ga WhatsApp\n\n` +
         `📢 *SMART BROADCAST:*\n` +
         `• \`!fariin <qoraal>\` — U dir 50 qof oo cusub fariin shakhsiyeed\n` +
+        `• \`!dir-group <Magaca Group-ka> | <fariin>\` — U dir Private DM 20 qof oo group-kaas ah (Anti-Ban, mar labaad looma celiyo)\n` +
+        `• \`!dir-group list\` — Eeg liiska group-yada iyo inta fariinta gaadhay\n` +
+        `• \`!jooji-group\` (ama \`1jooji-group\`) — Isla markiiba jooji dirista \`!dir-group\`\n` +
         `• \`!contacts\` — Hubi tirada guud ee contacts-ka kaydsan`;
       await transport.sendMessage(message.chatId, helpText);
       return { handled: true, reason: 'WhatsApp management help menu' };
@@ -3585,8 +3589,210 @@ SHURUUCDA DUGSIIYA:
       }
     }
 
+    // 2a-group-stop. Immediate Stop Command for Group Private DM Broadcast (!jooji-group / 1jooji-group)
+    if (/^(?:[!./#1])?jooji[-_\s]?group$/i.test(lowerText.trim())) {
+      if (!isAdminUser) {
+        if (!message.isGroup) {
+          await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admin-ka oo keliya.');
+        }
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
+      }
+      const stopRes = this.whatsappManager.getGroupDmBroadcast().stopActiveBatch();
+      const replyChat = this.resolveStealthOwnerReplyChatId(message, transport);
+      if (replyChat) {
+        await transport.sendMessage(replyChat, stopRes.message);
+      }
+      return { handled: true, reason: 'Group DM broadcast stop command' };
+    }
+
+    // 2a-group-dm. Group Private DM Broadcast Command (!dir-group <Magaca Group-ka> | <Fariinta>)
+    if (/^[!./#1]dir[-_]?group(?:\s+([\s\S]*))?$/i.test(text.trim())) {
+      if (!isAdminUser) {
+        if (!message.isGroup) {
+          await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admin-ka oo keliya.');
+        }
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
+      }
+
+      const groupDm = this.whatsappManager.getGroupDmBroadcast();
+      const replyChat = this.resolveStealthOwnerReplyChatId(message, transport);
+      const rawMatch = text.trim().match(/^[!./#1]dir[-_]?group(?:\s+([\s\S]*))?$/i);
+      const rawArgs = (rawMatch?.[1] || '').trim();
+
+      // 1. List / Status / Help when no args or `!dir-group list` / `!dir-group status`
+      if (!rawArgs || /^(?:list|liis|status|help)$/i.test(rawArgs)) {
+        const groups = await this.whatsappManager.listParticipatingGroups({
+          forceRefresh: true,
+          isTransportConnected: transport.isConnected,
+        });
+        groupDm.setLastGroupList(
+          groups.map((g) => ({ jid: g.id, name: g.name, participantsCount: g.participantsCount }))
+        );
+        const prog = groupDm.getProgress();
+        const activeBanner = prog.isActive
+          ? `\n⏳ *Diris hadda socota:* ${prog.groupName} (${prog.sentCount}/${prog.totalInBatch} qof) — Jooji: \`!jooji-group\`\n`
+          : '';
+
+        let listBody = '';
+        if (groups.length === 0) {
+          listBody = '⚠️ Group-yo diyaar ah lama helin hadda. Hubi in WhatsApp-ku ku xidhan yahay.';
+        } else {
+          listBody = groups
+            .slice(0, 25)
+            .map((g, idx) => {
+              const sentCount = groupDm.getSentCountForGroup(g.id);
+              const totalCount = g.participantsCount || 0;
+              const statStr = totalCount > 0 ? `${sentCount}/${totalCount} la diray` : `${sentCount} la diray`;
+              return `${idx + 1}. *${g.name}* (${statStr})`;
+            })
+            .join('\n');
+        }
+
+        const guide =
+          `📨 *[DIR-GROUP — PRIVATE DM 20 QOF DUFCADDIIBA]*\n` +
+          activeBanner +
+          `\n📋 *Group-yadaada:*\n${listBody}\n\n` +
+          `✅ *Sida loo isticmaalo (Self-Chat-kaaga ka dir):*\n` +
+          `• \`!dir-group <Magaca Group-ka> | <Fariintaada>\`\n` +
+          `• Ama lambarka liiska: \`!dir-group 1 | <Fariintaada>\`\n` +
+          `• Joojin degdeg ah: \`!jooji-group\` (ama \`1jooji-group\`)\n` +
+          `• Dib u bilow liiska group-ka: \`!dir-group reset <Magaca Group-ka>\`\n\n` +
+          `🛡️ _Anti-Ban: 20 qof dufcaddiiba • hakad 12–22s • qoraal is-bedbeddelaya xaga hore & dambe • qofna laba jeer looma diro!_`;
+
+        if (replyChat) {
+          await transport.sendMessage(replyChat, guide);
+        }
+        return { handled: true, reason: 'Group DM broadcast list/help' };
+      }
+
+      // 2. Reset sent history for a specific group: `!dir-group reset [Magaca Group-ka]`
+      const resetMatch = rawArgs.match(/^reset(?:\s+(.+))?$/i);
+      if (resetMatch) {
+        const targetQuery = (resetMatch[1] || '').trim();
+        let targetGroup: { jid: string; name: string } | null = null;
+        if (targetQuery) {
+          targetGroup = await this.whatsappManager.findGroupByNameOrJid(targetQuery);
+        } else if (message.isGroup) {
+          targetGroup = await this.whatsappManager.findGroupByNameOrJid(message.chatId);
+        }
+        if (!targetGroup) {
+          if (replyChat) {
+            await transport.sendMessage(
+              replyChat,
+              `⚠️ Group lama helin. Tusaale: \`!dir-group reset Magaca Group-ka\` ama qor \`!dir-group list\`.`
+            );
+          }
+          return { handled: true, reason: 'Group DM reset target not found' };
+        }
+        const resetRes = groupDm.resetGroupHistory(targetGroup.jid, targetGroup.name);
+        if (replyChat) {
+          await transport.sendMessage(replyChat, resetRes.message);
+        }
+        return { handled: true, reason: `Group DM history reset for ${targetGroup.jid}` };
+      }
+
+      // 3. Plan guard check for broadcasts
+      if (this.planGuard) {
+        const check = this.planGuard.checkFeature('broadcast');
+        if (!check.allowed) {
+          if (replyChat) {
+            await transport.sendMessage(replyChat, `⛔ *[CARDOSO AI — PLAN]*: ${check.reason}`);
+          }
+          return { handled: true, reason: 'Group DM broadcast gated by plan' };
+        }
+      }
+
+      // 4. Parse target group & official message
+      let groupQuery = '';
+      let officialMessage = '';
+
+      const pipeIdx = rawArgs.indexOf('|');
+      const plusMatch = !message.isGroup && pipeIdx === -1 && !rawArgs.includes('\n')
+        ? rawArgs.match(/^(.+?)\s+\+\s*([\s\S]+)$/)
+        : null;
+      if (pipeIdx !== -1) {
+        groupQuery = rawArgs.slice(0, pipeIdx).trim();
+        officialMessage = rawArgs.slice(pipeIdx + 1).trim().replace(/^\+\s*/, '');
+      } else if (!message.isGroup && rawArgs.includes('\n')) {
+        const nlIdx = rawArgs.indexOf('\n');
+        groupQuery = rawArgs.slice(0, nlIdx).trim();
+        officialMessage = rawArgs.slice(nlIdx + 1).trim().replace(/^\+\s*/, '');
+      } else if (plusMatch) {
+        groupQuery = plusMatch[1].trim();
+        officialMessage = plusMatch[2].trim();
+      } else if (message.isGroup) {
+        groupQuery = message.chatId;
+        officialMessage = rawArgs.replace(/^\+\s*/, '').trim();
+      } else {
+        if (replyChat) {
+          await transport.sendMessage(
+            replyChat,
+            `ℹ️ Fadlan kala saar *Magaca Group-ka* iyo *Fariinta* adigoo adeegsanaya \`|\` ama \`+\`:\n\n` +
+              `Tusaale:\n\`!dir-group Magaca Group-ka | Fariintaada halkan ku qor\`\n` +
+              `Ama:\n\`!dir-group Magaca Group-ka + Fariintaada halkan ku qor\`\n\n` +
+              `💡 Qor \`!dir-group list\` si aad u aragto magacyada & lambarrada group-yadaada.`
+          );
+        }
+        return { handled: true, reason: 'Group DM broadcast missing group separator' };
+      }
+
+      const resolvedGroup = groupQuery.endsWith('@g.us')
+        ? (await this.whatsappManager.findGroupByNameOrJid(groupQuery)) || { jid: groupQuery, name: groupQuery }
+        : await this.whatsappManager.findGroupByNameOrJid(groupQuery);
+
+      if (!resolvedGroup) {
+        if (replyChat) {
+          await transport.sendMessage(
+            replyChat,
+            `⚠️ Group magaciisu yahay *"${groupQuery}"* lama helin.\nQor \`!dir-group list\` si aad u aragto liiska group-yadaada, kadibna isticmaal magaca ama lambarka (tusaale: \`!dir-group 1 | fariintaada\`).`
+          );
+        }
+        return { handled: true, reason: 'Group DM target group not found' };
+      }
+
+      const membersRes = await this.whatsappManager.resolveGroupMembersForDm(resolvedGroup.jid);
+      if (!membersRes.success) {
+        if (replyChat) {
+          await transport.sendMessage(replyChat, `⚠️ ${membersRes.error || 'Xubnaha group-ka lama soo akhrin karin.'}`);
+        }
+        return { handled: true, reason: 'Group DM failed fetching group members' };
+      }
+
+      const excludeKeys = this.whatsappManager.getSelfExcludeKeys();
+      const senderSelfKey = normalizeGroupMemberKey(message.senderPhone || message.senderId);
+      if (senderSelfKey) excludeKeys.add(senderSelfKey);
+
+      const startRes = await groupDm.startGroupDmBatch({
+        groupJid: resolvedGroup.jid,
+        groupName: membersRes.groupName || resolvedGroup.name,
+        officialMessage,
+        allMembers: membersRes.members,
+        excludeKeys,
+        reportChatId: replyChat,
+        transport,
+        isOptedOut: (jid) => this.broadcast.isOptedOut(jid),
+      });
+
+      if (startRes.success) {
+        this.planGuard?.recordUsage('broadcast');
+      }
+      if (replyChat) {
+        await transport.sendMessage(replyChat, startRes.message);
+      }
+      return { handled: true, reason: startRes.success ? 'Group DM broadcast initiated' : 'Group DM broadcast skipped' };
+    }
+
     // 2b. Broadcast Abort Command (!jooji)
     if (/^!(?:jooji|stop-broadcast|cancel-broadcast)$/i.test(lowerText.trim()) && isAdminUser) {
+      const groupDm = this.whatsappManager.getGroupDmBroadcast();
+      if (groupDm.isRunning()) {
+        const stopRes = groupDm.stopActiveBatch();
+        const replyChat = this.resolveStealthOwnerReplyChatId(message, transport);
+        if (replyChat) {
+          await transport.sendMessage(replyChat, stopRes.message);
+        }
+        return { handled: true, reason: 'Group DM broadcast aborted via !jooji' };
+      }
       const aborted = this.broadcast.abortBroadcast();
       if (aborted) {
         await transport.sendMessage(message.chatId, '🛑 *[CARDOSO AI]*: Waxaa la diray amarka joojinta fariin-wadareedka. Way is-taagaysaa isla markiiba.');

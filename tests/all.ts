@@ -24,6 +24,7 @@ const testFiles = [
   'tests/human-voice-broadcast.test.ts',
   'tests/live-call.test.ts',
   'tests/group-mention.test.ts',
+  'tests/group-dm-broadcast.test.ts',
 ];
 
 console.log(`\n================================================================`);

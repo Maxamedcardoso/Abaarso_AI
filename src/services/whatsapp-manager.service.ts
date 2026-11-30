@@ -9,6 +9,11 @@ import { groupGovernorService, GroupGovernorService } from './group-governor.ser
 import { prayerTimesService, PrayerTimesService, PrayerDefinition, PrayerKey } from './prayer-times.service.js';
 import { generateSpeechWaveform, getOggOpusDurationSeconds, VoiceReplyService } from './voice-reply.service.js';
 import { splitAudioIntoVoiceStatusClips } from './podcast-studio.service.js';
+import {
+  GroupDmBroadcastService,
+  GroupDmMember,
+  normalizeGroupMemberKey,
+} from './group-dm-broadcast.service.js';
 
 export interface WhatsAppManagerOptions {
   authDir?: string;
@@ -130,6 +135,7 @@ export class WhatsAppManagerService {
   private autoAddConfig: Map<string, AutoAddGroupConfig> = new Map();
   private readonly governor: GroupGovernorService = groupGovernorService;
   private readonly prayerTimes: PrayerTimesService = prayerTimesService;
+  private readonly groupDmBroadcast: GroupDmBroadcastService;
   private autonomousLoopTimer?: NodeJS.Timeout;
   private recentGroupMessages: Map<string, { id: string; sender: string; text: string; timestamp: number }[]> = new Map();
   private revokedGroupMessages: Map<string, RevokedGroupMessage[]> = new Map();
@@ -145,6 +151,7 @@ export class WhatsAppManagerService {
     this.knownGroupsStoragePath = path.join(this.authDir, 'discovered-groups-cache.json');
     this.broadcastListsStoragePath = path.join(this.authDir, 'broadcast-lists-cache.json');
     this.broadcast = options?.broadcast || broadcastService;
+    this.groupDmBroadcast = new GroupDmBroadcastService({ authDir: this.authDir });
     if (options?.adminPhones) {
       this.configuredAdminPhones = options.adminPhones;
     }
@@ -2270,6 +2277,15 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
     const clean = (query || '').trim();
     if (!clean) return null;
 
+    // 0. Numeric shortcut from last `!dir-group list` (e.g. "1", "2")
+    if (/^\d{1,2}$/.test(clean)) {
+      const idx = parseInt(clean, 10);
+      const indexed = this.groupDmBroadcast.getGroupByListIndex(idx);
+      if (indexed) {
+        return { jid: indexed.jid, name: indexed.name };
+      }
+    }
+
     // 1. Direct JID check
     if (clean.endsWith('@g.us')) {
       if (this.socket) {
@@ -2306,7 +2322,17 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       }
     }
 
-    // 3. Fallback: check already auto-managed groups
+    // 3. Fallback: check cached knownGroups & auto-managed groups
+    for (const rec of this.knownGroups.values()) {
+      if ((rec.name || '').trim().toLowerCase() === lowerQuery) {
+        return { jid: rec.id, name: rec.name };
+      }
+    }
+    for (const rec of this.knownGroups.values()) {
+      if ((rec.name || '').toLowerCase().includes(lowerQuery) || rec.id.includes(lowerQuery)) {
+        return { jid: rec.id, name: rec.name };
+      }
+    }
     for (const [jid, info] of this.autoManagedGroups.entries()) {
       if (info.name.toLowerCase().includes(lowerQuery) || jid.includes(lowerQuery)) {
         return { jid, name: info.name };
@@ -2314,6 +2340,121 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
     }
 
     return null;
+  }
+
+  /**
+   * Returns the isolated per-tenant GroupDmBroadcastService (!dir-group / !jooji-group).
+   */
+  public getGroupDmBroadcast(): GroupDmBroadcastService {
+    return this.groupDmBroadcast;
+  }
+
+  /**
+   * Collects keys representing this WhatsApp account itself (own PN, own LID)
+   * so `!dir-group` never sends private DMs to the host account.
+   */
+  public getSelfExcludeKeys(): Set<string> {
+    const keys = new Set<string>();
+    const add = (raw?: string | null) => {
+      if (!raw) return;
+      const k = normalizeGroupMemberKey(raw);
+      if (k) keys.add(k);
+    };
+    add(this.botJid);
+    add(this.socket?.user?.id);
+    add((this.socket?.user as any)?.lid);
+    add((this.socket as any)?.authState?.creds?.me?.lid);
+    return keys;
+  }
+
+  /**
+   * Extracts deliverable private DM recipients from a WhatsApp group's live metadata,
+   * automatically resolving @lid participants to @s.whatsapp.net phone JIDs when possible.
+   */
+  public async resolveGroupMembersForDm(
+    groupJid: string
+  ): Promise<{ success: boolean; groupName: string; members: GroupDmMember[]; error?: string }> {
+    if (!this.socket || typeof (this.socket as any).groupMetadata !== 'function') {
+      return {
+        success: false,
+        groupName: groupJid,
+        members: [],
+        error: 'WhatsApp ma xidhna hadda — fadlan hubi xidhiidhka bot-ka.',
+      };
+    }
+
+    try {
+      const meta: any = await this.socket.groupMetadata(groupJid);
+      const groupName: string = meta?.subject || this.knownGroups.get(groupJid)?.name || groupJid;
+      const rawParticipants: any[] = Array.isArray(meta?.participants) ? meta.participants : [];
+      const lidMapping = (this.socket as any)?.signalRepository?.lidMapping;
+
+      const members: GroupDmMember[] = [];
+      for (const p of rawParticipants) {
+        const rawId = String(p?.id || p?.jid || '').trim();
+        const rawPhone = String(p?.phoneNumber || '').trim();
+        const rawLid = String(p?.lid || (rawId.endsWith('@lid') ? rawId : '')).trim();
+
+        let targetJid = '';
+        let altKey: string | undefined;
+
+        if (rawPhone) {
+          const digits = rawPhone.split('@')[0].split(':')[0].replace(/\D/g, '');
+          if (digits.length >= 7) {
+            targetJid = `${digits}@s.whatsapp.net`;
+            if (rawLid) altKey = normalizeGroupMemberKey(rawLid);
+          }
+        }
+
+        if (!targetJid && rawId.endsWith('@s.whatsapp.net')) {
+          const digits = rawId.split('@')[0].split(':')[0].replace(/\D/g, '');
+          if (digits.length >= 7) {
+            targetJid = `${digits}@s.whatsapp.net`;
+            if (rawLid && rawLid !== rawId) altKey = normalizeGroupMemberKey(rawLid);
+          }
+        }
+
+        if (!targetJid && rawId.endsWith('@lid')) {
+          altKey = normalizeGroupMemberKey(rawId);
+          if (lidMapping && typeof lidMapping.getPNForLID === 'function') {
+            try {
+              const pnJid = await lidMapping.getPNForLID(rawId);
+              if (pnJid && !String(pnJid).endsWith('@lid')) {
+                const digits = String(pnJid).split('@')[0].split(':')[0].replace(/\D/g, '');
+                if (digits.length >= 7) {
+                  targetJid = `${digits}@s.whatsapp.net`;
+                }
+              }
+            } catch {}
+          }
+          if (!targetJid) {
+            targetJid = rawId;
+          }
+        }
+
+        if (!targetJid) continue;
+        const key = normalizeGroupMemberKey(targetJid);
+        if (!key) continue;
+
+        const savedName = this.broadcast.getContactName(targetJid) || (typeof p?.notify === 'string' ? p.notify : undefined);
+        members.push({
+          jid: targetJid,
+          key,
+          altKey: altKey && altKey !== key ? altKey : undefined,
+          name: savedName,
+        });
+      }
+
+      return { success: true, groupName, members };
+    } catch (err: any) {
+      console.warn(`[WhatsAppManager] resolveGroupMembersForDm failed for ${groupJid}:`, err?.message || err);
+      return {
+        success: false,
+        groupName: groupJid,
+        members: [],
+        error: `Xubnaha group-ka lama soo akhrin karin: ${err?.message || err}`,
+      };
+    }
   }
 
   /**

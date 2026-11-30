@@ -1718,6 +1718,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       lowerText.startsWith('!liis') ||
       lowerText.startsWith('!xiriir') ||
       lowerText.startsWith('!jooji') ||
+      lowerText.startsWith('1jooji-group') ||
+      lowerText.startsWith('1jooji_group') ||
+      lowerText.startsWith('jooji-group') ||
+      lowerText.startsWith('!dir-group') ||
+      lowerText.startsWith('!dir_group') ||
+      lowerText.startsWith('1dir-group') ||
       lowerText.startsWith('!dar') ||
       lowerText.startsWith('!add') ||
       lowerText.startsWith('!kudar') ||
