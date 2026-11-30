@@ -14,7 +14,7 @@ import { VoiceReplyService } from '../services/voice-reply.service.js';
 import { ResponseCacheService } from '../services/response-cache.service.js';
 import { EmotionDetector } from './emotion-detector.js';
 import { detectInstantGreetingReply, polishSomaliReply } from './somali-dictionary.js';
-import { evaluateNaturalSilence } from './conversation-filter.js';
+import { evaluateNaturalSilence, detectMoneyRequestReply } from './conversation-filter.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 import { BroadcastService, broadcastService } from '../services/broadcast.service.js';
 import { BotCategory, PlanGuard } from '../tenants/plan-catalog.js';
@@ -155,6 +155,29 @@ export class StudentAdvisorEngine {
         language: lang,
         latencyMs: Date.now() - startTime,
       };
+    }
+
+    // 3e. Personal/Group Money-Request Guard:
+    // Whenever someone asks for money, a loan, Zaad/eDahab/EVC, or airtime in Personal/Group chat,
+    // immediately reply briefly ("Ma hayo sxb, hadda ma heli karo") without invoking AI.
+    if (!media) {
+      const moneyRefusal = detectMoneyRequestReply({
+        text: content,
+        userGender: knownGender,
+        roleCategory: this.tenantCategory,
+        isGroup,
+      });
+      if (moneyRefusal) {
+        await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'user', content, languageDetected: lang, timestamp });
+        await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'model', content: moneyRefusal, languageDetected: lang, timestamp: Date.now() });
+        return {
+          replyText: moneyRefusal,
+          studentId: student.studentId,
+          intent: 'general',
+          language: lang,
+          latencyMs: Date.now() - startTime,
+        };
+      }
     }
 
     // 1.5. Instant Islamic/Somali greeting shortcut — ultra-short natural WhatsApp replies (0 AI quota!)
@@ -742,11 +765,26 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
 
     // 11. Call AI provider (lively natural temperature for personal chat, crisp & accurate for business/education)
     const roleTemperature = this.tenantCategory === 'business' ? 0.65 : this.tenantCategory === 'education' ? 0.72 : 0.85;
+    const asksDetailedExplanation =
+      intentResult.intent === 'programming' ||
+      intentResult.intent === 'homework' ||
+      /(?:faahfaahi|sharaxaad\s+dheer|si\s+faahfaahsan|step\s*by\s*step|tallaabo|code|koodh|essay|assignment|barnaamij|program)/i.test(content);
+    const maxOutputTokens = wantsVoice
+      ? 1800
+      : asksDetailedExplanation
+        ? 650
+        : (this.tenantCategory === 'business' || this.tenantCategory === 'education')
+          ? 480
+          : media?.type === 'audio'
+            ? 320
+            : isGroup
+              ? 150
+              : 210;
     const aiResult = await this.ai.generateResponse(enrichedPrompt, aiHistory, {
       systemInstruction,
       studentId: student.studentId,
       temperature: roleTemperature,
-      maxOutputTokens: wantsVoice ? 1800 : (isGroup && input.isDirectGroupTag ? 260 : 750),
+      maxOutputTokens,
       media: media ? { mimeType: media.mimeType, dataBase64: media.dataBase64 } : undefined,
     });
     if (!aiResult.text.includes('Zero-Cost Safeguard') && !aiResult.text.includes('API key is missing')) {

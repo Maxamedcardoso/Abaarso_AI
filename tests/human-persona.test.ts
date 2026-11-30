@@ -249,6 +249,260 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
 
   botPeerRegistry.clearForTests();
 
+  // 10. Money Request Refusal + Modern Somali Friend Persona + Short-Reply Token Caps
+  const { detectMoneyRequestReply } = await import('../src/advisor/conversation-filter.js');
+
+  for (const moneyAsk of [
+    'sxb lacag ma haysaa?',
+    'wll 5 dollar ii soo tuur zaad',
+    'walaal 10$ i amaahi berri baan kuu soo celinayaa',
+    'sxb edahab 20 dollar igu soo shub',
+    'sxb ku shubasho 1 dollar ii soo dir',
+    'lacag baan u baahanahay sxb',
+    'wax yar oo kharash ah ma igu caawin kartaa?',
+    'sxb deyn baan rabaa',
+    'sxb lacag?',
+    'wll 5 dollar',
+    '@cardoso lacag ii soo dir',
+    'can you lend me $10 bro?',
+    'bro send me some money',
+  ]) {
+    const reply = detectMoneyRequestReply({ text: moneyAsk, userGender: 'male', roleCategory: 'personal' });
+    assert(
+      reply === 'Ma hayo sxb, hadda ma heli karo',
+      `Money request "${moneyAsk}" replies "Ma hayo sxb, hadda ma heli karo" (got "${reply}")`
+    );
+  }
+
+  const femaleMoneyReply = detectMoneyRequestReply({
+    text: 'wll lacag ma ii haysaa?',
+    userGender: 'female',
+    roleCategory: 'personal',
+  });
+  assert(
+    femaleMoneyReply === 'Ma hayo wll, hadda ma heli karo',
+    `Female contact money ask uses gender-respectful "Ma hayo wll, hadda ma heli karo" (got "${femaleMoneyReply}")`
+  );
+
+  for (const nonMoneyAsk of [
+    'sarifka lacagta maanta waa imisa?',
+    'sidee lacag online looga sameeyaa?',
+    'waa maxay lacagta adduunka ugu qaalisan?',
+    'lacagtii waa kuu soo diray sxb',
+    'sxb lacagtaan kuu hayaa goormaad qaadanaysaa?',
+    'sxb lacag baan haystaa',
+    'telefoonku ma 100 dollar baa?',
+    '!balance',
+  ]) {
+    const reply = detectMoneyRequestReply({ text: nonMoneyAsk, userGender: 'male', roleCategory: 'personal' });
+    assert(reply === null, `Does NOT false-trigger money refusal on "${nonMoneyAsk}" (got "${reply}")`);
+  }
+
+  assert(
+    detectMoneyRequestReply({ text: 'sxb 5 dollar ma ii haysaa?', userGender: 'male', roleCategory: 'business' }) === null,
+    'Business role NEVER triggers personal money refusal'
+  );
+  assert(
+    detectMoneyRequestReply({ text: 'lacagta koorsadu waa imisa?', userGender: 'male', roleCategory: 'education' }) === null,
+    'Education role NEVER triggers personal money refusal'
+  );
+
+  // PromptBuilder checks for upgraded Somali friend persona & group behavior
+  const upgradedPersonalPrompt = PromptBuilder.buildSystemInstruction({
+    detectedLanguage: 'so',
+    roleCategory: 'personal',
+    ownerDisplayName: 'Maxamed Daahir',
+    userGender: 'male',
+  });
+  assert(upgradedPersonalPrompt.includes('QORAAL DHAADHEER HA QORIN MARNABA'), 'Prompt strictly forbids long texts');
+  assert(upgradedPersonalPrompt.includes('1–3 short lines'), 'Prompt enforces 1-3 short lines default');
+  assert(upgradedPersonalPrompt.includes('0–2 emoji'), 'Prompt enforces 0-2 emoji limit');
+  assert(upgradedPersonalPrompt.includes('sarcasm fudud'), 'Prompt enables light humor/sarcasm banter');
+  assert(upgradedPersonalPrompt.includes('FAHAMKA CONVERSATION-KA'), 'Prompt includes conversation understanding rules');
+  assert(upgradedPersonalPrompt.includes('Ma hayo sxb, hadda ma heli karo'), 'Prompt includes exact money refusal rule');
+  assert(upgradedPersonalPrompt.length < 16000, `Upgraded personal prompt stays lean (${upgradedPersonalPrompt.length} chars)`);
+
+  const upgradedGroupPrompt = PromptBuilder.buildSystemInstruction({
+    detectedLanguage: 'so',
+    roleCategory: 'personal',
+    isGroupChat: true,
+    isDirectGroupTag: true,
+    ownerDisplayName: 'Maxamed Daahir',
+  });
+  assert(upgradedGroupPrompt.includes('WHATSAPP GROUP CHAT MODE (100% REAL HUMAN'), 'Group prompt preserves stealth mode header');
+  assert(upgradedGroupPrompt.includes('War naga daa') && upgradedGroupPrompt.includes('Haye sxb'), 'Group prompt includes ultra-short Somali friend examples');
+  assert(upgradedGroupPrompt.includes('Uma baahnid inaad fariin kasta ka jawaabto'), 'Group prompt tells bot not to reply to every message');
+
+  // AdvisorEngine integration: money refusal bypasses AI + tight maxOutputTokens for casual personal/group chats
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const { SQLiteStudentMemory } = await import('../src/memory/sqlite-memory.js');
+  const { StudentAdvisorEngine } = await import('../src/advisor/advisor-engine.js');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardoso-persona-'));
+  const mem = new SQLiteStudentMemory(path.join(tmpDir, 'persona.db'));
+  await mem.initialize();
+  const capturedTokenCaps: number[] = [];
+  let aiCallCount = 0;
+  const fakeAI: any = {
+    generateResponse: async (_prompt: string, _history: any[], opts: any) => {
+      aiCallCount++;
+      capturedTokenCaps.push(opts?.maxOutputTokens ?? -1);
+      return { text: 'Haye sxb, waa caadi.', provider: 'mock' };
+    },
+    getQuotaStatus: () => ({ dailyUsed: 0, dailyLimit: 1000 }),
+  };
+  const advisor = new StudentAdvisorEngine(mem, fakeAI, {
+    tenantCategory: 'personal',
+    ownerDisplayName: 'Maxamed Daahir',
+  });
+
+  const moneyOut = await advisor.processMessage({
+    rawSenderId: '252634200001@s.whatsapp.net',
+    chatId: '252634200001@s.whatsapp.net',
+    isGroup: false,
+    content: 'sxb 10 dollar zaad ii soo tuur',
+    senderName: 'Cali',
+  });
+  assert(
+    moneyOut.replyText === 'Ma hayo sxb, hadda ma heli karo' && aiCallCount === 0,
+    `AdvisorEngine returns exact money refusal immediately with 0 AI calls (got "${moneyOut.replyText}", calls=${aiCallCount})`
+  );
+
+  await advisor.processMessage({
+    rawSenderId: '252634200002@s.whatsapp.net',
+    chatId: '252634200002@s.whatsapp.net',
+    isGroup: false,
+    content: 'caawa ciyaarta ma daawanaysaa sxb?',
+    senderName: 'Axmed',
+  });
+  assert(
+    capturedTokenCaps[0] > 0 && capturedTokenCaps[0] <= 220,
+    `Casual personal chat uses tight maxOutputTokens cap (got ${capturedTokenCaps[0]})`
+  );
+
+  await advisor.processMessage({
+    rawSenderId: '252634200003@s.whatsapp.net',
+    chatId: '120363000999@g.us',
+    isGroup: true,
+    isDirectGroupTag: true,
+    content: 'xagee joogtaa caawa?',
+    senderName: 'Axmed',
+  });
+  assert(
+    capturedTokenCaps[1] > 0 && capturedTokenCaps[1] <= 160,
+    `Casual group chat uses ultra-tight maxOutputTokens cap (got ${capturedTokenCaps[1]})`
+  );
+
+  await advisor.processMessage({
+    rawSenderId: '252634200004@s.whatsapp.net',
+    chatId: '252634200004@s.whatsapp.net',
+    isGroup: false,
+    content: 'sharaxaad dheer oo code python ah iga sii sorting algorithms',
+    senderName: 'Axmed',
+  });
+  assert(
+    capturedTokenCaps[2] >= 600,
+    `Explicit coding/detailed request still gets full explanation token budget (got ${capturedTokenCaps[2]})`
+  );
+
+  // 11. Zero Ghost Typing Verification on WhatsAppBaileysTransport
+  const { WhatsAppBaileysTransport } = await import('../src/transports/whatsapp-baileys.js');
+  const { WhatsAppManagerService } = await import('../src/services/whatsapp-manager.service.js');
+
+  const authDir = path.join(tmpDir, 'baileys-auth');
+  fs.mkdirSync(authDir, { recursive: true });
+  const testWaManager = new WhatsAppManagerService({
+    authDir,
+    statusStoragePath: path.join(tmpDir, 'statuses.json'),
+  });
+  testWaManager.setBotJid('252634949642@s.whatsapp.net');
+
+  const transport = new WhatsAppBaileysTransport({
+    authDir,
+    tenantId: 'test_zero_ghost_typing',
+    whatsappManager: testWaManager,
+    autoSyncContactsOnEmpty: false,
+    allowEnvSessionRestore: false,
+  });
+
+  const events: string[] = [];
+  const mockSocket: any = {
+    user: { id: '252634949642:0@s.whatsapp.net' },
+    readMessages: async () => {},
+    sendPresenceUpdate: async (presence: string, _jid?: string) => {
+      events.push(`presence:${presence}`);
+    },
+    sendMessage: async (_jid: string, payload: any) => {
+      events.push(`sendMessage:${typeof payload?.text === 'string' ? payload.text.trim().slice(0, 16) : 'media'}`);
+      return { key: { id: 'sent_1' } };
+    },
+    end: () => {},
+  };
+  (transport as any).socket = mockSocket;
+  (transport as any).connected = true;
+
+  // Register a handler that intentionally sends NOTHING (simulates [SILENCE], sticker, @all, unmentioned group)
+  transport.onMessage(async () => {
+    // Stay 100% silent — do not call transport.sendMessage
+  });
+
+  await (transport as any).processIncomingBaileysMessage({
+    key: { id: 'zg_1', remoteJid: '252634333111@s.whatsapp.net', fromMe: false },
+    message: { conversation: 'waan fiicanahay alx' },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+  });
+  await (transport as any).processIncomingBaileysMessage({
+    key: { id: 'zg_2', remoteJid: '252634333222@s.whatsapp.net', fromMe: false },
+    message: { conversation: 'asc sxb maxaa jira?' },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+  });
+  await (transport as any).processIncomingBaileysMessage({
+    key: { id: 'zg_3', remoteJid: '120363000888@g.us', participant: '252634333333@s.whatsapp.net', fromMe: false },
+    message: { conversation: 'asxaabta sheeko cusub' },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+  });
+  await (transport as any).processIncomingBaileysMessage({
+    key: { id: 'zg_4', remoteJid: '252634333444@s.whatsapp.net', fromMe: false },
+    message: { stickerMessage: { mimetype: 'image/webp' } },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+  });
+
+  const composingWhenSilent = events.filter((e) => e === 'presence:composing').length;
+  assert(
+    composingWhenSilent === 0,
+    `ZERO ghost typing when handler sends no reply (composing events=${composingWhenSilent}, events=[${events.join(', ')}])`
+  );
+
+  // Now verify that when a real non-empty text reply IS sent, composing -> paused -> sendMessage fires cleanly
+  const prevPace = process.env.WHATSAPP_TYPING_PACE_MS;
+  process.env.WHATSAPP_TYPING_PACE_MS = '5';
+  events.length = 0;
+  try {
+    await transport.sendMessage('252634333111@s.whatsapp.net', 'Haye sxb');
+    assert(
+      events[0] === 'presence:composing' &&
+        events[1] === 'presence:paused' &&
+        events[2]?.startsWith('sendMessage:Haye sxb'),
+      `Typing presence fires ONLY when sending actual text: composing -> paused -> sendMessage (got [${events.join(', ')}])`
+    );
+
+    events.length = 0;
+    await transport.sendMessage('252634333111@s.whatsapp.net', '   ');
+    assert(
+      !events.includes('presence:composing'),
+      `Whitespace-only send does NOT flash composing presence (events=[${events.join(', ')}])`
+    );
+  } finally {
+    if (prevPace === undefined) delete process.env.WHATSAPP_TYPING_PACE_MS;
+    else process.env.WHATSAPP_TYPING_PACE_MS = prevPace;
+    await transport.stop();
+    testWaManager.setSocket(null);
+    mem.close();
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+
   console.log('----------------------------------------');
   console.log(`Suite Summary: ${passed} Passed, ${failed} Failed`);
   console.log('----------------------------------------\n');
@@ -259,7 +513,7 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
 // Auto-run if executed directly
 if (process.argv[1]?.endsWith('human-persona.test.ts')) {
   runHumanPersonaTests().then(res => {
-    if (!res.passed) process.exit(1);
+    process.exit(res.passed ? 0 : 1);
   });
 }
 

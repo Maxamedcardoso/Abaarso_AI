@@ -225,3 +225,79 @@ export function isPreTypingSilent(text: string, isSticker: boolean = false): boo
   const decision = evaluateNaturalSilence({ text: trimmed });
   return decision.silent;
 }
+
+export interface MoneyRequestCheckInput {
+  text: string;
+  userGender?: 'male' | 'female' | 'unknown';
+  roleCategory?: 'personal' | 'business' | 'education';
+  isGroup?: boolean;
+}
+
+// Informational / educational / exchange-rate / earning-online questions that mention money (NOT asking you for cash)
+const MONEY_INFO_OR_HOWTO_RE =
+  /(?:sarif(?:ka)?|exchange\s+rate|waa\s+maxay\s+lacag|sidee\s+(?:lacag|doolar|dollar)|sida\s+(?:lacag|doolar|dollar)\s+loo|how\s+to\s+(?:make|earn|save|invest)\s+money|looga\s+sameey|loo\s+shaqeyst|loo\s+kaydsad|loo\s+maalgash|adduunka\s+ugu\s+qaalisan|taariikhda\s+lacag|currency\s+of|forex|bitcoin|crypto|inflation|sicir[\s-]?barar)/i;
+
+// Money / loan / mobile-money / airtime nouns in Somali & English
+const MONEY_NOUN_RE =
+  /(?:\blacag(?:ta|tii|aa|o|ba|baan)?\b|\bshilin\b|\bdoolar\b|\bdolar\b|\bdollars?\b|\$\s*\d+|\d+\s*\$|\bzaad(?:ka)?\b|\bedahab\b|\be-dahab\b|\bevc(?:\s*plus)?\b|\bsahal\b|\bdeyn\b|\bdayn\b|\bamaah\b|\bbiil(?:ka)?\b|\bkharash(?:ka)?\b|\bku\s*shubasho\b|\bkushubasho\b|\bkaadh(?:ka)?\b|\bkadh(?:ka)?\b|\bqaaraan\b|\bmoney\b|\bcash\b|\bloan\b|\bairtime\b|\bcredit\b|\bbucks\b)/i;
+
+// Somali & English verbs/phrases indicating someone is asking YOU to give/lend/send them money
+const MONEY_ASK_ACTION_RE =
+  /(?:\b(?:ii|i|igu|iigu)\s*(?:soo\s*)?(?:dir|tuur|shub|sii|dhiib|keen|amaah[io]?|deym[io]?|daym[io]?|caawi|caawin|hay|haysaa|haysa|heli\s*kartaa|siin\s*kartaa|diri\s*kartaa|tuuri\s*kartaa|shubi\s*kartaa)\b|\b(?:isoo|iguso|ituur|idir|ishub|idhiib|isii)\b|\b(?:iga|i)\s*(?:caawi|caawin|amaah[io]?)\b|\bma\s+(?:haysaa|haysa|haystaa|haysataa|ii\s*haysaa|igu\s*haysaa|ii\s*haystaa|heli\s*kartaa|ii\s*heli\s*kartaa|i\s*siin\s*kartaa|ii\s*siin\s*kartaa|ii\s*soo\s*diri\s*kartaa|igu\s*soo\s*tuuri\s*kartaa|igu\s*caawin\s*kartaa|ii\s*amaahin\s*kartaa)\b|\b(?:baan|ban|waan|wan)\s+(?:u\s*baahan(?:ahay)?|u\s*baahnaa|rabaa|raba|doonay(?:aa|a))\b|\b(?:send\s+me|lend\s+me|loan\s+me|give\s+me|spot\s+me|borrow|wire\s+me|transfer\s+me|cashapp\s+me|paypal\s+me|help\s+me\s+with|do\s+you\s+have|got\s+any|need\s+(?:some\s+)?(?:money|cash|dollars?))\b)/i;
+
+// Direct Somali loan-request verbs that unambiguously mean asking to borrow money even without "lacag"
+const DIRECT_LOAN_ASK_RE =
+  /(?:\b(?:ii|i|iga)\s*(?:amaah[io]|amaahin|deym[io]|daym[io])\b|\bdeyn\s+(?:ii|i)\s*(?:sii|amaah)|\bdayn\s+(?:ii|i)\s*(?:sii|amaah)|\bcan\s+i\s+borrow\b|\blend\s+me\s+(?:\$?\d+|some))/i;
+
+// Ultra-short direct money prompts like "sxb lacag?", "wll 5 dollar", "sxb 10$ zaad", "wll ku shubasho"
+const SHORT_DIRECT_MONEY_ASK_RE =
+  /^(?:(?:sxb|sxp|wll|walaal|walaalo|bro|war|bal|abaayo|saaxiib|hey|hi)\s+)?(?:(?:\$?\d+(?:\.\d+)?\s*(?:dollar|doolar|dolar|\$|shilin)?\s*)?(?:lacag|deyn|dayn|biil|kharash|zaad|zaadka|edahab|e-dahab|evc|sahal|ku\s*shubasho|kushubasho|kaadh|kadh|airtime)|\$?\d+(?:\.\d+)?\s*(?:dollar|doolar|dolar|\$))(?:\s+(?:yar|zaad|zaadka|edahab|evc|sahal|sxb|sxp|wll|walaal|bro|please|pls|plz))*\s*[?؟!]*$/i;
+
+// Messages where the SENDER is sending/paying money TO you (never refuse those!)
+const SENDER_GIVING_MONEY_RE =
+  /(?:\b(?:kuu|kugu)\s*(?:soo\s*)?(?:dir(?:ay|aa|ayaa)?|tuur(?:ay|aa|ayaa)?|shub(?:ay|aa|ayaa)?|dhiib(?:ay|aa|ayaa)?|hay(?:aa|o|staa)?)\b|\b(?:i\s+sent\s+(?:you|u)|sending\s+(?:you|u)|paid\s+(?:you|u)|sent\s+(?:you|u)\s+(?:the\s+)?money)\b)/i;
+
+/**
+ * Detects personal/group requests asking the phone owner for money, a loan, Zaad/eDahab/EVC, or airtime,
+ * and returns a crisp human Somali refusal ("Ma hayo sxb, hadda ma heli karo").
+ *
+ * Strictly skipped for Business & Education roles so customer pricing/payment queries are never affected.
+ */
+export function detectMoneyRequestReply(input: MoneyRequestCheckInput): string | null {
+  if (input.roleCategory === 'business' || input.roleCategory === 'education') {
+    return null;
+  }
+
+  const raw = (input.text || '').trim();
+  if (!raw) return null;
+  // Never intercept explicit bot commands (!, /, ., #)
+  if (/^[!./#][a-zA-Z0-9_-]+/.test(raw)) return null;
+
+  // Strip @mentions (e.g. "@cardoso", "@25263...") before analyzing
+  const cleaned = raw.replace(/@[\w.+-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+
+  // Ignore general-knowledge / exchange-rate / how-to-earn-money questions
+  if (MONEY_INFO_OR_HOWTO_RE.test(cleaned)) {
+    return null;
+  }
+
+  const hasAskAction = MONEY_ASK_ACTION_RE.test(cleaned);
+  const hasDirectLoan = DIRECT_LOAN_ASK_RE.test(cleaned);
+
+  // If the sender is telling you THEY sent/hold money for YOU (and not asking for a loan/send), don't trigger
+  if (SENDER_GIVING_MONEY_RE.test(cleaned) && !hasAskAction && !hasDirectLoan) {
+    return null;
+  }
+
+  const hasMoneyNoun = MONEY_NOUN_RE.test(cleaned);
+  const isShortDirectMoneyAsk = SHORT_DIRECT_MONEY_ASK_RE.test(cleaned);
+
+  if (hasDirectLoan || (hasMoneyNoun && hasAskAction) || isShortDirectMoneyAsk) {
+    return input.userGender === 'female'
+      ? 'Ma hayo wll, hadda ma heli karo'
+      : 'Ma hayo sxb, hadda ma heli karo';
+  }
+
+  return null;
+}

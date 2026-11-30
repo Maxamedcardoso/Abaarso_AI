@@ -35,7 +35,6 @@ import {
   tagOutboundBotText,
 } from '../pipeline/bot-peer-guard.js';
 import { detectDirectGroupMention } from '../pipeline/group-mention.js';
-import { isPreTypingSilent } from '../advisor/conversation-filter.js';
 
 export interface BaileysTransportOptions {
   authDir?: string;
@@ -2045,39 +2044,39 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     };
 
     if (this.messageHandler) {
-      // Live authentic presence: show "Recording audio..." for voice notes, and "Typing..." ONLY when
-      // the bot is actually going to reply (NEVER flash "Typing..." in groups on unmentioned msgs, @all, or !off group).
+      // ZERO GHOST TYPING RULE:
+      // NEVER send "composing" ("Typing...") BEFORE messageHandler decides whether to reply!
+      // If the bot stays silent ([SILENCE], sticker, closure, @all, !off, unmentioned group),
+      // the user MUST NEVER see "Typing...".
+      // "composing" is ONLY triggered inside sendMessage() right when a real text reply is actually being sent!
+      // For explicit voice/podcast requests where audio synthesis takes a few seconds, show "recording" only when allowed.
       const senderCheckKey = resolvedSenderPhone || (isGroup ? senderId : chatId);
       const aiAllowedForPresence =
         this.whatsappManager.isAIEnabled() &&
         !this.whatsappManager.isAIDisabledForNumber(senderCheckKey) &&
         (!isGroup || (isMentioned && !isMassMention && this.whatsappManager.isGroupAIEnabled(chatId)));
-      const willLikelyStaySilent = !mediaAttachment && !isDirectPersonalTag && isPreTypingSilent(cleanIncomingText, isSticker);
-      const canShowPresence = Boolean(
-        this.socket &&
-        !msg.key.fromMe &&
-        !isBroadcastList &&
-        chatId !== 'status@broadcast' &&
-        aiAllowedForPresence &&
-        !willLikelyStaySilent
-      );
       const wantsRecordingPresence = Boolean(
         isAudio ||
         mediaAttachment?.type === 'audio' ||
         hasVoiceCommand ||
         /^[!./#]podcast\b/i.test(lowerText)
       );
+      const canShowRecordingPresence = Boolean(
+        this.socket &&
+        wantsRecordingPresence &&
+        !msg.key.fromMe &&
+        !isBroadcastList &&
+        chatId !== 'status@broadcast' &&
+        aiAllowedForPresence
+      );
       let presenceKeepAlive: NodeJS.Timeout | undefined;
-      if (canShowPresence) {
-        const presenceMode = wantsRecordingPresence ? 'recording' : 'composing';
-        this.socket!.sendPresenceUpdate(presenceMode, chatId).catch(() => {});
-        if (wantsRecordingPresence) {
-          presenceKeepAlive = setInterval(() => {
-            if (this.socket && this.connected) {
-              this.socket.sendPresenceUpdate('recording', chatId).catch(() => {});
-            }
-          }, 4500);
-        }
+      if (canShowRecordingPresence) {
+        this.socket!.sendPresenceUpdate('recording', chatId).catch(() => {});
+        presenceKeepAlive = setInterval(() => {
+          if (this.socket && this.connected) {
+            this.socket.sendPresenceUpdate('recording', chatId).catch(() => {});
+          }
+        }, 4500);
       }
 
       try {
@@ -2088,7 +2087,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         if (presenceKeepAlive) {
           clearInterval(presenceKeepAlive);
         }
-        if (canShowPresence && wantsRecordingPresence) {
+        if (canShowRecordingPresence) {
           this.socket?.sendPresenceUpdate('paused', chatId).catch(() => {});
         }
       }
@@ -2152,18 +2151,18 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         const rawQuoted = options?.replyToMessageId ? this.rawMessages.get(options.replyToMessageId) : undefined;
         const isStatus = chatId === 'status@broadcast';
 
-        // Realistic human typing pacing proportional to message length (skip on status updates)
-        if (!isStatus) {
+        // Realistic human typing pacing ONLY right before an actual non-empty text message is sent (skip on status updates)
+        if (!isStatus && text.trim().length > 0) {
           const envPace = process.env.WHATSAPP_TYPING_PACE_MS;
           let typingMs: number;
           if (envPace !== undefined && Number.isFinite(Number(envPace)) && Number(envPace) >= 0) {
             typingMs = Number(envPace);
-          } else if (text.length <= 14) {
-            typingMs = 900 + Math.floor(Math.random() * 600);      // 0.9s – 1.5s ("Wcs", "Alx adna?")
-          } else if (text.length <= 80) {
-            typingMs = 1500 + Math.floor(Math.random() * 1200);    // 1.5s – 2.7s (1–2 short lines)
+          } else if (text.length <= 18) {
+            typingMs = 650 + Math.floor(Math.random() * 450);      // 0.65s – 1.1s ("Wcs", "Haye sxb", "😂")
+          } else if (text.length <= 90) {
+            typingMs = 1100 + Math.floor(Math.random() * 800);     // 1.1s – 1.9s (1–2 short human lines)
           } else {
-            typingMs = 2400 + Math.floor(Math.random() * 1800);    // 2.4s – 4.2s (detailed reply)
+            typingMs = 1700 + Math.floor(Math.random() * 1100);    // 1.7s – 2.8s (3 short lines)
           }
           if (typingMs > 0) {
             await this.socket!.sendPresenceUpdate('composing', chatId).catch(() => {});
