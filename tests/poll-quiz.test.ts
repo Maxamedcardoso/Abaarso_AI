@@ -790,6 +790,195 @@ async function runPollQuizTests() {
   assert(earlyVoteRecorded, 'Early vote cast on Q#1 while Q#2 is still posting is captured instead of dropped');
   earlySvc.disposeTimersOnly();
 
+  // ── 5. Kaftan Mode, Group-Member Spotlight Poll, !poll liiska & 1-Min Warning ─
+  const {
+    isKaftanTopic,
+    isMemberSpotlightTopic,
+    generateTopicQuizQuestions,
+  } = await import('../src/services/poll-quiz.service.js');
+
+  assert(isKaftanTopic('Kaftan Soomaaliyeed') && isKaftanTopic('xujooyin qosol leh'), 'Detects Kaftan & Xujo topics accurately');
+  assert(!isKaftanTopic('Diinta Islaamka'), 'Does NOT flag normal religious/science topics as Kaftan');
+  assert(isMemberSpotlightTopic('xubnaha') && isMemberSpotlightTopic('dadka group'), 'Detects group-member spotlight topics');
+  assert(parsePollCommand('liiska').mode === 'members' && parsePollCommand('members').mode === 'members', 'Parses !poll liiska & !poll members cleanly');
+
+  // 5a. Dedicated Kaftan fallback bank works cleanly even when AI is offline!
+  const kaftanFallbackQs = await generateTopicQuizQuestions('Kaftan Soomaaliyeed', 5, undefined);
+  assert(
+    kaftanFallbackQs.length === 5 && kaftanFallbackQs.every((q) => q.question.includes('Xujo:')),
+    `Dedicated Kaftan & Xujooyin fallback bank generates 5 Somali riddles offline (got ${kaftanFallbackQs.length})`
+  );
+
+  // 5b. Dedicated Kaftan quiz includes witty Somali kaftan celebration on finish!
+  const kaftanSent: Array<{ chatId: string; text: string }> = [];
+  const kaftanTransport: IMessagingTransport = {
+    ...mockTransport,
+    isConnected: true,
+    sendMessage: async (chatId: string, text: string) => {
+      kaftanSent.push({ chatId, text });
+      return true;
+    },
+  };
+  const kaftanSvc = new PollQuizService();
+  await kaftanSvc.startQuizSession({
+    groupJid: GROUP_1,
+    topic: 'Kaftan iyo Xujooyin',
+    questionCount: 2,
+    durationMs: 60_000,
+    creatorJids: [BOT_JID],
+    transport: kaftanTransport,
+    ai: undefined, // Exercises curated Somali Kaftan fallback bank!
+    sendPollFn: async () => ({ success: true, msgId: `KAF_${Math.random()}`, messageSecret: crypto.randomBytes(32), message: 'ok' }),
+    pollSendSpacingMs: 0,
+  });
+  const kSession = kaftanSvc.getActiveSession(GROUP_1)!;
+  assert(
+    kSession.quizStyle === 'kaftan' && kaftanSent[0].text.includes('TARTANKA KAFTANKA & XUJOOYINKA'),
+    'Kaftan topic launches Dedicated Kaftan & Xujooyin intro and style'
+  );
+  kaftanSvc.recordDecryptedVote({
+    groupJid: GROUP_1,
+    questionIndex: 0,
+    voterJid: '252634900001@s.whatsapp.net',
+    voterPhone: '252634900001',
+    voterName: 'Guuleed',
+    selectedIndices: [kSession.questions[0].correctIndex],
+  });
+  const kFinish = await kaftanSvc.finishSession(GROUP_1);
+  assert(
+    kFinish.finished &&
+      kFinish.reportText.includes('Faallada Kaftanka') &&
+      kFinish.reportText.includes('Hambalyo waad guulaysateen!') &&
+      kFinish.reportText.includes('Guuleed'),
+    'Kaftan finish report celebrates winners with witty Somali kaftan commentary'
+  );
+  kaftanSvc.disposeTimersOnly();
+
+  // 5c. Group-Member Spotlight Poll (`!poll +xubnaha +2 5m`) + `!poll liiska` DM export!
+  mockSocket.groupMetadata = async () => ({
+    id: GROUP_JID,
+    subject: 'Asxaabta Hargeysa',
+    participants: [
+      { id: BOT_JID, admin: 'admin' },
+      { id: '252634700001@s.whatsapp.net', notify: 'Cali Yare' },
+      { id: '252634700002@s.whatsapp.net', notify: 'Hodan Nuur' },
+      { id: '252634700003@s.whatsapp.net', notify: 'Axmed Deere' },
+      { id: '252634700004@s.whatsapp.net', notify: 'Fadumo Xasan' },
+    ],
+  });
+
+  // Test `!poll liiska` -> sends member names + numbers privately to Admin DM!
+  sentMessages.length = 0;
+  const rLiiska = await router.handleIncomingMessage(
+    {
+      id: 'poll_liiska_1',
+      senderId: BOT_JID,
+      chatId: GROUP_JID,
+      isGroup: true,
+      isFromMe: true,
+      content: '!poll liiska',
+      rawTimestamp: Date.now(),
+      isMentioned: true,
+    },
+    mockTransport
+  );
+  const dmListMsg = sentMessages.find((m) => m.chatId === BOT_JID && m.text.includes('LIISKA XUBNAHA GROUP-KA'));
+  const grpConfirmMsg = sentMessages.find((m) => m.chatId === GROUP_JID && m.text.includes('DM'));
+  assert(
+    rLiiska.handled &&
+      Boolean(dmListMsg) &&
+      dmListMsg!.text.includes('Cali Yare') &&
+      dmListMsg!.text.includes('+252634700002') &&
+      Boolean(grpConfirmMsg),
+    '!poll liiska collects all group member names & phone numbers and sends privately to Admin DM'
+  );
+
+  // Test `!poll +xubnaha +2 5m` -> uses real group members as poll options & announces most-voted member!
+  sentMessages.length = 0;
+  createdPolls.length = 0;
+  await router.handleIncomingMessage(
+    {
+      id: 'poll_members_spot_1',
+      senderId: BOT_JID,
+      chatId: GROUP_JID,
+      isGroup: true,
+      isFromMe: true,
+      content: '!poll +xubnaha +2 5m',
+      rawTimestamp: Date.now(),
+      isMentioned: true,
+    },
+    mockTransport
+  );
+  assert(
+    createdPolls.length === 2 &&
+      createdPolls[0].values.some((v) => v.includes('Cali Yare') || v.includes('Hodan Nuur')),
+    '!poll +xubnaha creates member-spotlight polls populated with real group members'
+  );
+  const spotSession = quizSvc.getActiveSession(GROUP_JID)!;
+  assert(spotSession.quizStyle === 'member_spotlight', 'Session automatically enters member_spotlight style');
+  const targetIdx = spotSession.questions[0].options.findIndex((o) => o.includes('Cali Yare'));
+  const votedOptIdx = targetIdx >= 0 ? targetIdx : 0;
+  const expectedWinnerLabel = spotSession.questions[0].options[votedOptIdx];
+
+  quizSvc.recordDecryptedVote({
+    groupJid: GROUP_JID,
+    questionIndex: 0,
+    voterJid: '252634700002@s.whatsapp.net',
+    voterPhone: '252634700002',
+    voterName: 'Hodan Nuur',
+    selectedIndices: [votedOptIdx],
+  });
+  quizSvc.recordDecryptedVote({
+    groupJid: GROUP_JID,
+    questionIndex: 0,
+    voterJid: '252634700003@s.whatsapp.net',
+    voterPhone: '252634700003',
+    voterName: 'Axmed Deere',
+    selectedIndices: [votedOptIdx],
+  });
+
+  sentMessages.length = 0;
+  const spotFin = await quizSvc.finishSession(GROUP_JID);
+  assert(
+    spotFin.finished &&
+      spotFin.reportText.includes('XIDDIGA KAFTANKA GROUP-KA') &&
+      spotFin.reportText.includes(expectedWinnerLabel) &&
+      spotFin.reportText.includes('2 cod (100%)'),
+    'Member-spotlight finish announces most-voted group member, percentage, and Xiddiga Kaftanka'
+  );
+
+  // 5d. 1-Minute Warning (`⏰ ... AYAA HADHAY`) fires ONCE before expiry, then final results fire!
+  const warnSent: Array<{ chatId: string; text: string; at: number }> = [];
+  const warnTransport: IMessagingTransport = {
+    ...mockTransport,
+    isConnected: true,
+    sendMessage: async (chatId: string, text: string) => {
+      warnSent.push({ chatId, text, at: Date.now() });
+      return true;
+    },
+  };
+  const warnSvc = new PollQuizService({ warningLeadMs: 120, watchdogIntervalMs: 30 });
+  await warnSvc.startQuizSession({
+    groupJid: GROUP_2,
+    topic: 'Waqti Digniin',
+    questionCount: 1,
+    durationMs: 260, // > warningLeadMs (120ms), so warning fires around ~140ms and results around ~260ms!
+    creatorJids: [BOT_JID],
+    transport: warnTransport,
+    ai: fakeAI,
+    sendPollFn: async () => ({ success: true, msgId: 'WARN_Q1', messageSecret: crypto.randomBytes(32), message: 'ok' }),
+    pollSendSpacingMs: 0,
+  });
+
+  await new Promise((r) => setTimeout(r, 380));
+  const warningMsgs = warnSent.filter((m) => m.text.includes('AYAA HADHAY'));
+  const finalMsgs = warnSent.filter((m) => m.text.includes('WAQTIGII TARTANKU WUU DHAMMAADAY'));
+  assert(
+    warningMsgs.length === 1 && finalMsgs.length === 1 && warningMsgs[0].at < finalMsgs[0].at,
+    `1-minute countdown warning fires ONCE before final results (warnings=${warningMsgs.length}, finals=${finalMsgs.length})`
+  );
+  warnSvc.disposeTimersOnly();
+
   // Cleanup
   waManager.getPollQuiz().disposeTimersOnly();
   waManager.setSocket(null);

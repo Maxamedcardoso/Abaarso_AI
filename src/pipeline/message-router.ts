@@ -30,7 +30,11 @@ import {
 } from './group-mention.js';
 import { normalizeGroupMemberKey } from '../services/group-dm-broadcast.service.js';
 import { generateMasterRulesAndCommandsPdfBuffer } from '../services/user-guide-pdf.service.js';
-import { parsePollCommand } from '../services/poll-quiz.service.js';
+import {
+  isMemberSpotlightTopic,
+  parsePollCommand,
+  PollMemberCandidate,
+} from '../services/poll-quiz.service.js';
 
 export interface MessageRouterOptions {
   /** Tenant id (used to scope `!info` error output for subscribers). Defaults to 'owner'. */
@@ -1969,16 +1973,68 @@ SHURUUCDA DUGSIIYA:
         await transport.sendMessage(
           message.chatId,
           `📊 *CODBIXINTA & TARTANKA AQOONTA (!poll)*\n\n` +
-            `1️⃣ *Tartan AI oo Toos ah (Waqtiga + Guulaystayaasha):*\n` +
+            `1️⃣ *Tartan AI oo Toos ah (Waqtiga + Digniin 1 Daqiiqo Ka Hor + Guulaystayaasha):*\n` +
             `• \`!poll +Diinta Islaamka\` _(5 su'aalood • 10 daqiiqo)_\n` +
             `• \`!poll Taariikhda Soomaalida +10\` _(10 su'aalood • 10 daqiiqo)_\n` +
-            `• \`!poll +Sayniska +5 5m\` _(waqti gaar ah: 5 daqiiqo)_\n` +
+            `• \`!poll +Sayniska +5 5m\` _(waqti gaar ah: 5 daqiiqo)_\n\n` +
+            `2️⃣ *Kaftan, Xujooyin & Xubnaha Group-ka:*\n` +
+            `• \`!poll +Kaftan +5\` — Xujooyin & kaftan Soomaaliyeed oo qosol badan 😂\n` +
+            `• \`!poll +Xubnaha +5\` — Kaftan Poll ay doorashooyinkiisu yihiin dadka group-ka ku jira 🎭\n` +
+            `• \`!poll liiska\` — Soo ururi magacyada & lambarada xubnaha group-ka (DM gaar ah)\n\n` +
+            `3️⃣ *Maamulka & Codbixin Gacan-ku-samays ah:*\n` +
             `• \`!poll status\` — eeg waqtiga hadhay & inta codaysay\n` +
-            `• \`!poll stop\` (ama \`!poll natiijo\`) — hadda soo xidh oo shaacii guulaystayaasha!\n\n` +
-            `2️⃣ *Codbixin Gacan-ku-samays ah (Manual Poll):*\n` +
+            `• \`!poll stop\` / \`!poll result\` — soo xidh ama arag natiijadii u dambaysay\n` +
             `• \`!poll Su'aasha | Dooro 1 | Dooro 2 | Dooro 3\``
         );
         return { handled: true, reason: 'poll help displayed' };
+      }
+
+      if (parsed.mode === 'members') {
+        if (!message.isGroup) {
+          await transport.sendMessage(
+            message.chatId,
+            'ℹ️ Fadlan amarka `!poll liiska` ku qor group-ka dhexdiisa si aan u soo ururiyo magacyada iyo lambarada xubnaha group-kaas.'
+          );
+          return { handled: true, reason: 'poll members requested outside group' };
+        }
+        const resolved = await this.whatsappManager.resolveGroupMembersForDm(message.chatId);
+        if (!resolved.success || resolved.members.length === 0) {
+          await transport.sendMessage(
+            message.chatId,
+            `⚠️ ${resolved.error || 'Lama soo heli karin xubnaha group-kan hadda.'}`
+          );
+          return { handled: true, reason: 'poll members resolution failed' };
+        }
+
+        const lines = resolved.members.map((m, idx) => {
+          const phone = m.jid.endsWith('@s.whatsapp.net') ? `+${m.jid.split('@')[0].split(':')[0]}` : m.jid;
+          const label = m.name && m.name.trim() && m.name.trim() !== phone ? `*${m.name.trim()}* — \`${phone}\`` : `\`${phone}\``;
+          return `${idx + 1}. ${label}`;
+        });
+
+        // Deliver privately to the requesting Admin's DM so phone numbers aren't dumped publicly into the group!
+        const adminDmTarget = message.senderId.includes('@')
+          ? message.senderId
+          : `${message.senderId.replace(/\D/g, '')}@s.whatsapp.net`;
+        const chunkSize = 70;
+        const totalChunks = Math.ceil(lines.length / chunkSize);
+        let dmDelivered = false;
+        for (let c = 0; c < totalChunks; c++) {
+          const slice = lines.slice(c * chunkSize, (c + 1) * chunkSize);
+          const header =
+            c === 0
+              ? `📋 *LIISKA XUBNAHA GROUP-KA — ${resolved.groupName}*\n👥 Wadarta: *${resolved.members.length} xubin*\n\n`
+              : `📋 *Qaybta ${c + 1}/${totalChunks} — ${resolved.groupName}*\n\n`;
+          const sent = await transport.sendMessage(adminDmTarget, header + slice.join('\n'));
+          if (sent) dmDelivered = true;
+        }
+        if (dmDelivered && adminDmTarget !== message.chatId) {
+          await transport.sendMessage(
+            message.chatId,
+            `✅ Liiska *${resolved.members.length} xubin* (magacyo + lambaro) waxaa si gaar ah (DM) loogu diray Admin-ka!`
+          );
+        }
+        return { handled: true, reason: 'poll group members list collected' };
       }
 
       if (parsed.mode === 'status') {
@@ -2022,6 +2078,30 @@ SHURUUCDA DUGSIIYA:
         const aiOrchestrator =
           this.whatsappManager.getAIOrchestrator() || this.engine?.getAIOrchestrator?.();
 
+        let groupMembers: PollMemberCandidate[] | undefined;
+        if (isMemberSpotlightTopic(parsed.topic)) {
+          if (!message.isGroup) {
+            await transport.sendMessage(
+              message.chatId,
+              'ℹ️ Codbixinta xubnaha group-ka (`!poll +xubnaha`) waxay ka shaqaysaa WhatsApp Group dhexdiisa oo kaliya.'
+            );
+            return { handled: true, reason: 'member spotlight poll requested outside group' };
+          }
+          const resolved = await this.whatsappManager.resolveGroupMembersForDm(message.chatId);
+          if (resolved.success && resolved.members.length > 0) {
+            const selfKeys = this.whatsappManager.getSelfExcludeKeys();
+            const nonSelf = resolved.members.filter(
+              (m) => !selfKeys.has(m.key) && (!m.altKey || !selfKeys.has(m.altKey))
+            );
+            const pool = nonSelf.length >= 2 ? nonSelf : resolved.members;
+            groupMembers = pool.map((m) => ({
+              jid: m.jid,
+              phone: m.jid.endsWith('@s.whatsapp.net') ? m.jid.split('@')[0].split(':')[0].replace(/\D/g, '') : '',
+              name: m.name,
+            }));
+          }
+        }
+
         const startRes = await pollQuiz.startQuizSession({
           groupJid: message.chatId,
           topic: parsed.topic,
@@ -2032,6 +2112,7 @@ SHURUUCDA DUGSIIYA:
           ai: aiOrchestrator,
           sendPollFn: (cId, title, opts, sel) => this.whatsappManager.createPoll(cId, title, opts, sel),
           onCompleteScore: awardScoreCb,
+          groupMembers,
         });
 
         if (!startRes.success) {

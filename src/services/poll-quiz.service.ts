@@ -5,6 +5,14 @@ import { decryptPollVote, jidNormalizedUser, proto } from '@whiskeysockets/baile
 import { AIOrchestrator } from '../ai/ai-orchestrator.js';
 import { IMessagingTransport } from '../transports/transport.interface.js';
 
+export type PollQuizStyle = 'quiz' | 'kaftan' | 'member_spotlight';
+
+export interface PollMemberCandidate {
+  jid: string;
+  phone: string;
+  name?: string;
+}
+
 export interface QuizPollQuestion {
   index: number;
   question: string;
@@ -12,6 +20,9 @@ export interface QuizPollQuestion {
   /** SHA-256 hex digest for each option text (matches WhatsApp PollVoteMessage.selectedOptions) */
   optionHashes: string[];
   correctIndex: number;
+  /** Optional parallel member JIDs & phones when quizStyle === 'member_spotlight' */
+  optionMemberJids?: string[];
+  optionMemberPhones?: string[];
   pollMsgId?: string;
   pollEncKey?: Buffer;
 }
@@ -30,6 +41,7 @@ export interface ActiveQuizPollSession {
   id: string;
   groupJid: string;
   topic: string;
+  quizStyle: PollQuizStyle;
   questions: QuizPollQuestion[];
   /** Quick lookup: pollMsgId -> questionIndex */
   pollMsgIndex: Map<string, number>;
@@ -38,6 +50,9 @@ export interface ActiveQuizPollSession {
   startedAt: number;
   durationMs: number;
   endsAt: number;
+  oneMinuteWarningSent: boolean;
+  warningLeadMs: number;
+  warningTimer: NodeJS.Timeout | null;
   timer: NodeJS.Timeout | null;
   transport?: IMessagingTransport;
   finished: boolean;
@@ -65,6 +80,8 @@ export interface PollQuizServiceOptions {
   authDir?: string;
   storagePath?: string;
   watchdogIntervalMs?: number;
+  /** Lead time before endsAt for the countdown warning (default 60_000ms = 1 minute). */
+  warningLeadMs?: number;
 }
 
 interface SerializedQuizQuestion {
@@ -73,6 +90,8 @@ interface SerializedQuizQuestion {
   options: string[];
   optionHashes: string[];
   correctIndex: number;
+  optionMemberJids?: string[];
+  optionMemberPhones?: string[];
   pollMsgId?: string;
   pollEncKeyBase64?: string;
 }
@@ -90,12 +109,15 @@ interface SerializedQuizSession {
   id: string;
   groupJid: string;
   topic: string;
+  quizStyle?: PollQuizStyle;
   questions: SerializedQuizQuestion[];
   voters: SerializedVoterRecord[];
   creatorJids: string[];
   startedAt: number;
   durationMs: number;
   endsAt: number;
+  oneMinuteWarningSent?: boolean;
+  warningLeadMs?: number;
 }
 
 interface PersistedPollQuizState {
@@ -106,7 +128,7 @@ interface PersistedPollQuizState {
 }
 
 export interface ParsedPollCommand {
-  mode: 'help' | 'manual' | 'auto_quiz' | 'stop' | 'status';
+  mode: 'help' | 'manual' | 'auto_quiz' | 'stop' | 'status' | 'members';
   // Manual poll fields
   manualTitle?: string;
   manualOptions?: string[];
@@ -131,6 +153,19 @@ export interface WinnerEntry {
 export const DEFAULT_QUIZ_QUESTION_COUNT = 5;
 export const MAX_QUIZ_QUESTION_COUNT = 10;
 export const DEFAULT_QUIZ_DURATION_MS = 10 * 60 * 1000; // 10 daqiiqo default!
+export const DEFAULT_WARNING_LEAD_MS = 60 * 1000; // 1 daqiiqo ka hor digniin!
+
+export function isKaftanTopic(topic: string): boolean {
+  return /(?:kaftan|qosol|xujo|xujooyin|maad|sheeko\s*qosol|funny|joke|jokes|riddle|riddles|comedy|baashaal|madadaalo)/i.test(
+    topic || ''
+  );
+}
+
+export function isMemberSpotlightTopic(topic: string): boolean {
+  return /(?:^|\b)(?:xubnaha|dadka|members?|kooxda|asxaabta|kaftan[\s-]?(?:group|koox)|xubnaha[\s-]?group|dadka[\s-]?group)(?:\b|$)/i.test(
+    topic || ''
+  );
+}
 
 export function sha256Hex(text: string): string {
   return crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
@@ -189,6 +224,9 @@ export function parsePollCommand(rawArgs: string): ParsedPollCommand {
   }
   if (/^(?:status|xaalad|waqti|time)$/i.test(lower)) {
     return { mode: 'status' };
+  }
+  if (/^(?:liis(?:ka)?|members?|xubno|dadka\s+liis|xubnaha\s+liis|lambarada)$/i.test(lower)) {
+    return { mode: 'members' };
   }
 
   // Manual poll: explicitly uses `|`, or comma/newline with 3+ parts (question + >=2 options)
@@ -274,23 +312,33 @@ export async function generateTopicQuizQuestions(
   ai?: AIOrchestrator
 ): Promise<QuizPollQuestion[]> {
   const safeCount = Math.min(Math.max(count || DEFAULT_QUIZ_QUESTION_COUNT, 1), MAX_QUIZ_QUESTION_COUNT);
+  const kaftanMode = isKaftanTopic(topic);
 
   if (ai) {
-    const prompt =
-      `Diyaari ${safeCount} su'aalood oo tartanka aqoonta ah (multiple-choice quiz) oo ku saabsan mawduuca: "${topic}".\n\n` +
-      `XEERARKA ADAG:\n` +
-      `1. Ku qor Af-Soomaali 100% dabiici ah, cad, oo xiiso leh sidii macallin ama qof caadi ah oo group WhatsApp ah su'aalo ku weydiinaya — marnaba ha u ekaan robot ama AI!\n` +
-      `2. Su'aal walba waa inay leedahay 4 doorasho oo gaagaaban (ugu badnaan 55 xaraf doorashadiiba) oo kala duwan, hal jawaab oo 100% sax ah leh.\n` +
-      `3. Hubi in xaqiiqooyinka (taariikh, diin, cilmi, xisaab, juqraafi, tech, iwm) ay 100% sax yihiin.\n` +
-      `4. Kala beddel booska jawaabta saxda ah (correctIndex: 0, 1, 2, ama 3) si aysan mar walba mid isku mid ah u noqon.\n` +
-      `5. Soo celi JSON array KELIYA (wax qoraal kale ah ama markdown ha ku darin):\n` +
-      `[{"question":"Su'aal?","options":["A","B","C","D"],"correctIndex":2}]`;
+    const prompt = kaftanMode
+      ? `Diyaari ${safeCount} su'aalood oo KAFTAN & XUJOOYIN Soomaaliyeed ah oo aad u qosol badan, maskax-tuujin leh, oo ku saabsan: "${topic}".\n\n` +
+        `XEERARKA ADAG (DEDICATED KAFTAN & XUJOOYIN MODE):\n` +
+        `1. Ku qor Af-Soomaali 100% dabiici ah oo casri ah sida dhalinyarada Soomaaliyeed u kaftamaan — qosol, xariifnimo, iyo xujooyin garaadka tuujiya (marnaba ha u ekaan robot ama AI!).\n` +
+        `2. Su'aal walba ha ahaato xujo qosol leh ama kaftan xariif ah oo leh 4 doorasho oo qosol leh (ugu badnaan 55 xaraf doorashadiiba), balse hal jawaab oo xariif ah oo sax ah leh.\n` +
+        `3. Ka ilaali aflagaaddo xun ama wax dhaqanka dhaawaca — kaftan nadiif ah oo dadkoo dhan ka qosliya.\n` +
+        `4. Kala beddel booska jawaabta saxda ah (correctIndex: 0, 1, 2, ama 3).\n` +
+        `5. Soo celi JSON array KELIYA (wax qoraal kale ah ama markdown ha ku darin):\n` +
+        `[{"question":"Xujo qosol leh?","options":["A","B","C","D"],"correctIndex":2}]`
+      : `Diyaari ${safeCount} su'aalood oo tartanka aqoonta ah (multiple-choice quiz) oo ku saabsan mawduuca: "${topic}".\n\n` +
+        `XEERARKA ADAG:\n` +
+        `1. Ku qor Af-Soomaali 100% dabiici ah, cad, oo xiiso leh sidii macallin ama qof caadi ah oo group WhatsApp ah su'aalo ku weydiinaya — marnaba ha u ekaan robot ama AI!\n` +
+        `2. Su'aal walba waa inay leedahay 4 doorasho oo gaagaaban (ugu badnaan 55 xaraf doorashadiiba) oo kala duwan, hal jawaab oo 100% sax ah leh.\n` +
+        `3. Hubi in xaqiiqooyinka (taariikh, diin, cilmi, xisaab, juqraafi, tech, iwm) ay 100% sax yihiin.\n` +
+        `4. Kala beddel booska jawaabta saxda ah (correctIndex: 0, 1, 2, ama 3) si aysan mar walba mid isku mid ah u noqon.\n` +
+        `5. Soo celi JSON array KELIYA (wax qoraal kale ah ama markdown ha ku darin):\n` +
+        `[{"question":"Su'aal?","options":["A","B","C","D"],"correctIndex":2}]`;
 
     try {
       const res = await ai.generateResponse(prompt, [], {
-        systemInstruction:
-          'You are a knowledgeable Somali quiz master creating crisp, factually accurate multiple-choice trivia questions in natural Somali. Output ONLY valid JSON array with no markdown or extra prose.',
-        temperature: 0.7,
+        systemInstruction: kaftanMode
+          ? 'You are a witty, hilarious Somali youth quiz host crafting clean, laugh-out-loud Somali riddles (xujooyin) and clever banter trivia for WhatsApp groups. Output ONLY valid JSON array with no markdown or extra prose.'
+          : 'You are a knowledgeable Somali quiz master creating crisp, factually accurate multiple-choice trivia questions in natural Somali. Output ONLY valid JSON array with no markdown or extra prose.',
+        temperature: kaftanMode ? 0.85 : 0.7,
         maxOutputTokens: Math.min(2400, 350 * safeCount + 300),
       });
 
@@ -304,6 +352,131 @@ export async function generateTopicQuizQuestions(
   }
 
   return buildFallbackTopicQuestions(topic, safeCount);
+}
+
+const MEMBER_SPOTLIGHT_FALLBACK_PROMPTS: string[] = [
+  '😂 Yaa group-kan ugu hurdo badan subaxdii?',
+  '💸 Yaa ugu bakhaylsan marka shaah ama qado la cabbo?',
+  '🔥 Yaa ugu kaftan iyo qosol badan kooxda?',
+  '📱 Yaa online ah 24/7 balse aan marnaba fariinta ka jawaabin?',
+  '🎤 Yaa soo dira voice note 10 daqiiqo ah sidii khudbad?',
+  '⏰ Yaa ballanta mar walba 2 saacadood ka soo daaha?',
+  '👑 Yaa ugu maskax badan ee xal kasta degdeg u keena?',
+  '🏃 Yaa marka lacag qaaraan la sheego isla markiiba offline noqda?',
+  '📸 Yaa status-kiisu maalin walba sidii TV u shaqeeyo?',
+  '😂 Yaa sheeko kasta hal sticker oo keliya kaga jawaaba?',
+  '🍽️ Yaa mar walba gaajaysan oo cunto uun ka fekera?',
+  '🌟 Yaa haddii uu group-ka ka maqnaado kooxdu cidlo noqoto?',
+];
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Generates funny Somali Group-Member Spotlight polls whose options are REAL members of the WhatsApp group
+ * (saved name + phone number), so the group votes on who fits each funny title!
+ */
+export async function generateMemberSpotlightQuestions(
+  topic: string,
+  count: number,
+  members: PollMemberCandidate[],
+  ai?: AIOrchestrator
+): Promise<QuizPollQuestion[]> {
+  const safeCount = Math.min(Math.max(count || DEFAULT_QUIZ_QUESTION_COUNT, 1), MAX_QUIZ_QUESTION_COUNT);
+
+  // Deduplicate members cleanly by phone/jid
+  const uniqueMembers: PollMemberCandidate[] = [];
+  const seenKeys = new Set<string>();
+  for (const m of members) {
+    const key = (m.phone || m.jid || '').trim();
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    uniqueMembers.push(m);
+  }
+  if (uniqueMembers.length < 2) return [];
+
+  let questionTitles: string[] = [];
+  if (ai) {
+    try {
+      const prompt =
+        `Diyaari ${safeCount} su'aalood oo KAFTAN GROUP WHATSAPP ah oo ku saabsan xubnaha kooxda (mawduuca: "${topic}").\n` +
+        `Tusaale: "😂 Yaa group-kan ugu hurdo badan subaxdii?", "💸 Yaa marka shaah la cabbo jeebkiisa ilooba?".\n` +
+        `Xeerar: Af-Soomaali casri ah oo nadiif ah, qosol badan, aan qofna dhaawacayn. Soo celi JSON array oo qoraal keliya ah:\n` +
+        `["Su'aal 1?", "Su'aal 2?"]`;
+      const res = await ai.generateResponse(prompt, [], {
+        systemInstruction:
+          'You create clean, hilarious Somali WhatsApp group superlative poll questions ("Yaa group-kan ugu...?"). Output ONLY a JSON array of strings.',
+        temperature: 0.85,
+        maxOutputTokens: 800,
+      });
+      const cleaned = String(res.text || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+      const s = cleaned.indexOf('[');
+      const e = cleaned.lastIndexOf(']');
+      if (s !== -1 && e > s) {
+        const arr = JSON.parse(cleaned.slice(s, e + 1));
+        if (Array.isArray(arr)) {
+          questionTitles = arr
+            .map((x: any) => String(typeof x === 'string' ? x : x?.question || '').trim().slice(0, 180))
+            .filter((q: string) => q.length >= 6)
+            .slice(0, safeCount);
+        }
+      }
+    } catch {}
+  }
+
+  if (questionTitles.length < safeCount) {
+    const fallbackPool = shuffleArray(MEMBER_SPOTLIGHT_FALLBACK_PROMPTS);
+    for (const q of fallbackPool) {
+      if (questionTitles.length >= safeCount) break;
+      if (!questionTitles.includes(q)) questionTitles.push(q);
+    }
+  }
+
+  // WhatsApp allows up to 12 poll options; 4–8 members per poll looks super crisp and readable
+  const optionsPerPoll = Math.min(Math.max(uniqueMembers.length, 2), 8);
+
+  return questionTitles.slice(0, safeCount).map((qText, idx) => {
+    const picked = shuffleArray(uniqueMembers).slice(0, optionsPerPoll);
+    const labelCounts = new Map<string, number>();
+    const options: string[] = [];
+    const optionMemberJids: string[] = [];
+    const optionMemberPhones: string[] = [];
+
+    for (const m of picked) {
+      const phoneLabel = m.phone ? `+${m.phone}` : '';
+      const cleanName = (m.name || '').trim();
+      let label = cleanName && cleanName !== phoneLabel
+        ? (phoneLabel ? `${cleanName} (${phoneLabel.slice(-6)})` : cleanName)
+        : (phoneLabel || m.jid.split('@')[0]);
+      label = label.slice(0, 85);
+      // Guarantee unique option strings for SHA-256 matching
+      const lowerKey = label.toLowerCase();
+      const dupCount = (labelCounts.get(lowerKey) || 0) + 1;
+      labelCounts.set(lowerKey, dupCount);
+      if (dupCount > 1) {
+        label = `${label.slice(0, 80)} #${dupCount}`;
+      }
+      options.push(label);
+      optionMemberJids.push(m.jid);
+      optionMemberPhones.push(m.phone);
+    }
+
+    return {
+      index: idx,
+      question: qText,
+      options,
+      optionHashes: options.map((o) => sha256Hex(o)),
+      correctIndex: -1, // No fixed right/wrong answer — highest votes win!
+      optionMemberJids,
+      optionMemberPhones,
+    };
+  });
 }
 
 /**
@@ -413,8 +586,25 @@ function buildFallbackTopicQuestions(topic: string, count: number): QuizPollQues
     { q: 'JavaScript markii hore waxaa loo sameeyay?', opts: ['Browser-yada Web-ka', 'Daabacaadda wargeysyada', 'Satellites', 'Telefoonada gacanta ee hore'], ans: 0 },
   ];
 
+  const kaftanBank: Array<{ q: string; opts: string[]; ans: number }> = [
+    { q: '😂 Xujo: Waa maxay shayga marka aad ka qaaddo sii weynaada?', opts: ['Godka (Hoolka)', 'Jeebkaaga', 'Baabuurka', 'Shaaha'], ans: 0 },
+    { q: '😂 Xujo: Waa maxay waxa adiga ku leh, balse dadka kale ay kaa isticmaal badan yihiin?', opts: ['Magacaaga', 'Telefoonkaaga', 'Kabaaga', 'Wi-Fi-gaaga'], ans: 0 },
+    { q: '😂 Xujo: Maxaa markuu qoyo qallala, markuu ku qallajiyana qoya?', opts: ['Shukumaanka (Towel)', 'Dabka', 'Biyaha', 'Dabaysha'], ans: 0 },
+    { q: '😂 Xujo: Waa maxay waxa ilko badan leh balse aan waxba qaniini karin?', opts: ['Shanlada timaha', 'Libaaxa', 'Yaxaaska', 'Ilkaha been-abuurka'], ans: 0 },
+    { q: '😂 Xujo: Maxaa mar walba horay u socda balse aan marnaba dib u soo noqon?', opts: ['Da\'daada & Waqtiga', 'Gaadhiga', 'Kubadda', 'Dabaysha'], ans: 0 },
+    { q: '😂 Xujo: Haddii aad tartanka orodka qofka 2-aad dhaafto, kaalintee baad gashay?', opts: ['Kaalinta 1-aad', 'Kaalinta 2-aad', 'Kaalinta 3-aad', 'Waad ka baxday'], ans: 1 },
+    { q: '😂 Xujo: Waa maxay waxa magaalooyin leh balse guryo aan lahayn, bad leh balse biyo aan lahayn?', opts: ['Khariidadda (Map)', 'Riyada', 'Google', 'Saxaraha'], ans: 0 },
+    { q: '😂 Xujo: Maxaa hal il leh balse aan waxba arki karin?', opts: ['Irbadda (Cirbadda)', 'Kamerada', 'Diyaaradda', 'Muraayadda'], ans: 0 },
+    { q: '😂 Xujo: Waa maxay waxa haddii aad quudiso noolaada, haddii aad biyo siisana dhinta?', opts: ['Dabka', 'Geedka', 'Muraayadda', 'Barafka'], ans: 0 },
+    { q: '😂 Xujo: Bilaha sanadka imisa bilood ayaa leh 28 maalmood?', opts: ['1 bil (Febraayo)', '6 bilood', 'Dhammaan 12-ka bilood!', '4 bilood'], ans: 2 },
+    { q: '😂 Xujo: Maxaa qolka oo dhan buuxiya isagoon wax boos ah qaadan?', opts: ['Iftiinka (Nuurka)', 'Sariirta', 'Biyaha', 'Qiiqa'], ans: 0 },
+    { q: '😂 Xujo: Waa maxay waxa aad jabin karto adigoon gacan saarin?', opts: ['Ballanka (Ballan-qaadka)', 'Dhalo', 'Telefoon', 'Albaab'], ans: 0 },
+  ];
+
   let chosen = somaliHistoryBank;
-  if (/(?:diin|islaam|islam|quraan|xadiis|nabi|sunnah|fiqhi|siir)/i.test(lower)) {
+  if (isKaftanTopic(lower)) {
+    chosen = shuffleArray(kaftanBank);
+  } else if (/(?:diin|islaam|islam|quraan|xadiis|nabi|sunnah|fiqhi|siir)/i.test(lower)) {
     chosen = islamicBank;
   } else if (/(?:tech|code|coding|program|computer|ai|web|software|it\b|cyber)/i.test(lower)) {
     chosen = techBank;
@@ -452,6 +642,7 @@ export class PollQuizService {
   private inFlightDeliveries: Set<string> = new Set();
   private storagePath: string | null = null;
   private watchdogIntervalMs: number = 10_000;
+  private warningLeadMs: number = DEFAULT_WARNING_LEAD_MS;
   private watchdogTimer: NodeJS.Timeout | null = null;
   private runtimeTransport?: IMessagingTransport;
   private runtimeOnCompleteScore?: (groupJid: string, voterJid: string, points: number) => void;
@@ -465,6 +656,9 @@ export class PollQuizService {
     }
     if (options?.watchdogIntervalMs && options.watchdogIntervalMs > 0) {
       this.watchdogIntervalMs = options.watchdogIntervalMs;
+    }
+    if (options?.warningLeadMs && options.warningLeadMs > 0) {
+      this.warningLeadMs = options.warningLeadMs;
     }
     this.loadPersistedState();
   }
@@ -537,6 +731,10 @@ export class PollQuizService {
         clearTimeout(s.timer);
         s.timer = null;
       }
+      if (s.warningTimer) {
+        clearTimeout(s.warningTimer);
+        s.warningTimer = null;
+      }
     }
     if (this.watchdogTimer) {
       clearInterval(this.watchdogTimer);
@@ -572,12 +770,69 @@ export class PollQuizService {
     return this.pollMsgToGroup.has(pollMsgId);
   }
 
+  private async sendOneMinuteWarning(session: ActiveQuizPollSession): Promise<void> {
+    if (session.finished || session.oneMinuteWarningSent) return;
+    const remMs = session.endsAt - Date.now();
+    if (remMs <= 0) return;
+
+    const transport = this.runtimeTransport || session.transport;
+    if (!transport || (transport.isConnected as boolean | undefined) === false) {
+      return;
+    }
+
+    // Mark sent + persist BEFORE awaiting network so restarts/watchdog never double-send!
+    session.oneMinuteWarningSent = true;
+    if (session.warningTimer) {
+      clearTimeout(session.warningTimer);
+      session.warningTimer = null;
+    }
+    this.persistState();
+
+    const warningLabel =
+      session.warningLeadMs >= 55_000
+        ? '1 daqiiqo'
+        : formatSomaliCountdown(Math.max(1000, remMs));
+
+    const headerEmoji = session.quizStyle === 'member_spotlight' || session.quizStyle === 'kaftan' ? '😂⏰' : '⏰';
+    const warnText =
+      `${headerEmoji} *${warningLabel.toUpperCase()} AYAA HADHAY — ${session.topic.toUpperCase()}!* 🔥\n\n` +
+      `Degdega asxaabta! Waxaa hadhay *${warningLabel}* oo kaliya — cidda aan weli codayn hadda ha doorato jawaabaha ka hor intaan natiijada la shaacin! 👇⏳`;
+
+    try {
+      await transport.sendMessage(session.groupJid, warnText);
+    } catch (err: any) {
+      console.warn(`⚠️ [PollQuizService] 1-minute warning send failed for ${session.groupJid}:`, err?.message || err);
+    }
+  }
+
   private scheduleSessionTimer(session: ActiveQuizPollSession): void {
     if (session.timer) {
       clearTimeout(session.timer);
       session.timer = null;
     }
-    const delayMs = Math.max(0, session.endsAt - Date.now());
+    if (session.warningTimer) {
+      clearTimeout(session.warningTimer);
+      session.warningTimer = null;
+    }
+
+    const now = Date.now();
+    const delayMs = Math.max(0, session.endsAt - now);
+
+    // Schedule 1-minute warning automatically whenever quiz duration exceeds the warning lead time!
+    const leadMs = session.warningLeadMs || this.warningLeadMs;
+    if (!session.oneMinuteWarningSent && session.durationMs > leadMs) {
+      const warnDelayMs = session.endsAt - leadMs - now;
+      if (warnDelayMs > 0) {
+        session.warningTimer = setTimeout(() => {
+          session.warningTimer = null;
+          this.sendOneMinuteWarning(session).catch(() => {});
+        }, warnDelayMs);
+      } else if (delayMs > 0) {
+        // Already inside the final minute after a restart — fire once immediately!
+        this.sendOneMinuteWarning(session).catch(() => {});
+      }
+    }
+
     session.timer = setTimeout(() => {
       session.timer = null;
       this.finishSession(session.groupJid).catch((err) => {
@@ -613,10 +868,23 @@ export class PollQuizService {
   public async sweepAndFlush(): Promise<void> {
     const now = Date.now();
     const expiredGroups: string[] = [];
+    const warningSessions: ActiveQuizPollSession[] = [];
     for (const s of this.sessionsByGroup.values()) {
-      if (!s.finished && now >= s.endsAt) {
+      if (s.finished) continue;
+      if (now >= s.endsAt) {
         expiredGroups.push(s.groupJid);
+      } else {
+        const leadMs = s.warningLeadMs || this.warningLeadMs;
+        if (!s.oneMinuteWarningSent && s.durationMs > leadMs && now >= s.endsAt - leadMs) {
+          warningSessions.push(s);
+        }
       }
+    }
+
+    for (const ws of warningSessions) {
+      try {
+        await this.sendOneMinuteWarning(ws);
+      } catch {}
     }
 
     for (const gJid of expiredGroups) {
@@ -728,6 +996,8 @@ export class PollQuizService {
             options: q.options,
             optionHashes: q.optionHashes,
             correctIndex: q.correctIndex,
+            optionMemberJids: q.optionMemberJids,
+            optionMemberPhones: q.optionMemberPhones,
             pollMsgId: q.pollMsgId,
             pollEncKey: q.pollEncKeyBase64 ? Buffer.from(q.pollEncKeyBase64, 'base64') : undefined,
           }));
@@ -756,6 +1026,7 @@ export class PollQuizService {
             id: s.id,
             groupJid: s.groupJid,
             topic: s.topic,
+            quizStyle: s.quizStyle || (isKaftanTopic(s.topic) ? 'kaftan' : 'quiz'),
             questions,
             pollMsgIndex,
             voters,
@@ -763,6 +1034,9 @@ export class PollQuizService {
             startedAt: s.startedAt,
             durationMs: s.durationMs,
             endsAt: s.endsAt,
+            oneMinuteWarningSent: Boolean(s.oneMinuteWarningSent),
+            warningLeadMs: s.warningLeadMs || this.warningLeadMs,
+            warningTimer: null,
             timer: null,
             transport: this.runtimeTransport,
             finished: false,
@@ -811,12 +1085,15 @@ export class PollQuizService {
           id: s.id,
           groupJid: s.groupJid,
           topic: s.topic,
+          quizStyle: s.quizStyle,
           questions: s.questions.map((q) => ({
             index: q.index,
             question: q.question,
             options: q.options,
             optionHashes: q.optionHashes,
             correctIndex: q.correctIndex,
+            optionMemberJids: q.optionMemberJids,
+            optionMemberPhones: q.optionMemberPhones,
             pollMsgId: q.pollMsgId,
             pollEncKeyBase64: q.pollEncKey ? q.pollEncKey.toString('base64') : undefined,
           })),
@@ -832,6 +1109,8 @@ export class PollQuizService {
           startedAt: s.startedAt,
           durationMs: s.durationMs,
           endsAt: s.endsAt,
+          oneMinuteWarningSent: s.oneMinuteWarningSent,
+          warningLeadMs: s.warningLeadMs,
         });
       }
 
@@ -878,6 +1157,8 @@ export class PollQuizService {
     ) => Promise<{ success: boolean; msgId?: string; messageSecret?: Buffer; message: string }>;
     onCompleteScore?: (groupJid: string, voterJid: string, points: number) => void;
     pollSendSpacingMs?: number;
+    groupMembers?: PollMemberCandidate[];
+    quizStyle?: PollQuizStyle;
   }): Promise<{ success: boolean; message: string; session?: ActiveQuizPollSession }> {
     const {
       groupJid,
@@ -890,6 +1171,7 @@ export class PollQuizService {
       sendPollFn,
       onCompleteScore,
       pollSendSpacingMs = 700,
+      groupMembers,
     } = params;
 
     // Bind live transport & leaderboard callback if not already set
@@ -916,7 +1198,25 @@ export class PollQuizService {
       }
     }
 
-    const questions = await generateTopicQuizQuestions(topic, questionCount, ai);
+    const wantsMemberSpotlight =
+      params.quizStyle === 'member_spotlight' || isMemberSpotlightTopic(topic);
+    const resolvedStyle: PollQuizStyle = wantsMemberSpotlight
+      ? 'member_spotlight'
+      : params.quizStyle || (isKaftanTopic(topic) ? 'kaftan' : 'quiz');
+
+    let questions: QuizPollQuestion[];
+    if (resolvedStyle === 'member_spotlight') {
+      if (!groupMembers || groupMembers.length < 2) {
+        return {
+          success: false,
+          message: '⚠️ Codbixinta xubnaha group-ka waxaa loo baahan yahay ugu yaraan 2 xubin oo group-ka ku jira.',
+        };
+      }
+      questions = await generateMemberSpotlightQuestions(topic, questionCount, groupMembers, ai);
+    } else {
+      questions = await generateTopicQuizQuestions(topic, questionCount, ai);
+    }
+
     if (questions.length === 0) {
       return { success: false, message: '⚠️ Su\'aalo lama diyaarin karin hadda, fadlan mar kale isku day.' };
     }
@@ -926,20 +1226,37 @@ export class PollQuizService {
     const provisionalEndsAt = startedAt + durationMs + estimatedPostMs;
     const durationLabel = formatSomaliCountdown(durationMs);
     const endClock = formatEastAfricaClock(provisionalEndsAt);
+    const warnHint =
+      durationMs > this.warningLeadMs ? ' (digniin 1 daqiiqo ka hor ayaa soo dhici doonta 🔔)' : '';
 
-    // 1. Send warm, natural opening announcement (zero robotic/AI branding!)
-    await transport.sendMessage(
-      groupJid,
-      `📊 *TARTANKA AQOONTA — ${topic.toUpperCase()}* 🔥\n\n` +
+    // 1. Send warm, natural opening announcement tailored to Quiz / Kaftan / Member Spotlight!
+    let introText = '';
+    if (resolvedStyle === 'member_spotlight') {
+      introText =
+        `🎭 *CODBIXINTA KAFTANKA XUBNAHA GROUP-KA — ${topic.toUpperCase()}* 😂🔥\n\n` +
+        `Asxaabta diyaar ma tihiin?! Waxaa idiin diyaar ah *${questions.length} su'aalood* oo kaftan ah oo doorashooyinkoodu yihiin *xubnaha dhabta ah ee group-kan*!\n` +
+        `⏰ *Waqtiga aad haysataan:* *${durationLabel}* (wuxuu dhammaanayaa *${endClock}*)${warnHint}.\n` +
+        `🗳️ Su'aal walba u codee qofka aad u aragto inuu ku habboon yahay — markuu waqtigu dhammaado waxaa la shaacinayaa *Xiddiga Kaftanka*! 👇🏆`;
+    } else if (resolvedStyle === 'kaftan') {
+      introText =
+        `😂 *TARTANKA KAFTANKA & XUJOOYINKA — ${topic.toUpperCase()}* 🔥\n\n` +
+        `Asxaabta maskaxda tuujiya oo qosolka diyaarsada! Waxaa idiin diyaar ah *${questions.length} xujo oo qosol & xariifnimo leh*.\n` +
+        `⏰ *Waqtiga aad haysataan:* *${durationLabel}* (wuxuu dhammaanayaa *${endClock}*)${warnHint}.\n` +
+        `✅ Xujo walba hal jawaab oo xariif ah ka dooro — markuu waqtigu dhammaado waxaa la shaacinayaa cidda ugu maskaxda furan! 👇🏆`;
+    } else {
+      introText =
+        `📊 *TARTANKA AQOONTA — ${topic.toUpperCase()}* 🔥\n\n` +
         `Asxaabta soo dhowaada! Waxaa idiin diyaar ah *${questions.length} su'aalood* oo ku saabsan *${topic}*.\n` +
-        `⏰ *Waqtiga aad haysataan:* *${durationLabel}* (wuxuu dhammaanayaa *${endClock}*).\n` +
-        `✅ Poll kasta hal jawaab oo sax ah ka dooro — markuu waqtigu dhammaado waxaa la shaacinayaa cidda saxday & kuwa ugu sareeya! 👇🏆`
-    );
+        `⏰ *Waqtiga aad haysataan:* *${durationLabel}* (wuxuu dhammaanayaa *${endClock}*)${warnHint}.\n` +
+        `✅ Poll kasta hal jawaab oo sax ah ka dooro — markuu waqtigu dhammaado waxaa la shaacinayaa cidda saxday & kuwa ugu sareeya! 👇🏆`;
+    }
+    await transport.sendMessage(groupJid, introText);
 
     const session: ActiveQuizPollSession = {
       id: `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       groupJid,
       topic,
+      quizStyle: resolvedStyle,
       questions,
       pollMsgIndex: new Map(),
       voters: new Map(),
@@ -947,6 +1264,9 @@ export class PollQuizService {
       startedAt,
       durationMs,
       endsAt: provisionalEndsAt,
+      oneMinuteWarningSent: false,
+      warningLeadMs: this.warningLeadMs,
+      warningTimer: null,
       timer: null,
       transport,
       finished: false,
@@ -1225,6 +1545,10 @@ export class PollQuizService {
         clearTimeout(session.timer);
         session.timer = null;
       }
+      if (session.warningTimer) {
+        clearTimeout(session.warningTimer);
+        session.warningTimer = null;
+      }
 
       // Clean lookup indexes
       for (const msgId of session.pollMsgIndex.keys()) {
@@ -1236,9 +1560,9 @@ export class PollQuizService {
       const winners = rankings.filter((r) => r.correctCount > 0);
       const top10Winners = winners.slice(0, 10);
 
-      // Sync points with GroupGovernor leaderboard if callback provided
+      // Sync points with GroupGovernor leaderboard for Quiz & Kaftan Riddle sessions
       const scoreCb = onCompleteScore || this.runtimeOnCompleteScore;
-      if (scoreCb) {
+      if (scoreCb && session.quizStyle !== 'member_spotlight') {
         for (const w of winners) {
           try {
             scoreCb(groupJid, w.voterJid, w.correctCount);
@@ -1246,47 +1570,132 @@ export class PollQuizService {
         }
       }
 
-      // Build Answer Key
-      const answerKeyLines = session.questions.map(
-        (q, idx) => `${idx + 1}. ${q.question}\n   ✅ *Jawaabta saxda ah:* ${q.options[q.correctIndex]}`
-      );
-
       const mentionJids: string[] = [];
-      let winnersSection = '';
+      let reportText = '';
 
-      if (top10Winners.length > 0) {
-        const topScore = top10Winners[0].correctCount;
-        const winnerLines = top10Winners.map((w, idx) => {
-          const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
-          const phoneStr = w.phone ? `+${w.phone}` : '';
-          const isValidPhoneJid = w.voterJid.endsWith('@s.whatsapp.net');
-          const tagPart = isValidPhoneJid ? `@${w.voterJid.split('@')[0]}` : '';
-          if (isValidPhoneJid) mentionJids.push(w.voterJid);
-          const crown = w.correctCount === topScore ? ' 👑' : '';
-          const namePart = w.name && w.name !== phoneStr ? `*${w.name}*` : `*${phoneStr || 'Xubin'}*`;
-          const numDisplay = phoneStr ? ` (${phoneStr}${tagPart ? ` • ${tagPart}` : ''})` : tagPart ? ` (${tagPart})` : '';
-          return `${medal} ${namePart}${numDisplay} — *${w.correctCount}/${w.totalQuestions} sax*${crown}`;
-        });
+      if (session.quizStyle === 'member_spotlight') {
+        // Group-Member Kaftan Spotlight: tally MOST-VOTED member per question & overall star!
+        const overallVotesByMember = new Map<string, { label: string; jid: string; phone: string; votes: number }>();
+        const questionResultLines: string[] = [];
 
-        winnersSection =
-          `🏆 *GUULAYSTAYAASHA & CIDDA SAXDAY (TOP ${top10Winners.length}):*\n\n` +
-          winnerLines.join('\n') +
-          `\n\n🎉 *Hambalyo waad guulaysateen!* 👏🏆✨`;
-      } else if (rankings.length > 0) {
-        winnersSection =
-          `📊 *${rankings.length} qof* ayaa codeeyay, laakiin markan qofna ma helin jawaabta saxda ah.\n` +
-          `💪 Ha niyad-jabin — markan xiga waad heli doontaan insha Allah!`;
+        for (const q of session.questions) {
+          const counts = new Array<number>(q.options.length).fill(0);
+          let totalQVotes = 0;
+          for (const voter of session.voters.values()) {
+            const chosen = voter.answers.get(q.index);
+            if (!chosen || chosen.length === 0) continue;
+            for (const optIdx of chosen) {
+              if (optIdx >= 0 && optIdx < counts.length) {
+                counts[optIdx]++;
+                totalQVotes++;
+              }
+            }
+          }
+
+          if (totalQVotes === 0) {
+            questionResultLines.push(`${q.index + 1}. ${q.question}\n   💤 _Cidna uma codayn su'aashan._`);
+            continue;
+          }
+
+          const maxVotes = Math.max(...counts);
+          const topIndices: number[] = [];
+          counts.forEach((c, idx) => {
+            if (c === maxVotes && c > 0) topIndices.push(idx);
+          });
+          const pct = Math.round((maxVotes / totalQVotes) * 100);
+
+          const winnerLabels = topIndices.map((idx) => {
+            const label = q.options[idx];
+            const jid = q.optionMemberJids?.[idx] || '';
+            const phone = q.optionMemberPhones?.[idx] || '';
+            const isValidPhoneJid = jid.endsWith('@s.whatsapp.net');
+            if (isValidPhoneJid) mentionJids.push(jid);
+            const tag = isValidPhoneJid ? ` (@${jid.split('@')[0]})` : phone ? ` (+${phone})` : '';
+            const memberKey = phone || jid || label.toLowerCase();
+            const prev = overallVotesByMember.get(memberKey);
+            if (prev) {
+              prev.votes += maxVotes;
+            } else {
+              overallVotesByMember.set(memberKey, { label, jid, phone, votes: maxVotes });
+            }
+            return `*${label}*${tag}`;
+          });
+
+          questionResultLines.push(
+            `${q.index + 1}. ${q.question}\n   🏆 ${winnerLabels.join(' & ')} — *${maxVotes} cod (${pct}%)* 😂`
+          );
+        }
+
+        const overallSorted = Array.from(overallVotesByMember.values()).sort((a, b) => b.votes - a.votes);
+        let spotlightFooter = '';
+        if (overallSorted.length > 0) {
+          const star = overallSorted[0];
+          const starTag = star.jid.endsWith('@s.whatsapp.net') ? ` (@${star.jid.split('@')[0]})` : '';
+          spotlightFooter =
+            `\n\n👑 *XIDDIGA KAFTANKA GROUP-KA:* *${star.label}*${starTag} (*${star.votes} cod guud*) 😂🔥\n` +
+            `🗳️ Wadarta dadka codeeyay: *${rankings.length} qof*\n` +
+            `🎉 *Hambalyo waad guulaysateen!* Kaftankii wuu dhammaaday — cidna yaanay xanaaqin 😂👏`;
+        } else {
+          spotlightFooter =
+            `\n\n😂 Waqtigii codbixintu wuu dhammaaday, welina qofna ma codayn — asxaabtu waa ka cabsatay kaftanka!`;
+        }
+
+        reportText =
+          `⏰ *NATIIJADA KAFTANKA XUBNAHA — ${session.topic.toUpperCase()}!* 🎭🔔\n\n` +
+          questionResultLines.join('\n\n') +
+          spotlightFooter;
       } else {
-        winnersSection =
-          `📊 Waqtigii codbixintu wuu dhammaaday, welina cod lama diiwaangelin.\n` +
-          `💡 Jawaabaha saxda ah hoos ka eega si aad uga faa'iidaysataan!`;
-      }
+        // Standard Quiz OR Dedicated Kaftan & Xujooyin Riddle Quiz!
+        const isKaftan = session.quizStyle === 'kaftan';
+        const answerKeyLines = session.questions.map(
+          (q, idx) => `${idx + 1}. ${q.question}\n   ✅ *Jawaabta saxda ah:* ${q.options[q.correctIndex]}`
+        );
 
-      const reportText =
-        `⏰ *WAQTIGII TARTANKU WUU DHAMMAADAY — ${session.topic.toUpperCase()}!* 🔔\n\n` +
-        `${winnersSection}\n\n` +
-        `📚 *JAWAABAHA SAXDA AH:*\n` +
-        answerKeyLines.join('\n');
+        let winnersSection = '';
+        if (top10Winners.length > 0) {
+          const topScore = top10Winners[0].correctCount;
+          const winnerLines = top10Winners.map((w, idx) => {
+            const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
+            const phoneStr = w.phone ? `+${w.phone}` : '';
+            const isValidPhoneJid = w.voterJid.endsWith('@s.whatsapp.net');
+            const tagPart = isValidPhoneJid ? `@${w.voterJid.split('@')[0]}` : '';
+            if (isValidPhoneJid) mentionJids.push(w.voterJid);
+            const crown = w.correctCount === topScore ? ' 👑' : '';
+            const namePart = w.name && w.name !== phoneStr ? `*${w.name}*` : `*${phoneStr || 'Xubin'}*`;
+            const numDisplay = phoneStr ? ` (${phoneStr}${tagPart ? ` • ${tagPart}` : ''})` : tagPart ? ` (${tagPart})` : '';
+            return `${medal} ${namePart}${numDisplay} — *${w.correctCount}/${w.totalQuestions} sax*${crown}`;
+          });
+
+          const kaftanBanterNote = isKaftan
+            ? `\n\n😂🔥 *Faallada Kaftanka:* Kuwan maskaxdoodu way ka xawaare badan tahay Wi-Fi-ga Fiber-ka — inta kalena shaah ha cabto! ☕😄\n🎉 *Hambalyo waad guulaysateen!* 👏🏆✨`
+            : `\n\n🎉 *Hambalyo waad guulaysateen!* 👏🏆✨`;
+
+          winnersSection =
+            `🏆 *GUULAYSTAYAASHA & CIDDA SAXDAY (TOP ${top10Winners.length}):*\n\n` +
+            winnerLines.join('\n') +
+            kaftanBanterNote;
+        } else if (rankings.length > 0) {
+          winnersSection = isKaftan
+            ? `😂 *${rankings.length} qof* ayaa isku dayday, balse xujooyinkii baa idinka adkaaday markan! War bal shaah kulul cabba oo markan xiga soo noqda ☕😄`
+            : `📊 *${rankings.length} qof* ayaa codeeyay, laakiin markan qofna ma helin jawaabta saxda ah.\n` +
+              `💪 Ha niyad-jabin — markan xiga waad heli doontaan insha Allah!`;
+        } else {
+          winnersSection = isKaftan
+            ? `😂 Waqtigii xujooyinku wuu dhammaaday qofna kama jawaabin — xujooyinkii miyaa idin cabsi geliyay?! Jawaabaha hoos ka eega 👇`
+            : `📊 Waqtigii codbixintu wuu dhammaaday, welina cod lama diiwaangelin.\n` +
+              `💡 Jawaabaha saxda ah hoos ka eega si aad uga faa'iidaysataan!`;
+        }
+
+        const titlePrefix = isKaftan
+          ? `😂⏰ *WAQTIGII KAFTANKA & XUJOOYINKU WUU DHAMMAADAY — ${session.topic.toUpperCase()}!* 🔔`
+          : `⏰ *WAQTIGII TARTANKU WUU DHAMMAADAY — ${session.topic.toUpperCase()}!* 🔔`;
+
+        reportText =
+          `${titlePrefix}\n\n` +
+          `${winnersSection}\n\n` +
+          `📚 *JAWAABAHA SAXDA AH:*\n` +
+          answerKeyLines.join('\n');
+      }
 
       const uniqueMentions = mentionJids.length > 0 ? Array.from(new Set(mentionJids)) : undefined;
 
