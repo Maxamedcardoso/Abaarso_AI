@@ -2450,6 +2450,18 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
           }
         }
 
+        // Bi-directional LID <-> PN lookup: when we have a PN JID without its LID alias, query getLIDForPN
+        // so both PN and LID keys are ALWAYS tracked and a PN/LID flip between batches NEVER sends twice!
+        if (targetJid.endsWith('@s.whatsapp.net') && !altKey && lidMapping && typeof lidMapping.getLIDForPN === 'function') {
+          try {
+            const lidJid = await lidMapping.getLIDForPN(targetJid);
+            if (lidJid) {
+              const lidNorm = normalizeGroupMemberKey(String(lidJid));
+              if (lidNorm) altKey = lidNorm;
+            }
+          } catch {}
+        }
+
         if (!targetJid) continue;
         const key = normalizeGroupMemberKey(targetJid);
         if (!key) continue;

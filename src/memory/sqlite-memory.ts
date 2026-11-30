@@ -146,6 +146,16 @@ export class SQLiteStudentMemory implements IStudentMemory {
       );
       CREATE INDEX IF NOT EXISTS idx_receipts_tix ON verified_receipts(normalized_tix, status);
       CREATE INDEX IF NOT EXISTS idx_receipts_hash ON verified_receipts(image_hash, status);
+
+      CREATE TABLE IF NOT EXISTS group_dm_sent (
+        group_jid TEXT NOT NULL,
+        member_key TEXT NOT NULL,
+        alt_key TEXT DEFAULT '',
+        sent_at INTEGER NOT NULL,
+        PRIMARY KEY (group_jid, member_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_group_dm_sent_key ON group_dm_sent(member_key);
+      CREATE INDEX IF NOT EXISTS idx_group_dm_sent_alt ON group_dm_sent(alt_key);
     `);
 
     // Safe schema migrations — add profile columns if they don't exist yet
@@ -772,6 +782,52 @@ export class SQLiteStudentMemory implements IStudentMemory {
       );
     } catch (err: any) {
       console.warn('[SQLiteStudentMemory] Failed recording receipt verification:', err.message);
+    }
+  }
+
+  public loadGroupDmSent(): Array<{ groupJid: string; memberKey: string; altKey: string }> {
+    if (!this.db) return [];
+    try {
+      const rows = this.db
+        .prepare(`SELECT group_jid as groupJid, member_key as memberKey, alt_key as altKey FROM group_dm_sent`)
+        .all() as any[];
+      return rows.map((r) => ({
+        groupJid: String(r.groupJid || ''),
+        memberKey: String(r.memberKey || ''),
+        altKey: String(r.altKey || ''),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  public recordGroupDmSent(groupJid: string, memberKey: string, altKey?: string): void {
+    if (!this.db || !groupJid || !memberKey) return;
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO group_dm_sent (group_jid, member_key, alt_key, sent_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(group_jid, member_key) DO UPDATE SET
+             alt_key = CASE WHEN excluded.alt_key != '' THEN excluded.alt_key ELSE group_dm_sent.alt_key END,
+             sent_at = excluded.sent_at`
+        )
+        .run(groupJid, memberKey, (altKey || '').trim(), Date.now());
+    } catch (err: any) {
+      console.warn('[SQLiteStudentMemory] Failed recording group_dm_sent:', err?.message || err);
+    }
+  }
+
+  public clearGroupDmSent(groupJid?: string): void {
+    if (!this.db) return;
+    try {
+      if (groupJid) {
+        this.db.prepare(`DELETE FROM group_dm_sent WHERE group_jid = ?`).run(groupJid);
+      } else {
+        this.db.prepare(`DELETE FROM group_dm_sent`).run();
+      }
+    } catch (err: any) {
+      console.warn('[SQLiteStudentMemory] Failed clearing group_dm_sent:', err?.message || err);
     }
   }
 

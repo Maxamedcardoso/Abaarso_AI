@@ -436,6 +436,160 @@ async function runGroupDmBroadcastTests() {
     '!dir-group typed inside a group sends start & finish reports privately to Owner DM (zero leak in group)'
   );
 
+  // ── 3. Zero-Duplicate Fortress Regression Tests ───────────────────────────
+  const { GroupDmBroadcastService } = await import('../src/services/group-dm-broadcast.service.js');
+
+  // 3a. Cross-Group Deduplication: member in BOTH Group A and Group B is NEVER messaged twice!
+  const dupAuthDir = path.join(tmpDir, 'auth-dup');
+  fs.mkdirSync(dupAuthDir, { recursive: true });
+  const dupDbPath = path.join(tmpDir, 'dup.db');
+  const dupMem = new SQLiteStudentMemory(dupDbPath);
+  await dupMem.initialize();
+
+  let urgentSyncCalls = 0;
+  const dupSvc = new GroupDmBroadcastService({
+    authDir: dupAuthDir,
+    safetyOverrides: { minDelayMs: 0, maxDelayMs: 0, midBatchPauseMinMs: 0, midBatchPauseMaxMs: 0, typingMinMs: 0, typingMaxMs: 0 },
+  });
+  dupSvc.attachPersistence({
+    memoryMirror: dupMem,
+    onStateChanged: (urgent) => {
+      if (urgent) urgentSyncCalls++;
+    },
+  });
+
+  const GROUP_A = '120363900001@g.us';
+  const GROUP_B = '120363900002@g.us';
+  const dupSentJids: string[] = [];
+  const dupTransport: IMessagingTransport = {
+    ...mockTransport,
+    sendMessage: async (chatId: string) => {
+      if (chatId !== OWNER_DM) dupSentJids.push(chatId);
+      return true;
+    },
+  };
+
+  await dupSvc.startGroupDmBatch({
+    groupJid: GROUP_A,
+    groupName: 'Group A',
+    officialMessage: 'Fariin muhiim ah',
+    allMembers: [
+      { jid: '252634500001@s.whatsapp.net', key: '252634500001', name: 'Cali' },
+      { jid: '252634500002@s.whatsapp.net', key: '252634500002', name: 'Hodan' },
+    ],
+    excludeKeys: new Set([BOT_PHONE]),
+    reportChatId: OWNER_DM,
+    transport: dupTransport,
+  });
+  await dupSvc.waitForActiveRun();
+
+  dupSentJids.length = 0;
+  await dupSvc.startGroupDmBatch({
+    groupJid: GROUP_B,
+    groupName: 'Group B',
+    officialMessage: 'Fariin muhiim ah',
+    allMembers: [
+      { jid: '252634500001@s.whatsapp.net', key: '252634500001', name: 'Cali' }, // Already sent in Group A!
+      { jid: '252634500003@s.whatsapp.net', key: '252634500003', name: 'Axmed' }, // Brand new!
+    ],
+    excludeKeys: new Set([BOT_PHONE]),
+    reportChatId: OWNER_DM,
+    transport: dupTransport,
+  });
+  await dupSvc.waitForActiveRun();
+  assert(
+    dupSentJids.length === 1 && dupSentJids[0] === '252634500003@s.whatsapp.net',
+    `Cross-group dedup skips Cali (already sent in Group A) and sends ONLY to new Axmed (got ${JSON.stringify(dupSentJids)})`
+  );
+  assert(urgentSyncCalls >= 2, `Triggers urgent CloudStateSync callbacks on !dir-group sends (calls=${urgentSyncCalls})`);
+
+  // 3b. Render AuthDir Wipe Recovery via SQLite Mirror: even if group-dm-broadcast-config.json is lost, SQLite restores 100%!
+  const jsonCfgPath = path.join(dupAuthDir, 'group-dm-broadcast-config.json');
+  if (fs.existsSync(jsonCfgPath)) fs.unlinkSync(jsonCfgPath);
+  const recoveredSvc = new GroupDmBroadcastService({ authDir: dupAuthDir });
+  assert(recoveredSvc.getSentCountForGroup(GROUP_A) === 0, 'Before SQLite hydration, wiped JSON starts empty');
+  recoveredSvc.attachPersistence({ memoryMirror: dupMem });
+  assert(
+    recoveredSvc.getSentCountForGroup(GROUP_A) === 2 &&
+      recoveredSvc.hasAlreadyBeenSent(GROUP_A, '252634500001') &&
+      recoveredSvc.hasAlreadyBeenSent(GROUP_B, '252634500003'),
+    'SQLite dual-persistence mirror restores 100% of sent members even if Render loses JSON auth file!'
+  );
+
+  // 3c. Post-send LID <-> PN flip protection (unmapped LID in Batch 1, PN-only in Batch 2 -> ZERO duplicate!)
+  const flipAuthDir = path.join(tmpDir, 'auth-flip');
+  fs.mkdirSync(flipAuthDir, { recursive: true });
+  const flipSvc = new GroupDmBroadcastService({
+    authDir: flipAuthDir,
+    safetyOverrides: { minDelayMs: 0, maxDelayMs: 0, midBatchPauseMinMs: 0, midBatchPauseMaxMs: 0, typingMinMs: 0, typingMaxMs: 0 },
+  });
+  let lidMapReady = false;
+  const flipSocket: any = {
+    sendPresenceUpdate: async () => {},
+    signalRepository: {
+      lidMapping: {
+        getPNForLID: async (lid: string) => (lidMapReady && lid === '776655443322@lid' ? '252634777888@s.whatsapp.net' : null),
+        getLIDForPN: async (pn: string) => (pn === '252634777999@s.whatsapp.net' ? '665544332211@lid' : null),
+      },
+    },
+  };
+  const flipSent: string[] = [];
+  const flipTransport: IMessagingTransport = {
+    ...mockTransport,
+    getSocket: () => flipSocket,
+    sendMessage: async (chatId: string) => {
+      if (chatId !== OWNER_DM) {
+        flipSent.push(chatId);
+        // Simulate Baileys populating LID->PN mapping during the Signal send!
+        lidMapReady = true;
+      }
+      return true;
+    },
+  };
+  await flipSvc.startGroupDmBatch({
+    groupJid: GROUP_A,
+    groupName: 'Flip Group',
+    officialMessage: 'Test LID flip',
+    allMembers: [
+      { jid: '776655443322@lid', key: 'lid:776655443322' },
+      { jid: '252634777999@s.whatsapp.net', key: '252634777999' },
+    ],
+    excludeKeys: new Set(),
+    reportChatId: OWNER_DM,
+    transport: flipTransport,
+  });
+  await flipSvc.waitForActiveRun();
+
+  // Now run Batch 2 where BOTH members flipped addressing (LID->PN and PN->LID)!
+  flipSent.length = 0;
+  const flipBatch2 = await flipSvc.startGroupDmBatch({
+    groupJid: GROUP_A,
+    groupName: 'Flip Group',
+    officialMessage: 'Test LID flip',
+    allMembers: [
+      { jid: '252634777888@s.whatsapp.net', key: '252634777888' }, // Was 776655443322@lid in Batch 1!
+      { jid: '665544332211@lid', key: 'lid:665544332211' },        // Was 252634777999@s.whatsapp.net in Batch 1!
+    ],
+    excludeKeys: new Set(),
+    reportChatId: OWNER_DM,
+    transport: flipTransport,
+  });
+  await flipSvc.waitForActiveRun();
+  assert(
+    !flipBatch2.success && flipSent.length === 0,
+    `Zero duplicate sends when participants flip between @lid and @s.whatsapp.net across batches (sent=${flipSent.length})`
+  );
+
+  // 3d. resetAllHistory clears both JSON and SQLite across all groups
+  recoveredSvc.resetAllHistory();
+  assert(
+    recoveredSvc.getSentCountForGroup(GROUP_A) === 0 &&
+      recoveredSvc.getSentCountForGroup(GROUP_B) === 0 &&
+      dupMem.loadGroupDmSent().length === 0,
+    '!dir-group reset all cleanly clears sent history across all groups in both JSON & SQLite'
+  );
+  dupMem.close();
+
   // Cleanup
   waManager.setSocket(null);
   memory.close();

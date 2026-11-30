@@ -378,8 +378,8 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
     senderName: 'Axmed',
   });
   assert(
-    capturedTokenCaps[0] > 0 && capturedTokenCaps[0] <= 220,
-    `Casual personal chat uses tight maxOutputTokens cap (got ${capturedTokenCaps[0]})`
+    capturedTokenCaps[0] >= 512 && capturedTokenCaps[0] <= 700,
+    `Casual personal chat gives Gemini thinking models safe >=512 token headroom (got ${capturedTokenCaps[0]})`
   );
 
   await advisor.processMessage({
@@ -391,8 +391,8 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
     senderName: 'Axmed',
   });
   assert(
-    capturedTokenCaps[1] > 0 && capturedTokenCaps[1] <= 160,
-    `Casual group chat uses ultra-tight maxOutputTokens cap (got ${capturedTokenCaps[1]})`
+    capturedTokenCaps[1] >= 500 && capturedTokenCaps[1] <= 600,
+    `Casual group chat gives Gemini thinking models safe >=500 token headroom (got ${capturedTokenCaps[1]})`
   );
 
   await advisor.processMessage({
@@ -403,8 +403,67 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
     senderName: 'Axmed',
   });
   assert(
-    capturedTokenCaps[2] >= 600,
-    `Explicit coding/detailed request still gets full explanation token budget (got ${capturedTokenCaps[2]})`
+    capturedTokenCaps[2] >= 1000,
+    `Explicit coding/detailed request gets full explanation token budget (got ${capturedTokenCaps[2]})`
+  );
+
+  // Brevity clamp keeps casual personal replies to 1-3 short lines without starving Gemini thinking tokens
+  const longCasual = 'Sadar 1 waa caadi sxb.\nSadar 2 waa kaftan yar.\nSadar 3 waa intaas.\nSadar 4 oo dhaadheer waa in la jaraa.\nSadar 5 waa in la jaraa.';
+  const clampedCasual = StudentAdvisorEngine.enforceCasualBrevity(longCasual, 3, 340);
+  assert(
+    clampedCasual.split('\n').length === 3 && !clampedCasual.includes('Sadar 4'),
+    'Post-generation brevity clamp strictly caps casual replies at 3 lines'
+  );
+
+  // Over-silence protection: flaky model emitting [SILENCE] on a genuine DM question NEVER leaves user ignored
+  const silenceFlakyAI: any = {
+    generateResponse: async () => ({ text: '[SILENCE]', provider: 'mock' }),
+    getQuotaStatus: () => ({ dailyUsed: 0, dailyLimit: 1000 }),
+  };
+  const resilientAdvisor = new StudentAdvisorEngine(mem, silenceFlakyAI, {
+    tenantCategory: 'personal',
+    ownerDisplayName: 'Maxamed Daahir',
+  });
+  const dmRes = await resilientAdvisor.processMessage({
+    rawSenderId: '252634200005@s.whatsapp.net',
+    chatId: '252634200005@s.whatsapp.net',
+    isGroup: false,
+    content: 'sxb xagee joogtaa caawa maxaa cusub?',
+    senderName: 'Cali',
+  });
+  assert(
+    dmRes.replyText !== '[SILENCE]' && dmRes.replyText.trim().length > 3,
+    `Never silently ignores a genuine DM question even if model mistakenly emits [SILENCE] (got "${dmRes.replyText}")`
+  );
+
+  // GeminiProvider empty-response retry guard: retries with doubled tokens if attempt #1 returns ""
+  const { GeminiProvider } = await import('../src/ai/gemini.provider.js');
+  const gp = new GeminiProvider('fake-key-for-unit-test', 'gemini-flash-lite-latest');
+  let gpCalls = 0;
+  const gpTokenBudgets: number[] = [];
+  (gp as any).clients = [
+    {
+      getGenerativeModel: (cfg: any) => {
+        gpTokenBudgets.push(cfg?.generationConfig?.maxOutputTokens);
+        return {
+          generateContent: async () => {
+            gpCalls++;
+            if (gpCalls === 1) {
+              return { response: { text: () => '', candidates: [{ finishReason: 'MAX_TOKENS' }] } };
+            }
+            return { response: { text: () => 'Haye sxb, waa caadi!' } };
+          },
+        };
+      },
+    },
+  ];
+  const gpRes = await gp.generateResponse('sidee tahay sxb?', [], { maxOutputTokens: 200 });
+  assert(
+    gpCalls === 2 &&
+      gpTokenBudgets[0] >= 512 &&
+      gpTokenBudgets[1] >= 1024 &&
+      gpRes.text === 'Haye sxb, waa caadi!',
+    `GeminiProvider enforces >=512 floor and retries empty thinking exhaustion automatically (calls=${gpCalls}, budgets=${JSON.stringify(gpTokenBudgets)}, text="${gpRes.text}")`
   );
 
   // 11. Zero Ghost Typing Verification on WhatsAppBaileysTransport

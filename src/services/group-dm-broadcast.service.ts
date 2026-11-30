@@ -1,6 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import { IMessagingTransport } from '../transports/transport.interface.js';
+import { normalizePhoneNumber } from './broadcast.service.js';
+
+export interface GroupDmMemoryMirror {
+  loadGroupDmSent(): Array<{ groupJid: string; memberKey: string; altKey: string }>;
+  recordGroupDmSent(groupJid: string, memberKey: string, altKey?: string): void;
+  clearGroupDmSent(groupJid?: string): void;
+}
 
 export interface GroupDmMember {
   /** Deliverable WhatsApp JID (e.g. 252634123456@s.whatsapp.net or <lid>@lid) */
@@ -141,7 +148,7 @@ export function normalizeGroupMemberKey(jidOrPhone: string): string {
     return digits ? `lid:${digits}` : `lid:${userPart}`;
   }
   if (digits.length >= 7) {
-    return digits.replace(/^00/, '');
+    return normalizePhoneNumber(digits);
   }
   return userPart;
 }
@@ -195,17 +202,69 @@ export class GroupDmBroadcastService {
   };
   private sleepCancel: (() => void) | null = null;
   private activePromise: Promise<void> | null = null;
+  private memoryMirror?: GroupDmMemoryMirror;
+  private onStateChanged?: (urgent: boolean) => void;
 
   constructor(options?: {
     authDir?: string;
     storagePath?: string;
     safetyOverrides?: Partial<GroupDmSafetyConfig>;
+    memoryMirror?: GroupDmMemoryMirror;
+    onStateChanged?: (urgent: boolean) => void;
   }) {
     const authDir = options?.authDir || path.join(process.cwd(), 'baileys_auth_info');
     // Ends with `-config.json` so Baileys auth hygiene & CloudStateSync preserve it automatically!
     this.storagePath = options?.storagePath || path.join(authDir, 'group-dm-broadcast-config.json');
     this.safety = { ...DEFAULT_GROUP_DM_SAFETY, ...options?.safetyOverrides };
+    this.memoryMirror = options?.memoryMirror;
+    this.onStateChanged = options?.onStateChanged;
     this.loadState();
+    this.hydrateFromMemoryMirror();
+  }
+
+  /**
+   * Attaches SQLite redundant mirror & CloudStateSync dirty-notification callback so
+   * `!dir-group` sent history ALWAYS survives Render auto-deploys & restarts!
+   */
+  public attachPersistence(params: {
+    memoryMirror?: GroupDmMemoryMirror;
+    onStateChanged?: (urgent: boolean) => void;
+  }): void {
+    if (params.memoryMirror) {
+      this.memoryMirror = params.memoryMirror;
+      this.hydrateFromMemoryMirror();
+    }
+    if (params.onStateChanged) {
+      this.onStateChanged = params.onStateChanged;
+    }
+  }
+
+  private hydrateFromMemoryMirror(): void {
+    if (!this.memoryMirror) return;
+    try {
+      const rows = this.memoryMirror.loadGroupDmSent();
+      let mergedAny = false;
+      for (const r of rows) {
+        if (!r.groupJid || !r.memberKey) continue;
+        let set = this.sentByGroup.get(r.groupJid);
+        if (!set) {
+          set = new Set<string>();
+          this.sentByGroup.set(r.groupJid, set);
+        }
+        if (!set.has(r.memberKey)) {
+          set.add(r.memberKey);
+          mergedAny = true;
+        }
+        if (r.altKey && r.altKey !== r.memberKey && !set.has(`alias:${r.altKey}`)) {
+          set.add(`alias:${r.altKey}`);
+          mergedAny = true;
+        }
+      }
+      if (mergedAny) {
+        // Backfill JSON file from SQLite backup so both storage layers stay 100% synced!
+        this.saveState(false);
+      }
+    } catch {}
   }
 
   public setSafetyConfig(overrides: Partial<GroupDmSafetyConfig>): void {
@@ -250,15 +309,31 @@ export class GroupDmBroadcastService {
     return count;
   }
 
+  private static setContainsKey(set: Set<string>, candidate?: string): boolean {
+    if (!candidate) return false;
+    return set.has(candidate) || set.has(`alias:${candidate}`);
+  }
+
+  /**
+   * Checks whether this member has ALREADY been sent a `!dir-group` DM in THIS group OR ANY OTHER group!
+   * Prevents duplicate DMs even when the same person belongs to multiple WhatsApp groups or switches between PN & LID.
+   */
   public hasAlreadyBeenSent(groupJid: string, key: string, altKey?: string): boolean {
-    const set = this.sentByGroup.get(groupJid);
-    if (!set) return false;
-    if (key && (set.has(key) || set.has(`alias:${key}`))) return true;
-    if (altKey && (set.has(altKey) || set.has(`alias:${altKey}`))) return true;
+    const groupSet = this.sentByGroup.get(groupJid);
+    if (groupSet && (GroupDmBroadcastService.setContainsKey(groupSet, key) || GroupDmBroadcastService.setContainsKey(groupSet, altKey))) {
+      return true;
+    }
+    // Cross-group deduplication: never DM the same person twice across overlapping groups!
+    for (const [otherGroupJid, otherSet] of this.sentByGroup.entries()) {
+      if (otherGroupJid === groupJid) continue;
+      if (GroupDmBroadcastService.setContainsKey(otherSet, key) || GroupDmBroadcastService.setContainsKey(otherSet, altKey)) {
+        return true;
+      }
+    }
     return false;
   }
 
-  public markSentForGroup(groupJid: string, key: string, altKey?: string): void {
+  public markSentForGroup(groupJid: string, key: string, altKey?: string, urgentSync: boolean = false): void {
     let set = this.sentByGroup.get(groupJid);
     if (!set) {
       set = new Set<string>();
@@ -266,17 +341,39 @@ export class GroupDmBroadcastService {
     }
     if (key) set.add(key);
     if (altKey && altKey !== key) set.add(`alias:${altKey}`);
-    this.saveState();
+    try {
+      this.memoryMirror?.recordGroupDmSent(groupJid, key, altKey);
+    } catch {}
+    this.saveState(urgentSync);
   }
 
   public resetGroupHistory(groupJid: string, groupName?: string): { cleared: number; message: string } {
     const prevCount = this.getSentCountForGroup(groupJid);
     this.sentByGroup.delete(groupJid);
-    this.saveState();
+    try {
+      this.memoryMirror?.clearGroupDmSent(groupJid);
+    } catch {}
+    this.saveState(true);
     const label = groupName || groupJid;
     return {
       cleared: prevCount,
       message: `🔄 *[Group DM Reset — ${label}]*: Liiskii dadkii hore loogu diray (${prevCount} qof) waa la tirtiray. Hadda waxaad u bilaabi kartaa fariin cusub adigoo qoraya \`!dir-group\`.`,
+    };
+  }
+
+  public resetAllHistory(): { cleared: number; message: string } {
+    let totalCleared = 0;
+    for (const gJid of this.sentByGroup.keys()) {
+      totalCleared += this.getSentCountForGroup(gJid);
+    }
+    this.sentByGroup.clear();
+    try {
+      this.memoryMirror?.clearGroupDmSent();
+    } catch {}
+    this.saveState(true);
+    return {
+      cleared: totalCleared,
+      message: `🔄 *[Group DM Reset — DHAMMAAN GROUPS-KA]*: Liiskii dadkii hore loogu diray (*${totalCleared} qof*) waa la tirtiray dhammaan groups-ka. Hadda fariin cusub waad bilaabi kartaa!`,
     };
   }
 
@@ -415,7 +512,7 @@ export class GroupDmBroadcastService {
     });
 
     if (selection.batch.length === 0) {
-      const totalSent = this.getSentCountForGroup(groupJid);
+      const totalSent = Math.max(this.getSentCountForGroup(groupJid), selection.alreadySentCount);
       if (totalSent > 0) {
         return {
           success: false,
@@ -425,7 +522,7 @@ export class GroupDmBroadcastService {
             `✅ *[DHAMMAAN WAA LOO DIRAY — ${groupName}]*\n\n` +
             `Dhammaan xubnaha ku jira group-kan (*${totalSent} qof*) fariinta hore ayaa loogu diray — qofna mar labaad looma celinayo!\n\n` +
             `💡 Haddii aad fariin cusub oo kale u dirayso group-kan, marka hore liiska dib u bilow adigoo qoraya:\n` +
-            `\`!dir-group reset ${groupName}\``,
+            `\`!dir-group reset ${groupName}\` (ama \`!dir-group reset all\` dhammaan groups-ka).`,
         };
       }
       return {
@@ -554,8 +651,31 @@ export class GroupDmBroadcastService {
         if (delivered) {
           this.active.sentCount++;
           consecutiveFailures = 0;
-          // Persist immediately after EVERY successful DM so no member is ever sent twice!
-          this.markSentForGroup(groupJid, member.key, member.altKey);
+
+          // After a successful send, Baileys often populates/refreshes the Signal LID <-> PN mapping:
+          // Resolve the complementary key immediately so LID/PN flips in future runs NEVER duplicate!
+          let resolvedAltKey = member.altKey;
+          try {
+            const lidMap = (sock as any)?.signalRepository?.lidMapping;
+            if (!resolvedAltKey && lidMap) {
+              if (member.jid.endsWith('@s.whatsapp.net') && typeof lidMap.getLIDForPN === 'function') {
+                const mappedLid = await lidMap.getLIDForPN(member.jid);
+                if (mappedLid) resolvedAltKey = normalizeGroupMemberKey(String(mappedLid));
+              } else if (member.jid.endsWith('@lid') && typeof lidMap.getPNForLID === 'function') {
+                const mappedPn = await lidMap.getPNForLID(member.jid);
+                if (mappedPn && !String(mappedPn).endsWith('@lid')) {
+                  resolvedAltKey = normalizeGroupMemberKey(String(mappedPn));
+                }
+              }
+            }
+          } catch {}
+
+          // Persist immediately to JSON + SQLite; trigger urgent CloudStateSync on 1st DM, every 5th DM, and final DM!
+          const isUrgentSync =
+            this.active.sentCount === 1 ||
+            this.active.sentCount % 5 === 0 ||
+            i === payloads.length - 1;
+          this.markSentForGroup(groupJid, member.key, resolvedAltKey, isUrgentSync);
           console.log(
             `📨 [GroupDmBroadcast:${groupName}] Sent ${this.active.sentCount}/${payloads.length} -> ${member.jid}`
           );
@@ -620,6 +740,10 @@ export class GroupDmBroadcastService {
             nextHint
         );
       }
+      // Always flush latest sent state urgently to CloudStateSync when batch finishes or aborts!
+      if (this.active.sentCount > 0) {
+        this.saveState(true);
+      }
     } finally {
       this.active.isActive = false;
       this.sleepCancel = null;
@@ -663,7 +787,7 @@ export class GroupDmBroadcastService {
     } catch {}
   }
 
-  private saveState(): void {
+  private saveState(urgentSync: boolean = false): void {
     try {
       const dir = path.dirname(this.storagePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -680,6 +804,7 @@ export class GroupDmBroadcastService {
       const tmp = `${this.storagePath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
       fs.renameSync(tmp, this.storagePath);
+      this.onStateChanged?.(urgentSync);
     } catch {}
   }
 }

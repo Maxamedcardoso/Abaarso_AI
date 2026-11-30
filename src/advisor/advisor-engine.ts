@@ -92,6 +92,36 @@ export class StudentAdvisorEngine {
     }
   }
 
+  /**
+   * Keeps casual WhatsApp text replies naturally short (1-3 short lines max)
+   * without cutting off Gemini's internal thinking tokens or mid-word sentences.
+   */
+  public static enforceCasualBrevity(text: string, maxLines: number = 3, maxChars: number = 340): string {
+    const clean = (text || '').trim();
+    if (!clean) return clean;
+    const lines = clean
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    let trimmed = lines.slice(0, maxLines).join('\n');
+    if (trimmed.length <= maxChars) {
+      return trimmed;
+    }
+    const slice = trimmed.slice(0, maxChars);
+    // Prefer cutting cleanly at the last complete sentence boundary (. ! ? 😂)
+    const lastSentenceEnd = Math.max(
+      slice.lastIndexOf('.'),
+      slice.lastIndexOf('!'),
+      slice.lastIndexOf('?'),
+      slice.lastIndexOf('؟')
+    );
+    if (lastSentenceEnd >= Math.floor(maxChars * 0.45)) {
+      return slice.slice(0, lastSentenceEnd + 1).trim();
+    }
+    const lastSpace = slice.lastIndexOf(' ');
+    return (lastSpace > 40 ? slice.slice(0, lastSpace) : slice).trim();
+  }
+
   public async processMessage(input: ProcessMessageInput): Promise<ProcessMessageOutput> {
     const startTime = Date.now();
     const { rawSenderId, chatId, isGroup, content, timestamp = Date.now(), media } = input;
@@ -764,6 +794,9 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     }
 
     // 11. Call AI provider (lively natural temperature for personal chat, crisp & accurate for business/education)
+    // NOTE: Gemini 2.5/3.x Flash-Lite models spend internal thinking tokens out of maxOutputTokens.
+    // Keep >= 512 tokens so Gemini NEVER starves and returns empty ""; enforce 1-3 short line brevity
+    // via PromptBuilder + post-generation casual brevity clamp below!
     const roleTemperature = this.tenantCategory === 'business' ? 0.65 : this.tenantCategory === 'education' ? 0.72 : 0.85;
     const asksDetailedExplanation =
       intentResult.intent === 'programming' ||
@@ -772,14 +805,14 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     const maxOutputTokens = wantsVoice
       ? 1800
       : asksDetailedExplanation
-        ? 650
+        ? 1200
         : (this.tenantCategory === 'business' || this.tenantCategory === 'education')
-          ? 480
+          ? 800
           : media?.type === 'audio'
-            ? 320
+            ? 650
             : isGroup
-              ? 150
-              : 210;
+              ? 512
+              : 600;
     const aiResult = await this.ai.generateResponse(enrichedPrompt, aiHistory, {
       systemInstruction,
       studentId: student.studentId,
@@ -842,12 +875,45 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       aiResult.text = aiResult.text.replace(/<!--\s*lead:\s*[\s\S]*?-->/gi, '').trim();
     }
 
-    // Optional silence token handling from model output
-    if (aiResult.text.includes('[SILENCE]') || aiResult.text.trim() === '[SILENCE]') {
+    // Optional silence token handling from model output:
+    // ONLY honor [SILENCE] when the ENTIRE response is literally the exact [SILENCE] token
+    // AND the user did NOT ask an explicit question (prevents flash-lite models from over-silencing real chats!).
+    const strippedSilenceCheck = aiResult.text.replace(/^["'`\s]+|["'`\s]+$/g, '');
+    const isExactSilenceToken = strippedSilenceCheck === '[SILENCE]';
+    const userAskedRealQuestion =
+      !isGroup &&
+      !media &&
+      (/[?؟]/.test(content) || content.trim().length >= 16);
+
+    if (isExactSilenceToken && !userAskedRealQuestion) {
       aiResult.text = '[SILENCE]';
-    } else if (lang === 'so' || lang === 'mixed') {
-      // Polish Somali / mixed replies: strip robotic openers and awkward translated phrasing
-      aiResult.text = polishSomaliReply(aiResult.text);
+    } else {
+      if (aiResult.text.includes('[SILENCE]')) {
+        aiResult.text = aiResult.text.replace(/\[SILENCE\]/g, '').trim();
+      }
+      if (!aiResult.text.trim()) {
+        // Safety fallback if a thinking model mistakenly emitted only [SILENCE] to a real DM question
+        aiResult.text = lang === 'en' ? 'Hey, tell me what is up?' : 'Haye sxb, bal ii sheeg waxa jira?';
+      }
+      if (lang === 'so' || lang === 'mixed') {
+        // Polish Somali / mixed replies: strip robotic openers and awkward translated phrasing
+        aiResult.text = polishSomaliReply(aiResult.text);
+      }
+      // Enforce crisp 1-3 short lines on casual Personal/Group text chat WITHOUT starving Gemini's thinking budget!
+      const isCasualTextOnly =
+        !wantsVoice &&
+        !asksDetailedExplanation &&
+        !media &&
+        this.tenantCategory !== 'business' &&
+        this.tenantCategory !== 'education' &&
+        !aiResult.text.includes('```');
+      if (isCasualTextOnly) {
+        aiResult.text = StudentAdvisorEngine.enforceCasualBrevity(
+          aiResult.text,
+          isGroup ? 2 : 3,
+          isGroup ? 220 : 340
+        );
+      }
     }
 
     // Store only longer factual responses in scoped cache so casual chat never repeats verbatim

@@ -458,6 +458,15 @@ export class TenantManager {
       },
     });
 
+    // Attach dual SQLite mirror + immediate CloudStateSync hook to GroupDmBroadcastService
+    // so !dir-group sent history NEVER resets across Render auto-deploys or container restarts!
+    whatsappManager.getGroupDmBroadcast().attachPersistence({
+      memoryMirror: memory,
+      onStateChanged: (urgent: boolean) => {
+        this.markTenantDirty(tenant.id, ['auth', 'db'], urgent);
+      },
+    });
+
     const ctx: TenantContext = {
       tenantId: tenant.id,
       tenant,

@@ -133,6 +133,7 @@ export class GeminiProvider implements IAIProvider {
     ])).filter(m => Boolean(m) && !unsupportedModels.has(m));
 
     let lastError: any = null;
+    let boostTokensForEmpty = false;
 
     for (let modelIdx = 0; modelIdx < candidateModels.length; modelIdx++) {
       const currentModelName = candidateModels[modelIdx];
@@ -141,15 +142,23 @@ export class GeminiProvider implements IAIProvider {
       const keyAttempts = Math.max(1, this.clients.length);
       for (let kAttempt = 0; kAttempt < keyAttempts; kAttempt++) {
         try {
+          let attemptNum = 0;
           const responseText = await executeWithRetry(
             async () => {
+              attemptNum++;
               const client = this.currentClient!;
+              // Gemini 2.5/3.x Flash-Lite models are thinking models whose internal thoughts count toward
+              // maxOutputTokens. Keep a safe >=512 floor (and double on empty-text retry/failover) so thinking
+              // NEVER starves the visible reply into an empty "" string!
+              const baseTokens = Math.max(512, options.maxOutputTokens ?? 800);
+              const effectiveMaxTokens =
+                attemptNum > 1 || boostTokensForEmpty ? Math.max(1024, baseTokens * 2) : baseTokens;
               const modelInstance = client.getGenerativeModel({
                 model: currentModelName,
                 systemInstruction,
                 generationConfig: {
                   temperature: options.temperature ?? 0.85,
-                  maxOutputTokens: options.maxOutputTokens ?? 800,
+                  maxOutputTokens: effectiveMaxTokens,
                   ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
                 },
               });
@@ -168,16 +177,21 @@ export class GeminiProvider implements IAIProvider {
               contentParts.push(userPrompt);
 
               const callPromise = (async () => {
+                let result: any;
                 if (formattedHistory.length > 0) {
                   const chat = modelInstance.startChat({
                     history: formattedHistory,
                   });
-                  const result = await chat.sendMessage(contentParts.length === 1 && typeof contentParts[0] === 'string' ? contentParts[0] : (contentParts as any));
-                  return result.response.text();
+                  result = await chat.sendMessage(contentParts.length === 1 && typeof contentParts[0] === 'string' ? contentParts[0] : (contentParts as any));
                 } else {
-                  const result = await modelInstance.generateContent(contentParts.length === 1 && typeof contentParts[0] === 'string' ? contentParts[0] : (contentParts as any));
-                  return result.response.text();
+                  result = await modelInstance.generateContent(contentParts.length === 1 && typeof contentParts[0] === 'string' ? contentParts[0] : (contentParts as any));
                 }
+                const txt = String(result?.response?.text?.() || '').trim();
+                if (!txt) {
+                  const finishReason = result?.response?.candidates?.[0]?.finishReason || 'UNKNOWN';
+                  throw new Error(`Empty response text from ${currentModelName} (finishReason=${finishReason}, maxOutputTokens=${effectiveMaxTokens})`);
+                }
+                return txt;
               })();
 
               // Fast 12s default timeout (overrideable via options.timeoutMs e.g. 35s for long podcasts)
@@ -225,6 +239,9 @@ export class GeminiProvider implements IAIProvider {
         } catch (err: any) {
           lastError = err;
           const errMsg = err?.message || '';
+          if (errMsg.toLowerCase().includes('empty response text')) {
+            boostTokensForEmpty = true;
+          }
           const is404 = errMsg.includes('404') || errMsg.includes('not found') || err?.status === 404;
           if (is404) {
             unsupportedModels.add(currentModelName);

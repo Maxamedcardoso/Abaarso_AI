@@ -32,7 +32,8 @@ export function isRetryableError(error: any): boolean {
     msg.includes('econnreset') ||
     msg.includes('etimedout') ||
     msg.includes('fetch failed') ||
-    msg.includes('network error')
+    msg.includes('network error') ||
+    msg.includes('empty response text')
   ) {
     return true;
   }

@@ -3865,10 +3865,17 @@ SHURUUCDA DUGSIIYA:
         return { handled: true, reason: 'Group DM broadcast list/help' };
       }
 
-      // 2. Reset sent history for a specific group: `!dir-group reset [Magaca Group-ka]`
+      // 2. Reset sent history for a specific group (or all groups): `!dir-group reset [Magaca Group-ka | all]`
       const resetMatch = rawArgs.match(/^reset(?:\s+(.+))?$/i);
       if (resetMatch) {
         const targetQuery = (resetMatch[1] || '').trim();
+        if (/^(?:all|dhammaan|dhamaan)$/i.test(targetQuery)) {
+          const resetAllRes = groupDm.resetAllHistory();
+          if (replyChat) {
+            await transport.sendMessage(replyChat, resetAllRes.message);
+          }
+          return { handled: true, reason: 'Group DM history reset for all groups' };
+        }
         let targetGroup: { jid: string; name: string } | null = null;
         if (targetQuery) {
           targetGroup = await this.whatsappManager.findGroupByNameOrJid(targetQuery);
