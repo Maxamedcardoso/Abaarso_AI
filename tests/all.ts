@@ -26,6 +26,7 @@ const testFiles = [
   'tests/group-mention.test.ts',
   'tests/group-dm-broadcast.test.ts',
   'tests/rules-pdf-dashboard.test.ts',
+  'tests/poll-quiz.test.ts',
 ];
 
 console.log(`\n================================================================`);

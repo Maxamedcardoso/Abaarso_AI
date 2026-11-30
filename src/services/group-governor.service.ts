@@ -1250,6 +1250,26 @@ export class GroupGovernorService {
     this.lastThursdayAwardsDates.set(groupJid, dateKey);
   }
 
+  /**
+   * Awards points directly to a group participant on the quiz leaderboard (e.g. from `!poll` quiz sessions).
+   */
+  public addQuizPoints(groupJid: string, participantJid: string, correctPoints: number, participantName?: string): void {
+    if (!groupJid || !participantJid || correctPoints <= 0) return;
+    const cleanUser = participantJid.split('@')[0].split(':')[0];
+    if (!cleanUser) return;
+    let groupMap = this.quizScores.get(groupJid);
+    if (!groupMap) {
+      groupMap = new Map();
+      this.quizScores.set(groupJid, groupMap);
+    }
+    const existing = groupMap.get(cleanUser) || { correct: 0, wrong: 0, name: participantName || cleanUser };
+    if (participantName && (!existing.name || existing.name === cleanUser)) {
+      existing.name = participantName;
+    }
+    existing.correct += correctPoints;
+    groupMap.set(cleanUser, existing);
+  }
+
   public getLeaderboard(groupJid: string, topN: number = 10): Array<{ user: string; correct: number; wrong: number; score: number }> {
     const groupMap = this.quizScores.get(groupJid);
     if (!groupMap) return [];

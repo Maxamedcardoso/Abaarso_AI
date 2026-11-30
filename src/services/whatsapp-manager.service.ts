@@ -1,6 +1,7 @@
 import { WASocket, proto, jidNormalizedUser, BinaryNode } from '@whiskeysockets/baileys';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { BroadcastService, broadcastService } from './broadcast.service.js';
 import { AIOrchestrator } from '../ai/ai-orchestrator.js';
@@ -14,6 +15,7 @@ import {
   GroupDmMember,
   normalizeGroupMemberKey,
 } from './group-dm-broadcast.service.js';
+import { PollQuizService } from './poll-quiz.service.js';
 
 export interface WhatsAppManagerOptions {
   authDir?: string;
@@ -136,6 +138,7 @@ export class WhatsAppManagerService {
   private readonly governor: GroupGovernorService = groupGovernorService;
   private readonly prayerTimes: PrayerTimesService = prayerTimesService;
   private readonly groupDmBroadcast: GroupDmBroadcastService;
+  private readonly pollQuiz: PollQuizService = new PollQuizService();
   private autonomousLoopTimer?: NodeJS.Timeout;
   private recentGroupMessages: Map<string, { id: string; sender: string; text: string; timestamp: number }[]> = new Map();
   private revokedGroupMessages: Map<string, RevokedGroupMessage[]> = new Map();
@@ -2350,6 +2353,20 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
   }
 
   /**
+   * Returns the per-tenant timed Quiz Poll service (!poll +mawduuc).
+   */
+  public getPollQuiz(): PollQuizService {
+    return this.pollQuiz;
+  }
+
+  /**
+   * Returns the attached AIOrchestrator if configured.
+   */
+  public getAIOrchestrator(): AIOrchestrator | undefined {
+    return this.aiOrchestrator || undefined;
+  }
+
+  /**
    * Collects keys representing this WhatsApp account itself (own PN, own LID)
    * so `!dir-group` never sends private DMs to the host account.
    */
@@ -3391,13 +3408,14 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
 
   /**
    * Creates an interactive, native WhatsApp Poll in any chat or group.
+   * Returns the sent message ID and 32-byte encryption secret so incoming votes can be decrypted & tallied.
    */
   public async createPoll(
     chatId: string,
     title: string,
     options: string[],
     selectableCount: number = 1
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; msgId?: string; messageSecret?: Buffer }> {
     if (!this.socket) return { success: false, message: 'WhatsApp ma xirna hadda.' };
     const cleanTitle = title.trim();
     const cleanOpts = options.map(o => o.trim()).filter(Boolean);
@@ -3409,14 +3427,24 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
     }
 
     try {
-      await this.socket.sendMessage(chatId, {
+      const messageSecret = crypto.randomBytes(32);
+      const sent: any = await this.socket.sendMessage(chatId, {
         poll: {
           name: cleanTitle.slice(0, 255),
           values: cleanOpts.slice(0, 12),
           selectableCount: Math.min(Math.max(selectableCount, 1), cleanOpts.length),
+          messageSecret,
         },
       });
-      return { success: true, message: `📊 Codbixintii (${cleanTitle}) si guul leh ayaa loo diray!` };
+      const rawSecret = sent?.message?.messageContextInfo?.messageSecret;
+      const actualSecret = rawSecret ? Buffer.from(rawSecret) : messageSecret;
+      const msgId: string | undefined = sent?.key?.id || undefined;
+      return {
+        success: true,
+        message: `📊 Codbixintii (${cleanTitle}) si guul leh ayaa loo diray!`,
+        msgId,
+        messageSecret: actualSecret,
+      };
     } catch (err: any) {
       return { success: false, message: `Cilad dirista codbixinta: ${err.message}` };
     }

@@ -30,6 +30,7 @@ import {
 } from './group-mention.js';
 import { normalizeGroupMemberKey } from '../services/group-dm-broadcast.service.js';
 import { generateMasterRulesAndCommandsPdfBuffer } from '../services/user-guide-pdf.service.js';
+import { parsePollCommand } from '../services/poll-quiz.service.js';
 
 export interface MessageRouterOptions {
   /** Tenant id (used to scope `!info` error output for subscribers). Defaults to 'owner'. */
@@ -1949,32 +1950,91 @@ SHURUUCDA DUGSIIYA:
       return { handled: true, reason: 'Group dynamic rules displayed' };
     }
 
-    // ─── 1d.1. Interactive WhatsApp Poll Command (!poll) ─────────────────────
-    if (/^[!./#]?poll\b/i.test(lowerText)) {
+    // ─── 1d.1. Interactive WhatsApp Poll & Autonomous AI Quiz Poll (!poll) ───
+    if (/^[!./#]?poll(?:\s+([\s\S]*))?$/i.test(lowerText)) {
       if (!isAdminUser && !(await this.whatsappManager.isParticipantGroupAdmin(message.chatId, message.senderId))) {
         await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Codbixinta waxaa abuuri kara Admins-ka oo kaliya!');
         return { handled: true, reason: 'unauthorized poll attempt' };
       }
+
       const rawArgs = text.replace(/^[!./#]?poll\s*/i, '').trim();
-      const parts = rawArgs.split(/[|,\n]/).map(p => p.trim()).filter(Boolean);
-      if (parts.length < 3) {
+      const parsed = parsePollCommand(rawArgs);
+      const pollQuiz = this.whatsappManager.getPollQuiz();
+      const awardScoreCb = (gJid: string, voterJid: string, pts: number) => {
+        const name = this.whatsappManager.getContactName(voterJid);
+        this.whatsappManager.getGovernor().addQuizPoints(gJid, voterJid, pts, name);
+      };
+
+      if (parsed.mode === 'help') {
         await transport.sendMessage(
           message.chatId,
-          `📊 *[CARDOSO AI — INTERACTIVE POLL CREATOR]*\n\n` +
-          `Fadlan u qor qaabkan:\n` +
-          `\`!poll Su'aasha | Dooro 1 | Dooro 2 | [Dooro 3...]\`\n\n` +
-          `💡 *Tusaale:*\n` +
-          `\`!poll Luuqadee ugu fiican? | JavaScript | Python | Go | Rust\``
+          `📊 *CODBIXINTA & TARTANKA AQOONTA (!poll)*\n\n` +
+            `1️⃣ *Tartan AI oo Toos ah (Waqtiga + Guulaystayaasha):*\n` +
+            `• \`!poll +Diinta Islaamka\` _(5 su'aalood • 10 daqiiqo)_\n` +
+            `• \`!poll Taariikhda Soomaalida +10\` _(10 su'aalood • 10 daqiiqo)_\n` +
+            `• \`!poll +Sayniska +5 5m\` _(waqti gaar ah: 5 daqiiqo)_\n` +
+            `• \`!poll status\` — eeg waqtiga hadhay & inta codaysay\n` +
+            `• \`!poll stop\` (ama \`!poll natiijo\`) — hadda soo xidh oo shaacii guulaystayaasha!\n\n` +
+            `2️⃣ *Codbixin Gacan-ku-samays ah (Manual Poll):*\n` +
+            `• \`!poll Su'aasha | Dooro 1 | Dooro 2 | Dooro 3\``
         );
-        return { handled: true, reason: 'invalid poll syntax' };
+        return { handled: true, reason: 'poll help displayed' };
       }
-      const title = parts[0];
-      const options = parts.slice(1);
-      const pollRes = await this.whatsappManager.createPoll(message.chatId, title, options, 1);
-      if (!pollRes.success) {
-        await transport.sendMessage(message.chatId, `⚠️ ${pollRes.message}`);
+
+      if (parsed.mode === 'status') {
+        await transport.sendMessage(message.chatId, pollQuiz.formatActiveStatus(message.chatId));
+        return { handled: true, reason: 'poll quiz status displayed' };
       }
-      return { handled: true, reason: 'Poll created' };
+
+      if (parsed.mode === 'stop') {
+        const finishRes = await pollQuiz.finishSession(message.chatId, awardScoreCb);
+        if (!finishRes.finished) {
+          await transport.sendMessage(message.chatId, 'ℹ️ Ma jiro tartan `!poll` ah oo hadda ka socda chat-kan.');
+        }
+        return { handled: true, reason: 'poll quiz finished on demand' };
+      }
+
+      if (parsed.mode === 'manual' && parsed.manualTitle && parsed.manualOptions) {
+        const pollRes = await this.whatsappManager.createPoll(
+          message.chatId,
+          parsed.manualTitle,
+          parsed.manualOptions,
+          1
+        );
+        if (!pollRes.success) {
+          await transport.sendMessage(message.chatId, `⚠️ ${pollRes.message}`);
+        }
+        return { handled: true, reason: 'Manual poll created' };
+      }
+
+      if (parsed.mode === 'auto_quiz' && parsed.topic) {
+        const { botPhones, botLids } = this.resolveBotIdentity(transport);
+        const creatorJids: string[] = [
+          ...botPhones.map((p) => `${p}@s.whatsapp.net`),
+          ...botLids.map((l) => `${l}@lid`),
+        ];
+        const aiOrchestrator =
+          this.whatsappManager.getAIOrchestrator() || this.engine?.getAIOrchestrator?.();
+
+        const startRes = await pollQuiz.startQuizSession({
+          groupJid: message.chatId,
+          topic: parsed.topic,
+          questionCount: parsed.questionCount || 5,
+          durationMs: parsed.durationMs || 10 * 60 * 1000,
+          creatorJids,
+          transport,
+          ai: aiOrchestrator,
+          sendPollFn: (cId, title, opts, sel) => this.whatsappManager.createPoll(cId, title, opts, sel),
+          onCompleteScore: awardScoreCb,
+        });
+
+        if (!startRes.success) {
+          await transport.sendMessage(message.chatId, startRes.message);
+        }
+        return { handled: true, reason: startRes.success ? 'Auto AI quiz poll started' : 'Auto AI quiz poll rejected' };
+      }
+
+      return { handled: true, reason: 'Poll command handled' };
     }
 
     // ─── 1d.2. Smart Night Curfew / Quiet Hours (!curfew) ────────────────────

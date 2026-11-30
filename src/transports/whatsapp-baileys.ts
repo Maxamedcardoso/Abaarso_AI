@@ -1236,6 +1236,15 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           continue;
         }
 
+        // 0. Live WhatsApp Poll Vote Capture (for timed `!poll +mawduuc` quiz sessions)
+        // Must run BEFORE `type !== 'notify'` / `fromMe` skips so votes from ANY device/member are captured!
+        try {
+          const handledPollVote = await this.handleIncomingPollUpdate(msg);
+          if (handledPollVote) continue;
+        } catch (pollErr: any) {
+          console.warn('[WhatsAppBaileys] Error handling pollUpdateMessage:', pollErr?.message || pollErr);
+        }
+
         // 1. Primary phone answered our placeholder-resend (PDO) request → decode the real message(s)
         const resent = this.extractPdoResendMessages(msg);
         for (const recovered of resent) {
@@ -1268,6 +1277,114 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
       }
     });
+  }
+
+  /**
+   * Captures and decrypts incoming WhatsApp `pollUpdateMessage` payloads for active `!poll` quiz sessions.
+   */
+  private async handleIncomingPollUpdate(msg: any): Promise<boolean> {
+    const rawMsg = msg?.message;
+    if (!rawMsg) return false;
+
+    const pollUpdate =
+      rawMsg.pollUpdateMessage ||
+      rawMsg.ephemeralMessage?.message?.pollUpdateMessage ||
+      rawMsg.deviceSentMessage?.message?.pollUpdateMessage ||
+      rawMsg.viewOnceMessage?.message?.pollUpdateMessage ||
+      rawMsg.viewOnceMessageV2?.message?.pollUpdateMessage;
+
+    if (!pollUpdate?.pollCreationMessageKey?.id || !pollUpdate?.vote) {
+      return false;
+    }
+
+    const pollMsgId = String(pollUpdate.pollCreationMessageKey.id);
+    const quizService = this.whatsappManager.getPollQuiz();
+    if (!quizService.isTrackedPollMessage(pollMsgId)) {
+      return true;
+    }
+
+    const botPnRaw = this.socket?.user?.id || '';
+    const botLidRaw =
+      (this.socket?.user as any)?.lid ||
+      (this.socket as any)?.authState?.creds?.me?.lid ||
+      '';
+    const botPnJid = botPnRaw ? jidNormalizedUser(botPnRaw) : '';
+    const botLidJid = botLidRaw ? jidNormalizedUser(botLidRaw) : '';
+
+    const voterCandidates: string[] = [];
+    if (msg.key?.fromMe) {
+      if (botPnJid) voterCandidates.push(botPnJid);
+      if (botLidJid) voterCandidates.push(botLidJid);
+    } else {
+      for (const c of [
+        msg.key?.participant,
+        (msg.key as any)?.participantPn,
+        (msg.key as any)?.senderPn,
+        (msg.key as any)?.participantLid,
+        msg.participant,
+        msg.key?.remoteJid,
+      ]) {
+        if (c && !String(c).endsWith('@g.us')) {
+          voterCandidates.push(String(c));
+        }
+      }
+    }
+
+    // Resolve real phone number (PN) when voter arrived as a @lid
+    let resolvedPhone = '';
+    const directPn = voterCandidates.find((j) => j.endsWith('@s.whatsapp.net'));
+    if (directPn) {
+      resolvedPhone = directPn.split('@')[0].split(':')[0].replace(/\D/g, '');
+    } else {
+      const lidCandidate = voterCandidates.find((j) => j.endsWith('@lid'));
+      if (lidCandidate && (this.socket as any)?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+          const pnJid = await (this.socket as any).signalRepository.lidMapping.getPNForLID(lidCandidate);
+          if (pnJid && !String(pnJid).endsWith('@lid')) {
+            resolvedPhone = String(pnJid).split('@')[0].split(':')[0].replace(/\D/g, '');
+            if (resolvedPhone) {
+              voterCandidates.push(`${resolvedPhone}@s.whatsapp.net`);
+            }
+          }
+        } catch {}
+      }
+    }
+
+    const contactLookupJid = resolvedPhone ? `${resolvedPhone}@s.whatsapp.net` : voterCandidates[0] || '';
+    const savedContactName = contactLookupJid ? this.broadcast.getContactName(contactLookupJid) : undefined;
+    const voterName = (msg.pushName || savedContactName || '').trim() || undefined;
+
+    const creatorCandidates: string[] = [];
+    if (pollUpdate.pollCreationMessageKey.participant) {
+      creatorCandidates.push(String(pollUpdate.pollCreationMessageKey.participant));
+    }
+    if (botPnJid) creatorCandidates.push(botPnJid);
+    if (botLidJid) creatorCandidates.push(botLidJid);
+
+    const tsRaw = pollUpdate.senderTimestampMs;
+    const timestampMs =
+      typeof tsRaw === 'number'
+        ? tsRaw
+        : typeof tsRaw?.toNumber === 'function'
+          ? tsRaw.toNumber()
+          : Date.now();
+
+    const rec = quizService.handleEncryptedPollUpdate({
+      pollMsgId,
+      vote: pollUpdate.vote,
+      voterJids: voterCandidates,
+      voterPhone: resolvedPhone || undefined,
+      voterName,
+      pollCreatorCandidates: creatorCandidates,
+      timestampMs,
+    });
+
+    if (rec.recorded) {
+      console.log(
+        `🗳️ [PollQuiz:${this.tenantId}] Recorded vote on Q#${(rec.questionIndex ?? 0) + 1} by ${voterName || resolvedPhone || voterCandidates[0]} (choice=${JSON.stringify(rec.selectedIndices)})`
+      );
+    }
+    return true;
   }
 
   /** Converts number / Long / string timestamps to a plain number (seconds). */

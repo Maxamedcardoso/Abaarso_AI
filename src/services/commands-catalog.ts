@@ -424,10 +424,19 @@ export const COMMAND_CATEGORIES: CommandCategory[] = [
         example: '!grouplink   /   !groupinfo',
       },
       {
+        cmd: '!poll +<mawduuc> [+<tirada>] [waqtiga]',
+        role: 'admin',
+        roleLabel: 'GROUP ADMIN',
+        desc: 'Tartan Aqoon AI ah oo toos ah: Mawduuc kasta wuxuu ka diyaariyaa ilaa 10 su\'aalood oo WhatsApp Poll ah, wuxuu dhigaa waqti (default 10 daqiiqo), markuu dhammaadona wuxuu shaacinayaa magacyada, lambarrada & hambalyada cidda saxday!',
+        example: '!poll +Diinta Islaamka   /   !poll Taariikhda Soomaalida +10   /   !poll +Sayniska +5 5m',
+        note: 'Ku jooji oo natiijada isla markiiba soo saar: !poll stop  •  Eeg waqtiga hadhay: !poll status',
+        isNew: true,
+      },
+      {
         cmd: '!poll <su\'aal> | <opt1> | <opt2>',
         role: 'admin',
         roleLabel: 'GROUP ADMIN',
-        desc: 'Samee codbixin WhatsApp Poll ah oo toos ah gudaha group-ka.',
+        desc: 'Samee codbixin WhatsApp Poll ah oo gacan-ku-samays ah gudaha group-ka.',
         example: '!poll Goormaynu kulannaa? | Caawa 8PM | Berri 4PM',
       },
       {
