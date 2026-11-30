@@ -22,6 +22,12 @@ import {
   checkBotPeerIncoming,
   stripCardosoPeerMark,
 } from './bot-peer-guard.js';
+import {
+  detectDirectGroupMention,
+  isMassGroupMention,
+  pickBareGroupTagReply,
+  stripSelfMentionsFromGroupText,
+} from './group-mention.js';
 
 export interface MessageRouterOptions {
   /** Tenant id (used to scope `!info` error output for subscribers). Defaults to 'owner'. */
@@ -189,6 +195,59 @@ export class MessageRouter {
       return message.senderId;
     }
     return message.chatId;
+  }
+
+  /**
+   * Collects the connected WhatsApp account's phone number(s) and LID(s)
+   * so group tag/number-mention detection & stripping works across all transports.
+   */
+  private resolveBotIdentity(transport: IMessagingTransport): { botPhones: string[]; botLids: string[] } {
+    const phones = new Set<string>();
+    const lids = new Set<string>();
+
+    const addPhone = (raw?: string | null) => {
+      if (!raw) return;
+      const clean = String(raw).split('@')[0].split(':')[0].replace(/\D/g, '');
+      if (clean.length >= 8) phones.add(clean);
+    };
+    const addLid = (raw?: string | null) => {
+      if (!raw) return;
+      const clean = String(raw).split('@')[0].split(':')[0].replace(/\D/g, '');
+      if (clean.length >= 6) lids.add(clean);
+    };
+
+    addPhone(transport.getBotNumber?.());
+    addPhone(this.whatsappManager.getBotNumber());
+    addPhone(transport.getSocket?.()?.user?.id);
+    addLid(transport.getBotLid?.());
+    addLid((transport.getSocket?.()?.user as any)?.lid);
+
+    return {
+      botPhones: Array.from(phones),
+      botLids: Array.from(lids),
+    };
+  }
+
+  /**
+   * Resolves a private confirmation chat JID for stealth group admin commands (like `!off group`),
+   * so confirmations NEVER leak bot messages into a public group chat.
+   */
+  private resolveStealthOwnerReplyChatId(message: IncomingMessage, transport: IMessagingTransport): string | null {
+    if (!message.isGroup) {
+      return message.chatId;
+    }
+    const sockUserId: string = transport.getSocket?.()?.user?.id || '';
+    if (sockUserId) {
+      const num = sockUserId.split(':')[0].split('@')[0].replace(/\D/g, '');
+      if (num.length >= 7) return `${num}@s.whatsapp.net`;
+    }
+    const mgrSelf = this.whatsappManager.getOwnerSelfChatJid();
+    if (mgrSelf && !mgrSelf.endsWith('@g.us')) return mgrSelf;
+    const firstAdmin = (this.config.security.adminPhoneNumbers || [])
+      .map(p => String(p || '').replace(/\D/g, ''))
+      .find(p => p.length >= 7);
+    if (firstAdmin) return `${firstAdmin}@s.whatsapp.net`;
+    return null;
   }
 
   /**
@@ -518,6 +577,7 @@ SHURUUCDA DUGSIIYA:
       `• WhatsApp: ${connected ? '✅ Waa ku xidhan yahay' : '🛑 Ma xidhna'}${botNumber ? ` (+${botNumber})` : ''}\n` +
       `• Uptime: ${formatDuration(Date.now() - errorLogService.getStartedAt())} • RAM: ${memMb} MB\n` +
       `• AI Jawaab: ${this.whatsappManager.isAIEnabled() ? '✅ ON' : '🛑 OFF'}\n` +
+      `• Group Tag AI (!off/!on group): ${this.whatsappManager.isGlobalGroupAIEnabled() ? '✅ ON' : '🔇 OFF'}${this.whatsappManager.getDisabledAIGroups().length > 0 ? ` (${this.whatsappManager.getDisabledAIGroups().length} group xidhan)` : ''}\n` +
       `• Auto-View (Seen): ${this.whatsappManager.isAutoViewStatusEnabled() ? '✅ ON' : '🛑 OFF'}\n` +
       `• Auto-React: ${cfg.autoReact ? '✅ ON' : '🛑 OFF'} • Auto-Comment: ${cfg.autoComment ? '✅ ON' : '🛑 OFF'} • Mode: ${cfg.mode.toUpperCase()}\n` +
       `• Link Campaign (!link on): ${this.whatsappManager.isLinkCampaignMode() ? '✅ ON' : '🛑 OFF'}` +
@@ -563,6 +623,7 @@ SHURUUCDA DUGSIIYA:
     if (message.isSticker) return false;
     if ((message as any).media) return false;
     if (message.isStoryReply || message.quotedMessageId) return false;
+    if (message.isGroup && !message.isMentioned) return false;
     const text = (message.content || '').trim();
     if (!text || text.length > 400) return false;
     if (text.startsWith('🏷️ [WhatsApp Sticker')) return false;
@@ -2280,6 +2341,8 @@ SHURUUCDA DUGSIIYA:
         `• \`!on\` / \`!off\` — Shid ama Dami AI Chatbot-ka guud ahaan (AI ON/OFF)\n` +
         `• \`!off <lambar>\` — Qof gaar ah ka dami AI-ga, status-ka & calls-ka (Chat aamusan)\n` +
         `• \`!on <lambar>\` — Qofkaas gaarka ah dib ugu fur bot-ka iyo AI-ga\n` +
+        `• \`!off group\` / \`!on group\` — Ka dami ama u fur jawaabta group-ka (gudaha group = group-kaas kaliya; DM = dhammaan group-yada)\n` +
+        `• \`!off groups\` / \`!on groups\` — Ka dami ama u fur dhammaan group-yada hal mar\n` +
         `• \`!off list\` — Eeg liiska dadka AI-gu ka xidhan yahay\n` +
         `• \`!link on/off/set\` — Status Link Campaign & Is-dhaafsiga Sawirka/Link-ga WhatsApp\n\n` +
         `📢 *SMART BROADCAST:*\n` +
@@ -3153,6 +3216,64 @@ SHURUUCDA DUGSIIYA:
       return { handled: true, reason: 'unreject executed' };
     }
 
+    // ─── Group AI Tag/Mention Toggle (!off group / !on group / !off groups / !group off / !group on) ───
+    if (
+      isAdminUser &&
+      (
+        /^[!./#]?(?:ai\s+)?(on|off)\s+(groups?|koox(?:da|aha)?)(?:\s+(all|dhammaan|list|liis|status))?$/i.test(lowerText.trim()) ||
+        /^[!./#]?(?:groups?|koox(?:da|aha)?)\s+(on|off|status|list|liis)(?:\s+(all|dhammaan))?$/i.test(lowerText.trim())
+      )
+    ) {
+      const m1 = lowerText.trim().match(/^[!./#]?(?:ai\s+)?(on|off)\s+(groups?|koox(?:da|aha)?)(?:\s+(all|dhammaan|list|liis|status))?$/i);
+      const m2 = lowerText.trim().match(/^[!./#]?(?:groups?|koox(?:da|aha)?)\s+(on|off|status|list|liis)(?:\s+(all|dhammaan))?$/i);
+
+      const action = (m1 ? m1[1] : m2 ? m2[1] : '').toLowerCase();
+      const targetWord = (m1 ? m1[2] : (m2 ? lowerText.trim().replace(/^[!./#]?/, '').split(/\s+/)[0] : '')).toLowerCase();
+      const subArg = (m1 ? (m1[3] || '') : (m2 ? (m2[2] || '') : '')).toLowerCase();
+
+      const replyChat = this.resolveStealthOwnerReplyChatId(message, transport);
+
+      if (action === 'status' || action === 'list' || action === 'liis' || /^(?:list|liis|status)$/i.test(subArg)) {
+        const globalOn = this.whatsappManager.isGlobalGroupAIEnabled();
+        const mutedGroups = this.whatsappManager.getDisabledAIGroups();
+        const statusMsg =
+          `📋 *[Xaaladda Group Tag AI]*\n\n` +
+          `• Dhammaan Group-yada: ${globalOn ? '✅ ON (Furan)' : '🔇 OFF (Xidhan)'}\n` +
+          `• Group-yo gaar ah oo xidhan: ${mutedGroups.length}` +
+          (mutedGroups.length > 0 ? `\n${mutedGroups.map((g, i) => `  ${i + 1}. \`${g}\``).join('\n')}` : '') +
+          `\n\n💡 _Awaamiir:_ \`!off group\` • \`!on group\` • \`!off groups\` • \`!on groups\``;
+        if (replyChat) {
+          await transport.sendMessage(replyChat, statusMsg);
+        }
+        return { handled: true, reason: 'Group AI status listed' };
+      }
+
+      const isGlobalAllScope =
+        !message.isGroup ||
+        targetWord === 'groups' ||
+        targetWord === 'kooxaha' ||
+        /^(?:all|dhammaan)$/i.test(subArg);
+
+      let res: { success: boolean; message: string };
+      if (action === 'off') {
+        res = isGlobalAllScope
+          ? this.whatsappManager.setGroupAIEnabled(false)
+          : this.whatsappManager.disableAIForGroup(message.chatId);
+      } else {
+        res = isGlobalAllScope
+          ? this.whatsappManager.setGroupAIEnabled(true)
+          : this.whatsappManager.enableAIForGroup(message.chatId);
+      }
+
+      if (replyChat) {
+        await transport.sendMessage(replyChat, res.message);
+      }
+      return {
+        handled: true,
+        reason: `Group AI ${action} (${isGlobalAllScope ? 'all groups' : message.chatId})`,
+      };
+    }
+
     // ─── AI Master Toggle & Per-Number Silence (!on / !off / !off <number> / !on <number>) ───
     if (/^[!./#]?(?:ai\s+)?(on|off)(?:\s+(.+))?$/i.test(lowerText.trim()) && isAdminUser) {
       if (!/^(?:view|autoview|statusreact|statuscomment|link|linkmode|link-mode)\b/i.test(lowerText.trim())) {
@@ -3643,8 +3764,14 @@ SHURUUCDA DUGSIIYA:
       return { handled: false, reason: 'Broadcast list message without broadcast command ignored' };
     }
 
-    if (message.isGroup && this.inactiveGroups.has(message.chatId)) {
-      return { handled: false, reason: 'Bot is disabled in this group' };
+    if (message.isGroup && (this.inactiveGroups.has(message.chatId) || !this.whatsappManager.isGroupAIEnabled(message.chatId))) {
+      return { handled: false, reason: 'Group AI disabled (!off group)' };
+    }
+
+    // Per-number AI silence (!off <number>) also applies inside groups
+    if (message.isGroup && !isAdminUser && this.whatsappManager.isAIDisabledForNumber(message.senderPhone || message.senderId)) {
+      console.log(`ℹ️ [Router] Group message from ${message.senderId} ignored (AI disabled for this number via !off).`);
+      return { handled: false, reason: 'AI disabled specifically for this sender' };
     }
 
     // 4. Group Permission Whitelist Check
@@ -3661,21 +3788,53 @@ SHURUUCDA DUGSIIYA:
       return { handled: true, reason: 'Status interaction continuity handled' };
     }
 
+    // 4.9. Group @all / @everyone / @dhammaan / Mass-Tag Shield (100% SILENT!)
+    if (message.isGroup) {
+      const massCheck = message.isMassMention
+        ? { isMass: true, reason: 'transport_mass_mention' }
+        : isMassGroupMention(text, message.mentionedJids, message.groupMentions);
+      if (massCheck.isMass) {
+        console.log(`🔇 [Router @all Shield] Mass/All mention (${massCheck.reason}) ignored silently in ${message.chatId}.`);
+        return { handled: false, reason: 'Group @all / mass mention ignored silently' };
+      }
+    }
+
     // 5. Group Mention / Prefix Filter
-    // In groups, only respond if @mentioned (@cardoso), short triggers (@cod, @sawir), prefixed, or isMentioned=true
-    // (isMentioned is set to true by the transport when user swipe-replies to bot's message).
-    // For voice notes (media with no text): isMentioned=true is the only signal — allow it through.
+    // In groups, respond when directly @tagged (PN or LID), phone-number mentioned, swipe-replied to,
+    // or explicitly invoked with @cardoso / @cod / @sawir / prefix.
+    const { botPhones, botLids } = this.resolveBotIdentity(transport);
+    const routerDirectTag = message.isGroup
+      ? detectDirectGroupMention({
+          text,
+          mentionedJids: message.mentionedJids,
+          groupMentions: message.groupMentions,
+          isReplyingToBot: false,
+          botPhones,
+          botLids,
+        })
+      : { isMentioned: false, isMassMention: false, matchType: 'none' as const };
+
     const hasCardosoText = lowerText.includes('@cardoso');
     const hasVoiceCommand = !hasCardosoText && (lowerText.includes('@cod') || lowerText.startsWith('!cod') || /\b@cod\b/i.test(lowerText));
     const hasImageCommand = lowerText.includes('@sawir') || lowerText.startsWith('!sawir') || lowerText.includes('@image') || lowerText.startsWith('!image') || /\b@sawir\b/i.test(lowerText);
     const hasPrefix = lowerText.startsWith('!cardoso') || lowerText.startsWith('!cod') || lowerText.startsWith('!sawir') || lowerText.startsWith(this.config.messaging.prefix.toLowerCase());
-    const hasMention = message.isMentioned || hasCardosoText || hasVoiceCommand || hasImageCommand;
+    const hasMention = message.isMentioned || routerDirectTag.isMentioned || hasCardosoText || hasVoiceCommand || hasImageCommand;
     const isMediaWithNoText = !text && !!(message as any).media;
+
+    // Stealth Human Group Tag Mode: user was tagged/mentioned as a normal person (NOT via @cardoso / !commands)
+    const isStealthGroupTag = Boolean(
+      message.isGroup &&
+      !hasCardosoText &&
+      !hasVoiceCommand &&
+      !hasImageCommand &&
+      !hasPrefix &&
+      (message.isDirectPersonalTag || routerDirectTag.isMentioned || message.isMentioned)
+    );
 
     if (message.isGroup && this.config.messaging.groupResponseMode === 'mention_only') {
       // Always pass through if isMentioned or has special command (covers voice note replies, @cod, and @sawir trigger)
       if (!hasMention && !hasPrefix && !isMediaWithNoText) {
-        console.log(`ℹ️ [Router Ignored] Group message la iska indhatiray sababtoo ah kuma jirto '@cardoso', '@cod', '@sawir' ama '${this.config.messaging.prefix}'. Qoraal: "${text}"`);
+        console.log(`ℹ️ [Router Ignored] Group message la iska indhatiray sababtoo ah kuma jirto tag, lambar, '@cardoso', '@cod', '@sawir' ama '${this.config.messaging.prefix}'. Qoraal: "${text}"`);
         return { handled: false, reason: 'Group message without mention or prefix' };
       }
     }
@@ -3689,6 +3848,28 @@ SHURUUCDA DUGSIIYA:
     }
     // Also strip inline mentions like "@cardoso", "@cod", "@sawir"
     queryText = queryText.replace(/@cardoso\b/gi, '').replace(/@cod\b/gi, '').replace(/@sawir\b/gi, '').replace(/@image\b/gi, '').trim();
+
+    // Strip raw self-tag tokens (@25263..., @063..., @<botLid>) in group chats so AI sees clean human text
+    if (message.isGroup) {
+      queryText = stripSelfMentionsFromGroupText(queryText, botPhones, botLids);
+      // Fallback: if bot identity wasn't exposed by transport but a single mentionedJid triggered this tag, strip that raw @digits token
+      if (
+        isStealthGroupTag &&
+        botPhones.length === 0 &&
+        botLids.length === 0 &&
+        message.mentionedJids &&
+        message.mentionedJids.length === 1
+      ) {
+        const singleDigits = String(message.mentionedJids[0] || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+        if (singleDigits.length >= 7) {
+          queryText = queryText
+            .replace(new RegExp(`(?:^|\\s)@\\+?${singleDigits}(?!\\d)`, 'gi'), ' ')
+            .replace(/^[\s,:;\-]+/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        }
+      }
+    }
 
     // If user initiated with @sawir or !sawir, preserve image command context
     if (hasImageCommand) {
@@ -3713,6 +3894,20 @@ SHURUUCDA DUGSIIYA:
         queryText = '🎬 [Muuqaal – Fadlan muuqaalkan daawo oo dhagayso kadibna ka jawaab]';
       } else if (incomingMedia?.type === 'document') {
         queryText = '📄 [Dukumenti – Fadlan soo koob macluumaadka muhiimka ah]';
+      } else if (isStealthGroupTag) {
+        // Bare @tag with no extra words (e.g. "@252634949642"): reply like a normal human, NEVER leak "!help"!
+        if (!this.whatsappManager.isAIEnabled()) {
+          return { handled: true, reason: 'AI disabled via !off' };
+        }
+        const bareRateCheck = this.rateLimiter.checkLimit(message.senderId);
+        if (!bareRateCheck.allowed) {
+          return { handled: false, reason: 'Group stealth rate limited (silent)' };
+        }
+        const bareGender = UserProfiler.detectGender(message.senderName);
+        const humanPingReply = pickBareGroupTagReply(bareGender);
+        await transport.sendMessage(message.chatId, humanPingReply, { replyToMessageId: message.id });
+        this.pingPongGuard.recordBotReply(message.chatId, Date.now());
+        return { handled: true, reason: 'Bare group tag natural human reply' };
       } else {
         queryText = '!help';
       }
@@ -3749,6 +3944,10 @@ SHURUUCDA DUGSIIYA:
     const rateCheck = this.rateLimiter.checkLimit(message.senderId);
     if (!rateCheck.allowed) {
       console.log(`⏳ [Router] Ardayga waxaa qabtay Cooldown: ${message.senderId}`);
+      // In stealth human group tag mode, NEVER leak "[CARDOSO AI Cooldown]" into a group!
+      if (isStealthGroupTag) {
+        return { handled: false, reason: 'Group stealth rate limited (silent)' };
+      }
       await transport.sendMessage(
         message.chatId,
         `⏳ *[CARDOSO AI Cooldown]*: Please slow down walaal. Try again in ${rateCheck.retryAfterSeconds}s.`,
@@ -3778,6 +3977,8 @@ SHURUUCDA DUGSIIYA:
       forceVoiceReply: hasVoiceCommand,
       forbidVoiceReply: hasCardosoText,
       hasCardosoMention: hasCardosoText,
+      isDirectGroupTag: isStealthGroupTag,
+      quotedText: message.quotedText,
       isSticker: Boolean(message.isSticker),
       rawContent: text,
       senderName: message.senderName,
@@ -3787,6 +3988,18 @@ SHURUUCDA DUGSIIYA:
     const trimmedReply = (advisorResult.replyText || '').trim();
     if (!trimmedReply || trimmedReply === '[SILENCE]' || trimmedReply.includes('[SILENCE]')) {
       return { handled: true, reason: 'Silent on empty/silenced reply' };
+    }
+
+    // In stealth human group tag mode, NEVER leak technical AI error/quota banners into a group!
+    if (
+      isStealthGroupTag &&
+      (trimmedReply.includes('CARDOSO AI Error') ||
+        trimmedReply.includes('Zero-Cost Safeguard') ||
+        trimmedReply.includes('API key is missing') ||
+        trimmedReply.includes('Gemini API request failed'))
+    ) {
+      console.warn(`🔇 [Router Group Stealth] Suppressed AI error banner in ${message.chatId} to keep human cover.`);
+      return { handled: false, reason: 'Group stealth error suppressed' };
     }
 
     console.log(`\n📤 [Router] Jawaabta waxaa loo dirayaa WhatsApp: "${advisorResult.replyText.substring(0, 80)}..."`);

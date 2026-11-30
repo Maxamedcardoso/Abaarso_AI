@@ -27,6 +27,9 @@ export interface IncomingMessage {
   isStoryReply?: boolean;        // True if message is a reply to a WhatsApp status/story
   isSticker?: boolean;           // True if message is a WhatsApp sticker (never reply with text)
   mentionedJids?: string[];      // JIDs of participants @mentioned in this message
+  groupMentions?: string[];      // Native WhatsApp group/everyone mentions metadata (if any)
+  isMassMention?: boolean;       // True if message used @all / @everyone / @dhammaan / mass-tag (stay silent)
+  isDirectPersonalTag?: boolean; // True if bot's own number/LID was directly tagged/mentioned in a group (stealth human mode)
   media?: MessageMedia;          // Attached image, audio voice note, or PDF document
 }
 
@@ -102,6 +105,16 @@ export interface IMessagingTransport {
    * Returns underlying socket or client instance if supported
    */
   getSocket?(): any;
+
+  /**
+   * Returns connected bot WhatsApp phone digits if supported
+   */
+  getBotNumber?(): string | null;
+
+  /**
+   * Returns connected bot WhatsApp LID digits if supported
+   */
+  getBotLid?(): string | null;
 
   /**
    * Registers a callback for incoming messages

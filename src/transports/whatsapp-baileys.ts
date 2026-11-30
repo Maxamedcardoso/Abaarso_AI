@@ -34,6 +34,7 @@ import {
   stripCardosoPeerMark,
   tagOutboundBotText,
 } from '../pipeline/bot-peer-guard.js';
+import { detectDirectGroupMention } from '../pipeline/group-mention.js';
 import { isPreTypingSilent } from '../advisor/conversation-filter.js';
 
 export interface BaileysTransportOptions {
@@ -154,6 +155,15 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   public getBotNumber(): string | null {
     if (!this.socket?.user?.id) return null;
     return this.socket.user.id.split(':')[0].split('@')[0];
+  }
+
+  public getBotLid(): string | null {
+    const lidRaw =
+      (this.socket?.user as any)?.lid ||
+      (this.socket as any)?.authState?.creds?.me?.lid ||
+      '';
+    if (!lidRaw) return null;
+    return String(lidRaw).split(':')[0].split('@')[0] || null;
   }
 
   public getSocket(): WASocket | null {
@@ -1728,17 +1738,21 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     // Any WhatsApp management or bot command keyword (with or without prefix)
     const hasManagementCommand =
-      /^[!./#]?(?:status|post-status|sheeko|status-ai|autoview|tagall|dhammaan|kick|ka-saar|promote|dalacsii|demote|hoos-u-dhig|mute|xidh|unmute|fur|grouplink|link|groupinfo|setname|setbio|setstatus|setpp|setpfp|block|unblock|autoreply|delete|tirtir|reply|send|cod|maamul|help|contact|reset)\b/i.test(lowerText);
+      /^[!./#]?(?:status|post-status|sheeko|status-ai|autoview|tagall|dhammaan|kick|ka-saar|promote|dalacsii|demote|hoos-u-dhig|mute|xidh|unmute|fur|grouplink|link|groupinfo|setname|setbio|setstatus|setpp|setpfp|block|unblock|autoreply|delete|tirtir|reply|send|cod|maamul|help|contact|reset)\b/i.test(lowerText) ||
+      /^[!./#]?(?:(?:ai\s+)?(?:on|off)\s+groups?|groups?\s+(?:on|off))\b/i.test(lowerText);
 
-    const hasCardosoMention =
+    const explicitBotCommand =
       lowerText.includes('@cardoso') ||
       lowerText.startsWith('!cardoso') ||
       isPrefixCommand ||
-      hasManagementCommand ||
       hasVoiceCommand ||
       hasImageCommand ||
       hasBroadcastCommand ||
       isContactsDoc;
+
+    const hasCardosoMention =
+      explicitBotCommand ||
+      ((!isGroup || Boolean(msg.key.fromMe)) && hasManagementCommand);
 
     // 4. Strict fromMe Handling:
     // Allow host messages only with explicit triggers — or a View-Once test sent to the bot's own chat
@@ -1752,9 +1766,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     // ─── Bot JID & LID extraction ─────────────────────────────────────────────
     const botJidRaw = this.socket?.user?.id || '';
-    const botLidRaw = (this.socket?.user as any)?.lid || '';
+    const botLidRaw =
+      (this.socket?.user as any)?.lid ||
+      (this.socket as any)?.authState?.creds?.me?.lid ||
+      '';
     const botJid = botJidRaw.split(':')[0].split('@')[0];
-    const botLid = botLidRaw.split(':')[0].split('@')[0];
+    const botLid = String(botLidRaw).split(':')[0].split('@')[0];
 
     const quotedSender = contextInfoRaw?.participant || '';
     const quotedStanzaId = contextInfoRaw?.stanzaId || '';
@@ -1772,13 +1789,45 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       console.log(`💬 [Reply Detected] Ardaygu wuxuu reply ugu sameeyay bot-ka! quotedSender=${quotedSender} botJid=${botJid} botLid=${botLid} stanzaId=${quotedStanzaId}`);
     }
 
-    // In 1-on-1 private DM: ALWAYS respond. In groups: @mention, !cardoso prefix, or reply-to-bot.
+    // In 1-on-1 private DM: ALWAYS respond.
+    // In groups: native @tag (PN or LID), phone-number mention, reply-to-bot, or explicit bot trigger.
+    // STRICT GUARD: NEVER respond to @all / @everyone / @dhammaan / mass-tags!
     const mentionedJids: string[] = contextInfoRaw?.mentionedJid || [];
+    const groupMentionsRaw: any[] = Array.isArray((contextInfoRaw as any)?.groupMentions)
+      ? (contextInfoRaw as any).groupMentions
+      : [];
+    const groupMentions: string[] = groupMentionsRaw
+      .map((g: any) => String(g?.groupJid || g || '').trim())
+      .filter(Boolean);
+
+    const botPhones = [botJid, this.allowedPhone || ''].filter(Boolean);
+    const botLids = botLid ? [botLid] : [];
+    const groupMentionCheck = isGroup && !msg.key.fromMe
+      ? detectDirectGroupMention({
+          text,
+          mentionedJids,
+          groupMentions,
+          isReplyingToBot,
+          botPhones,
+          botLids,
+        })
+      : { isMentioned: !isGroup, isMassMention: false, matchType: 'none' as const };
+
+    const isMassMention = Boolean(isGroup && !msg.key.fromMe && groupMentionCheck.isMassMention);
+    const isDirectPersonalTag = Boolean(
+      isGroup &&
+      !msg.key.fromMe &&
+      !isMassMention &&
+      groupMentionCheck.isMentioned &&
+      !explicitBotCommand
+    );
     const isMentioned =
       !isGroup ||
-      isReplyingToBot ||
-      mentionedJids.some((j: string) => (botJid && j.includes(botJid)) || (botLid && j.includes(botLid))) ||
-      hasCardosoMention;
+      (!isMassMention && (groupMentionCheck.isMentioned || hasCardosoMention));
+
+    if (isMassMention) {
+      console.log(`🔇 [Group @all Shield:${this.tenantId}] Mass/All mention (${groupMentionCheck.reason}) laga helay group-ka ${chatId} — aamusnaan buuxda.`);
+    }
 
     // For media in groups, skip if not mentioned/replied-to (avoid processing every group photo/video)
     if (isMedia && isGroup && !isMentioned) return;
@@ -1866,14 +1915,29 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       isStoryReply: isStoryReply || undefined,
       isSticker: isSticker || undefined,
       mentionedJids: mentionedJids.length > 0 ? mentionedJids : undefined,
+      groupMentions: groupMentions.length > 0 ? groupMentions : undefined,
+      isMassMention: isMassMention || undefined,
+      isDirectPersonalTag: isDirectPersonalTag || undefined,
       media: mediaAttachment,
     };
 
     if (this.messageHandler) {
       // Live authentic presence: show "Recording audio..." for voice notes, and "Typing..." ONLY when
-      // the message isn't obvious silent noise/closure/sticker (so silent messages never flash "Typing...").
-      const willLikelyStaySilent = !mediaAttachment && isPreTypingSilent(cleanIncomingText, isSticker);
-      const canShowPresence = Boolean(this.socket && !isBroadcastList && chatId !== 'status@broadcast' && !willLikelyStaySilent);
+      // the bot is actually going to reply (NEVER flash "Typing..." in groups on unmentioned msgs, @all, or !off group).
+      const senderCheckKey = resolvedSenderPhone || (isGroup ? senderId : chatId);
+      const aiAllowedForPresence =
+        this.whatsappManager.isAIEnabled() &&
+        !this.whatsappManager.isAIDisabledForNumber(senderCheckKey) &&
+        (!isGroup || (isMentioned && !isMassMention && this.whatsappManager.isGroupAIEnabled(chatId)));
+      const willLikelyStaySilent = !mediaAttachment && !isDirectPersonalTag && isPreTypingSilent(cleanIncomingText, isSticker);
+      const canShowPresence = Boolean(
+        this.socket &&
+        !msg.key.fromMe &&
+        !isBroadcastList &&
+        chatId !== 'status@broadcast' &&
+        aiAllowedForPresence &&
+        !willLikelyStaySilent
+      );
       const wantsRecordingPresence = Boolean(
         isAudio ||
         mediaAttachment?.type === 'audio' ||

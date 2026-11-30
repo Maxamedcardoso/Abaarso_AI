@@ -23,6 +23,7 @@ const testFiles = [
   'tests/voice-groups.test.ts',
   'tests/human-voice-broadcast.test.ts',
   'tests/live-call.test.ts',
+  'tests/group-mention.test.ts',
 ];
 
 console.log(`\n================================================================`);

@@ -109,6 +109,8 @@ export class WhatsAppManagerService {
   private readonly callRejectStoragePath: string;
 
   private aiEnabled: boolean = true;
+  private groupAIEnabled: boolean = true;
+  private disabledAIGroups: Set<string> = new Set();
   private linkCampaignMode: boolean = false;
   private linkCampaignPostedSenders: Set<string> = new Set();
   private disabledAINumbers: Set<string> = new Set();
@@ -2835,6 +2837,14 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
         if (raw.aiEnabled !== undefined) {
           this.aiEnabled = Boolean(raw.aiEnabled);
         }
+        if (raw.groupAIEnabled !== undefined) {
+          this.groupAIEnabled = Boolean(raw.groupAIEnabled);
+        }
+        if (Array.isArray(raw.disabledAIGroups)) {
+          this.disabledAIGroups = new Set(
+            raw.disabledAIGroups.map((g: string) => String(g || '').trim()).filter(Boolean)
+          );
+        }
         if (raw.autoViewStatus !== undefined) {
           this.autoViewStatus = Boolean(raw.autoViewStatus);
         }
@@ -2870,6 +2880,8 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const data = {
         aiEnabled: this.aiEnabled,
+        groupAIEnabled: this.groupAIEnabled,
+        disabledAIGroups: Array.from(this.disabledAIGroups),
         autoViewStatus: this.autoViewStatus,
         linkCampaignMode: this.linkCampaignMode,
         linkCampaignPostedSenders: Array.from(this.linkCampaignPostedSenders),
@@ -2961,6 +2973,86 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
    */
   public getDisabledAINumbers(): string[] {
     return Array.from(this.disabledAINumbers);
+  }
+
+  /**
+   * Returns whether AI group tag/mention replies are allowed globally and for a given group JID.
+   */
+  public isGroupAIEnabled(groupJid?: string): boolean {
+    if (!this.groupAIEnabled) return false;
+    if (groupJid && this.disabledAIGroups.has(groupJid)) return false;
+    return true;
+  }
+
+  /**
+   * Returns whether global group AI replies are enabled (independent of per-group blocks).
+   */
+  public isGlobalGroupAIEnabled(): boolean {
+    return this.groupAIEnabled;
+  }
+
+  /**
+   * Turns group tag/mention AI replies ON or OFF for ALL groups (!off group / !on group).
+   */
+  public setGroupAIEnabled(enabled: boolean): { success: boolean; message: string } {
+    this.groupAIEnabled = enabled;
+    this.saveBotControlConfig();
+    return {
+      success: true,
+      message: enabled
+        ? '🟢 *[Group AI — SHIDID]*: Jawaabta Group-yada waa la SHIDAY (ON)! Marka lagu soo tag gareeyo ama lambarkaaga la xuso si dabiici ah ayaan u jawaabayaa (marka laga reebo @all).'
+        : '🔇 *[Group AI — DAMIN]*: Jawaabta dhammaan Group-yada waa la DAMIYAY (OFF)! Hadda haddii lagugu soo tag gareeyo group-yada aamusnaan buuxda ayuu ahaanayaa. 💡 Dib u shid: `!on group`',
+    };
+  }
+
+  /**
+   * Disables AI tag/mention replies for ONE specific group (!off group inside that group).
+   */
+  public disableAIForGroup(groupJid: string, groupName?: string): { success: boolean; message: string; groupJid: string } {
+    const clean = String(groupJid || '').trim();
+    if (!clean) {
+      return { success: false, message: 'Group JID sax ah lama helin.', groupJid: '' };
+    }
+    this.disabledAIGroups.add(clean);
+    this.saveBotControlConfig();
+    const label = groupName || this.knownGroups.get(clean)?.name || clean;
+    return {
+      success: true,
+      groupJid: clean,
+      message: `🔇 *[Group AI Ka Xidhan — ${label}]*: Group-kan jawaabta tag/mention waa laga damiyay (OFF). Hadda wuu ka aamusayaa. 💡 Dib u fur: \`!on group\``,
+    };
+  }
+
+  /**
+   * Re-enables AI tag/mention replies for ONE specific group (!on group inside that group).
+   */
+  public enableAIForGroup(groupJid: string, groupName?: string): { success: boolean; message: string; groupJid: string } {
+    const clean = String(groupJid || '').trim();
+    if (!clean) {
+      return { success: false, message: 'Group JID sax ah lama helin.', groupJid: '' };
+    }
+    const existed = this.disabledAIGroups.delete(clean);
+    // Also ensure global group switch is ON if user explicitly runs !on group inside a group
+    const wasGloballyOff = !this.groupAIEnabled;
+    if (wasGloballyOff) {
+      this.groupAIEnabled = true;
+    }
+    this.saveBotControlConfig();
+    const label = groupName || this.knownGroups.get(clean)?.name || clean;
+    return {
+      success: true,
+      groupJid: clean,
+      message: existed || wasGloballyOff
+        ? `🟢 *[Group AI Loo Furay — ${label}]*: Group-kan jawaabta tag/mention dib ayaa loogu furay (ON)!`
+        : `ℹ️ Group-ka (${label}) horayba wuu u furnaa (ON).`,
+    };
+  }
+
+  /**
+   * Returns list of group JIDs specifically disabled via !off group.
+   */
+  public getDisabledAIGroups(): string[] {
+    return Array.from(this.disabledAIGroups);
   }
 
   /**

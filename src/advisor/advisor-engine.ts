@@ -40,6 +40,8 @@ export interface ProcessMessageInput {
   forceVoiceReply?: boolean;
   forbidVoiceReply?: boolean;
   hasCardosoMention?: boolean;
+  isDirectGroupTag?: boolean;
+  quotedText?: string;
   isSticker?: boolean;
   rawContent?: string;
   senderName?: string;
@@ -133,7 +135,7 @@ export class StudentAdvisorEngine {
       mediaMimeType: media?.mimeType,
       lastBotMessage,
       roleCategory: this.tenantCategory,
-      isExplicitMention: Boolean(input.hasCardosoMention),
+      isExplicitMention: Boolean(input.hasCardosoMention || input.isDirectGroupTag),
     });
     if (silenceDecision.silent) {
       if (silenceDecision.reason === 'wellbeing_closure' || silenceDecision.reason === 'pure_acknowledgment') {
@@ -433,7 +435,8 @@ export class StudentAdvisorEngine {
     }
 
     // 7.5. Handle Creator / Author inquiry — natural & concise WhatsApp reply in user's language
-    if (intentResult.intent === 'creator') {
+    // In stealth human group tag mode (no @cardoso), never break character with a bot creator bio!
+    if (intentResult.intent === 'creator' && !(isGroup && input.isDirectGroupTag)) {
       if (lang === 'so') {
         const isLocationQuery = /(halkee|meelkee|halkuu|xaggee|xagguu)/i.test(content);
         const creatorReply = isLocationQuery
@@ -502,7 +505,8 @@ export class StudentAdvisorEngine {
     }
 
     // 8. Handle Help command — reply in user's language
-    if (intentResult.intent === 'help') {
+    // In stealth human group tag mode (no @cardoso), never dump a bot command menu into a group!
+    if (intentResult.intent === 'help' && !(isGroup && input.isDirectGroupTag)) {
       if (lang === 'so') {
         const helpText = `*🌟 CARDOSO AI — La-Taliyahaaga Caqliga*\nWaxaad i weydiin kartaa wax kasta — xoriyad buuxda!\n• Su'aalo, talo, sharaxaad mawduuc kasta ah.\n• Sayniska, xisaabta, taariikhda, diinta, teknoolajiyada, caafimaadka, xiriirka, iwm.\n• 🎙️ Codadka, 🖼️ Sawirrada, iyo 📄 Dukumentiyada — waan akhriyaa!\n• 🌐 Baadhi tooska ah wararka, cayaaraha, sarifka lacagta, iwm.\n• ⏰ Xasuusin-dejin (dheh "i xasuusi 30 daqiiqo gudahood").\n• Af-Soomaali, Ingiriis, Carabi — waxaan kuu qabsadaa.\n\n*Awaamiirta:*\n• \`!tirtir\` ama \`!clear\` — Si aad u tirtirto dhammaan xogtaada wada-hadalka.`;
         return { replyText: helpText, studentId: student.studentId, intent: 'help', language: lang, latencyMs: Date.now() - startTime };
@@ -584,6 +588,7 @@ export class StudentAdvisorEngine {
     const systemInstruction = PromptBuilder.buildSystemInstruction({
       detectedLanguage: lang,
       isGroupChat: isGroup,
+      isDirectGroupTag: Boolean(input.isDirectGroupTag),
       userName: effectiveUserName,
       savedContactName,
       userGender: detectedGender,
@@ -609,6 +614,9 @@ export class StudentAdvisorEngine {
       lang,
       customConfig?.knowledgeBase || ''
     );
+    if (isGroup && input.quotedText && input.quotedText.trim()) {
+      enrichedPrompt = `[Group context — message being replied to: "${input.quotedText.trim().slice(0, 220)}"]\n${enrichedPrompt}`;
+    }
     if (content.includes('\n') && content.split('\n').filter((l) => l.trim().length > 0).length >= 2) {
       enrichedPrompt = `[Note: The user sent these lines together in one quick burst — reply naturally once to the whole thought.]\n${enrichedPrompt}`;
     }
@@ -738,7 +746,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       systemInstruction,
       studentId: student.studentId,
       temperature: roleTemperature,
-      maxOutputTokens: wantsVoice ? 1800 : 750,
+      maxOutputTokens: wantsVoice ? 1800 : (isGroup && input.isDirectGroupTag ? 260 : 750),
       media: media ? { mimeType: media.mimeType, dataBase64: media.dataBase64 } : undefined,
     });
     if (!aiResult.text.includes('Zero-Cost Safeguard') && !aiResult.text.includes('API key is missing')) {
