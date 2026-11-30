@@ -35,6 +35,7 @@ import {
   tagOutboundBotText,
 } from '../pipeline/bot-peer-guard.js';
 import { detectDirectGroupMention } from '../pipeline/group-mention.js';
+import { errorLogService } from '../services/error-log.service.js';
 
 export interface BaileysTransportOptions {
   authDir?: string;
@@ -102,6 +103,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   /** Tracks consecutive Bad MAC / decrypt errors per Signal address for rate-limited self-healing. */
   private badMacCounts: Map<string, number> = new Map();
   private lastSessionHealAt: Map<string, number> = new Map();
+  /** Bidirectional LID <-> PN JID cache so @lid DMs resolve cleanly to deliverable @s.whatsapp.net targets. */
+  private lidToPnMap: Map<string, string> = new Map();
+  private pnToLidMap: Map<string, string> = new Map();
+  /** Tracks active status@broadcast relay calls; ONLY status fanouts may silently skip un-sessioned contacts. */
+  private activeStatusRelayDepth: number = 0;
 
   constructor(authDirOrOptions: string | BaileysTransportOptions = './baileys_auth_info') {
     if (typeof authDirOrOptions === 'string') {
@@ -134,6 +140,123 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
   public getStatusTelemetry(): StatusEngineTelemetry {
     return this.statusEngine.getTelemetry();
+  }
+
+  /**
+   * Records a verified bidirectional LID <-> PN mapping so 1-on-1 DMs arriving on WhatsApp's
+   * newer `@lid` addressing can always reply cleanly over Baileys 6.7.9's reliable `@s.whatsapp.net`
+   * Signal path (and still fall back to `@lid` if needed).
+   */
+  public recordLidPnMapping(lidRaw?: string | null, pnRaw?: string | null): void {
+    const cleanLid = String(lidRaw || '').trim();
+    const cleanPn = String(pnRaw || '').trim();
+    if (!cleanLid || !cleanPn) return;
+    if (!cleanLid.endsWith('@lid')) return;
+    if (cleanPn.endsWith('@lid') || cleanPn.endsWith('@g.us')) return;
+    const lidUser = cleanLid.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+    const pnUser = cleanPn.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+    if (!lidUser || !pnUser || pnUser.length < 7) return;
+    const normLid = `${lidUser}@lid`;
+    const normPn = `${pnUser}@s.whatsapp.net`;
+    this.lidToPnMap.set(normLid, normPn);
+    this.pnToLidMap.set(normPn, normLid);
+    this.trimBoundedMap(this.lidToPnMap, 5000);
+    this.trimBoundedMap(this.pnToLidMap, 5000);
+  }
+
+  /**
+   * Resolves a `@lid` private DM JID to its canonical `@s.whatsapp.net` PN JID whenever known,
+   * preventing Baileys 6.7.9 `@lid` send crashes (`me.lid.split(':')`) and missing-session drops.
+   */
+  public async resolveDeliverableChatId(rawChatId: string, msgKey?: any): Promise<string> {
+    const clean = String(rawChatId || '').trim();
+    if (!clean || !clean.endsWith('@lid')) {
+      return clean;
+    }
+
+    // 1. Inline PN metadata delivered directly by WhatsApp on msg.key (senderPn / remoteJidAlt)
+    for (const candidate of [msgKey?.senderPn, msgKey?.remoteJidAlt, msgKey?.participantPn]) {
+      const str = String(candidate || '').trim();
+      if (str && !str.endsWith('@lid') && !str.endsWith('@g.us')) {
+        const digits = str.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+        if (digits && digits.length >= 7) {
+          const pnJid = `${digits}@s.whatsapp.net`;
+          this.recordLidPnMapping(clean, pnJid);
+          return pnJid;
+        }
+      }
+    }
+
+    // 2. Cached LID -> PN mapping learned from prior messages, contacts, or chats.phoneNumberShare
+    const lidUser = clean.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+    const normLid = lidUser ? `${lidUser}@lid` : clean;
+    const cached = this.lidToPnMap.get(normLid) || this.lidToPnMap.get(clean);
+    if (cached) {
+      return cached;
+    }
+
+    // 3. Baileys signalRepository.lidMapping (if available)
+    try {
+      const lidMap = (this.socket as any)?.signalRepository?.lidMapping;
+      if (lidMap && typeof lidMap.getPNForLID === 'function') {
+        const mapped = await lidMap.getPNForLID(normLid);
+        if (mapped && !String(mapped).endsWith('@lid')) {
+          const digits = String(mapped).split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+          if (digits && digits.length >= 7) {
+            const pnJid = `${digits}@s.whatsapp.net`;
+            this.recordLidPnMapping(normLid, pnJid);
+            return pnJid;
+          }
+        }
+      }
+    } catch {}
+
+    return clean;
+  }
+
+  /**
+   * Returns the alternate JID (`@lid` <-> `@s.whatsapp.net`) for a 1-on-1 DM so `sendMessage`
+   * can automatically fall back if the primary target JID fails encryption/delivery.
+   */
+  private getFallbackAlternateChatId(primaryChatId: string, rawQuoted?: any): string | null {
+    const clean = String(primaryChatId || '').trim();
+    if (!clean || clean.endsWith('@g.us') || clean === 'status@broadcast') return null;
+
+    if (clean.endsWith('@s.whatsapp.net')) {
+      const quotedLid = String(rawQuoted?.key?.remoteJid || '').trim();
+      if (quotedLid.endsWith('@lid')) return quotedLid;
+      const pnUser = clean.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+      const normPn = pnUser ? `${pnUser}@s.whatsapp.net` : clean;
+      return this.pnToLidMap.get(normPn) || null;
+    }
+
+    if (clean.endsWith('@lid')) {
+      const lidUser = clean.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+      const normLid = lidUser ? `${lidUser}@lid` : clean;
+      const mapped = this.lidToPnMap.get(normLid);
+      if (mapped) return mapped;
+      const qPn = String(rawQuoted?.key?.senderPn || rawQuoted?.key?.remoteJidAlt || '').trim();
+      if (qPn && !qPn.endsWith('@lid')) {
+        const digits = qPn.split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+        if (digits && digits.length >= 7) return `${digits}@s.whatsapp.net`;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Marks the incoming message as read ONLY right when the bot is actually replying to it,
+   * so ignored/silenced/blocked/failed messages are NEVER left "Seen" with no reply!
+   */
+  private markMessageReadIfNeeded(rawQuoted?: any): void {
+    const key = rawQuoted?.key;
+    if (!this.socket || !key || key.fromMe) return;
+    const remoteJid = String(key.remoteJid || '');
+    if (!remoteJid || remoteJid === 'status@broadcast' || this.whatsappManager.isBroadcastListJid(remoteJid)) {
+      return;
+    }
+    this.socket.readMessages([key]).catch(() => {});
   }
 
   public static phonesMatch(allowedPhone: string, actualPhone: string): boolean {
@@ -716,38 +839,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       console.warn('⚠️ [Signal GroupCipher] Could not apply GroupCipher patch:', err?.message);
     }
 
-    // Protect status and broadcast encryption against un-sessioned recipient crashes
-    if ((this.socket as any)?.signalRepository?.encryptMessage) {
-      const origEncrypt = (this.socket as any).signalRepository.encryptMessage.bind((this.socket as any).signalRepository);
-      (this.socket as any).signalRepository.encryptMessage = async (args: { jid: string; data: Buffer }) => {
-        try {
-          return await origEncrypt(args);
-        } catch (err: any) {
-          // If PN failed for the host account, retry using its companion LID mapping
-          try {
-            const myPhone = this.socket?.user?.id?.split(':')[0]?.split('@')[0];
-            const myLid = (this.socket?.user as any)?.lid?.split(':')[0]?.split('@')[0];
-            const targetUser = args?.jid?.split(':')[0]?.split('@')[0];
-            const targetDevice = args?.jid?.split(':')[1]?.split('@')[0] || '0';
-
-            if (myPhone && myLid && targetUser === myPhone) {
-              const lidJid = `${myLid}:${targetDevice}@lid`;
-              const lidRes = await origEncrypt({ jid: lidJid, data: args.data });
-              if (lidRes?.ciphertext && lidRes.ciphertext.length > 0) {
-                return lidRes;
-              }
-            }
-          } catch {}
-
-          const errMsg = err?.message || '';
-          if (errMsg.includes('No session record') || errMsg.includes('Session') || errMsg.includes('session') || errMsg.includes('MAC')) {
-            console.warn(`🛡️ [Signal Repository] No active session for ${args.jid} during broadcast encryption. Gracefully skipping recipient.`);
-            return { type: 'msg', ciphertext: Buffer.alloc(0) };
-          }
-          throw err;
-        }
-      };
-    }
+    // Install self-healing Signal encryption & stanza guards (also callable from unit tests)
+    this.installSignalAndSendGuards(this.socket);
 
     // Auto-heal corrupted pairwise Signal sessions stuck in Bad MAC loops (e.g. LID/PN ratchet desync)
     // so incoming status SKDM / messages decrypt on retry instead of failing 200+ times forever.
@@ -789,42 +882,6 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           }
           throw err;
         }
-      };
-    }
-
-    // Guarantee addressing_mode="pn" on status@broadcast and strip 0-byte or malformed participant nodes
-    if ((this.socket as any)?.sendNode) {
-      const origSendNode = (this.socket as any).sendNode.bind(this.socket);
-      (this.socket as any).sendNode = async (frame: any) => {
-        try {
-          if (frame?.tag === 'message' && frame?.attrs?.to === 'status@broadcast') {
-            // WhatsApp server on LID-migrated accounts strictly requires addressing_mode="pn" on status stanzas
-            // to avoid rejecting with <ack error="479"/> (smax-invalid)
-            frame.attrs.addressing_mode = 'pn';
-          }
-
-          if (frame?.tag === 'message' && Array.isArray(frame.content)) {
-            for (const child of frame.content) {
-              if (child?.tag === 'participants' && Array.isArray(child.content)) {
-                const seenJids = new Set<string>();
-                child.content = child.content.filter((toNode: any) => {
-                  if (!toNode || toNode.tag !== 'to' || !Array.isArray(toNode.content)) return false;
-                  // Deduplicate identical participant stanzas while preserving authentic device targeting (e.g. :0 for phone)
-                  if (toNode.attrs?.jid) {
-                    if (seenJids.has(toNode.attrs.jid)) return false;
-                    seenJids.add(toNode.attrs.jid);
-                  }
-                  const encNode = toNode.content.find((c: any) => c?.tag === 'enc');
-                  if (encNode && (!encNode.content || encNode.content.length === 0)) {
-                    return false;
-                  }
-                  return true;
-                });
-              }
-            }
-          }
-        } catch {}
-        return await origSendNode(frame);
       };
     }
 
@@ -1134,6 +1191,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       const pnCandidate = candidateIds.find((c) => c.endsWith('@s.whatsapp.net'));
       if (lidCandidate && pnCandidate) {
         this.statusEngine.recordLidMapping(lidCandidate, pnCandidate);
+        this.recordLidPnMapping(lidCandidate, pnCandidate);
       }
       for (const jid of candidateIds) {
         const normalizedJid = jid.includes('@') ? jid : `${jid.replace(/[^0-9]/g, '')}@s.whatsapp.net`;
@@ -1237,6 +1295,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.socket.ev.on('chats.phoneNumberShare', ({ lid, jid }: { lid: string; jid: string }) => {
       if (lid && jid) {
         this.statusEngine.recordLidMapping(lid, jid);
+        this.recordLidPnMapping(lid, jid);
       }
       if (jid && this.broadcast.isValidIndividualJid(jid)) {
         const existingName = lid ? this.broadcast.getContactName(lid) : undefined;
@@ -1734,9 +1793,28 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     if (msg.key.id && this.processedMessageIds.has(msg.key.id)) return;
 
-    const chatId = msg.key.remoteJid || '';
-    const isGroup = chatId.endsWith('@g.us');
-    const isBroadcastList = this.whatsappManager.isBroadcastListJid(chatId);
+    const rawChatId = msg.key.remoteJid || '';
+    const isGroup = rawChatId.endsWith('@g.us');
+    const isBroadcastList = this.whatsappManager.isBroadcastListJid(rawChatId);
+
+    // Record any bidirectional LID <-> PN metadata delivered by WhatsApp on this message
+    if (!isGroup && rawChatId.endsWith('@lid')) {
+      this.recordLidPnMapping(rawChatId, (msg.key as any)?.senderPn || (msg.key as any)?.remoteJidAlt);
+    } else if (!isGroup && rawChatId.endsWith('@s.whatsapp.net') && (msg.key as any)?.senderLid) {
+      this.recordLidPnMapping((msg.key as any)?.senderLid, rawChatId);
+    } else if (isGroup && msg.key.participant?.endsWith('@lid') && (msg.key as any)?.participantPn) {
+      this.recordLidPnMapping(msg.key.participant, (msg.key as any)?.participantPn);
+    }
+
+    // CRITICAL FIX FOR NEWLY LINKED SUBSCRIBERS (WhatsApp LID rollout + Baileys 6.7.9):
+    // When a private 1-on-1 DM arrives as `...@lid`, resolve its real PN JID (`...@s.whatsapp.net`)
+    // immediately so replies use Baileys' battle-tested PN Signal path (never crashing on `me.lid.split(':')`
+    // or silently dropping un-sessioned `@lid` targets!).
+    const chatId =
+      !isGroup && !isBroadcastList && rawChatId !== 'status@broadcast' && rawChatId.endsWith('@lid')
+        ? await this.resolveDeliverableChatId(rawChatId, msg.key)
+        : rawChatId;
+
     if (isGroup) {
       this.whatsappManager.recordDiscoveredGroup({ id: chatId }, false);
     } else if (isBroadcastList) {
@@ -1748,7 +1826,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         receiptJids.length > 0
       );
     }
-    const senderId = msg.key.participant || msg.participant || msg.key.remoteJid || '';
+    const senderId = isGroup
+      ? (msg.key.participant || msg.participant || rawChatId)
+      : chatId;
     const nowSec = Math.floor(Date.now() / 1000);
     const msgTimestamp = WhatsAppBaileysTransport.toNumber(msg.messageTimestamp);
 
@@ -1864,10 +1944,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         this.pendingViewOnce.delete(msg.key.id);
         console.log(`✅ [View-Once 1️⃣] Fariintii hal-mar-la-arko si guul leh ayaa loo helay (source=${source})!`);
       }
-      // Send read receipt so WhatsApp marks it read and never re-delivers it on future reconnects
-      if (this.socket && chatId !== 'status@broadcast' && !isBroadcastList) {
-        this.socket.readMessages([msg.key]).catch(() => {});
-      }
+      // NOTE: Do NOT mark the message as "Seen" (blue ticks) prematurely here!
+      // Read receipts are sent inside sendMessage() / sendMedia() ONLY when the bot actually replies,
+      // so ignored, silenced ([SILENCE]), blocked, or failed messages never "Seen-zone" the sender
+      // and never erase unread badges on the owner's/subscriber's phone!
 
       // Record in group message cache for Anti-Delete / Ghost Hunter
       if (isGroup && text.trim()) {
@@ -2353,6 +2433,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       try {
         const rawQuoted = options?.replyToMessageId ? this.rawMessages.get(options.replyToMessageId) : undefined;
         const isStatus = chatId === 'status@broadcast';
+        const deliveryChatId = isStatus
+          ? chatId
+          : await this.resolveDeliverableChatId(chatId, rawQuoted?.key);
+
+        // Send "Seen" read receipt ONLY now that an actual reply is being dispatched!
+        if (!isStatus && text.trim().length > 0 && rawQuoted) {
+          this.markMessageReadIfNeeded(rawQuoted);
+        }
 
         // Realistic human typing pacing ONLY right before an actual non-empty text message is sent (skip on status updates)
         if (!isStatus && text.trim().length > 0) {
@@ -2368,9 +2456,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             typingMs = 1700 + Math.floor(Math.random() * 1100);    // 1.7s – 2.8s (3 short lines)
           }
           if (typingMs > 0) {
-            await this.socket!.sendPresenceUpdate('composing', chatId).catch(() => {});
+            await this.socket!.sendPresenceUpdate('composing', deliveryChatId).catch(() => {});
             await new Promise(resolve => setTimeout(resolve, typingMs));
-            await this.socket!.sendPresenceUpdate('paused', chatId).catch(() => {});
+            await this.socket!.sendPresenceUpdate('paused', deliveryChatId).catch(() => {});
           }
         }
         const customStatusJids = (options as any)?.statusJidList?.length
@@ -2386,7 +2474,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             sendOptions.statusJidList = customStatusJids;
           }
           await this.whatsappManager.resetStatusSenderKeyMemory();
-        } else if (rawQuoted) {
+        } else if (rawQuoted && rawQuoted.key?.remoteJid === deliveryChatId) {
+          // Only attach quoted context when target JID matches the raw message's remoteJid
+          // (avoids cross-JID @lid vs @s.whatsapp.net quote rejections).
           sendOptions.quoted = rawQuoted;
         }
 
@@ -2399,15 +2489,26 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
 
         try {
-          sentMsg = await this.socket!.sendMessage(chatId, msgPayload, sendOptions);
+          sentMsg = await this.socket!.sendMessage(deliveryChatId, msgPayload, sendOptions);
         } catch (sendErr) {
-          // Fallback: if sending with options fails, send directly
-          console.warn('[WhatsAppBaileys] Send with options failed, falling back to direct send:', sendErr);
-          sentMsg = await this.socket!.sendMessage(chatId, msgPayload);
+          // Fallback 1: if sending with quoted/options fails, send directly to primary target
+          console.warn(`[WhatsAppBaileys:${this.tenantId}] Send with options failed (${deliveryChatId}), falling back to direct send:`, sendErr);
+          try {
+            sentMsg = await this.socket!.sendMessage(deliveryChatId, msgPayload);
+          } catch (directErr) {
+            // Fallback 2: if PN <-> LID alternate JID exists for this 1-on-1 chat, retry on alternate JID!
+            const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
+            if (altChatId && altChatId !== deliveryChatId) {
+              console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
+              sentMsg = await this.socket!.sendMessage(altChatId, msgPayload);
+            } else {
+              throw directErr;
+            }
+          }
         }
 
         if (sentMsg?.key?.id) {
-          if (chatId !== 'status@broadcast') {
+          if (deliveryChatId !== 'status@broadcast') {
             this.cacheRawMessage(sentMsg);
           }
           this.botSentMessageIds.add(sentMsg.key.id);
@@ -2419,8 +2520,13 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
         this.lastActivityTimestamp = Date.now();
         return true;
-      } catch (err) {
-        console.error('[WhatsAppBaileys] Send error:', err);
+      } catch (err: any) {
+        console.error(`[WhatsAppBaileys:${this.tenantId}] Send error (chatId=${chatId}):`, err);
+        errorLogService.record(
+          `WhatsAppBaileys:${this.tenantId}:sendMessage`,
+          err instanceof Error ? err : new Error(String(err?.message || err)),
+          'error'
+        );
         return false;
       }
     });
@@ -2474,9 +2580,17 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       try {
         const rawQuoted = options?.replyToMessageId ? this.rawMessages.get(options.replyToMessageId) : undefined;
         const isStatus = chatId === 'status@broadcast';
+        const deliveryChatId = isStatus
+          ? chatId
+          : await this.resolveDeliverableChatId(chatId, rawQuoted?.key);
         const customStatusJids = (options as any)?.statusJidList?.length
           ? (options as any).statusJidList
           : (isStatus ? this.whatsappManager.getStatusRecipients() : undefined);
+
+        if (!isStatus && rawQuoted) {
+          this.markMessageReadIfNeeded(rawQuoted);
+        }
+
         const sendOptions: any = {};
         if (isStatus) {
           sendOptions.broadcast = true;
@@ -2487,9 +2601,27 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             sendOptions.statusJidList = customStatusJids;
           }
           await this.whatsappManager.resetStatusSenderKeyMemory();
-        } else if (rawQuoted) {
+        } else if (rawQuoted && rawQuoted.key?.remoteJid === deliveryChatId) {
           sendOptions.quoted = rawQuoted;
         }
+
+        const dispatchMediaPayload = async (payload: any, label: string): Promise<any> => {
+          try {
+            return await this.socket!.sendMessage(deliveryChatId, payload, sendOptions);
+          } catch (quotedErr) {
+            console.warn(`[WhatsAppBaileys:${this.tenantId}] Quoted ${label} send failed (${deliveryChatId}), falling back to direct send:`, quotedErr);
+            try {
+              return await this.socket!.sendMessage(deliveryChatId, payload);
+            } catch (directErr) {
+              const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
+              if (altChatId && altChatId !== deliveryChatId) {
+                console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct ${label} send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
+                return await this.socket!.sendMessage(altChatId, payload);
+              }
+              throw directErr;
+            }
+          }
+        };
 
         let sentMediaMsg: any = undefined;
 
@@ -2499,19 +2631,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             mimetype: media.mimeType || 'image/jpeg',
             caption: media.caption,
           };
-          try {
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              imgPayload,
-              sendOptions
-            );
-          } catch (quotedErr) {
-            console.warn('[WhatsAppBaileys] Quoted image send failed, falling back to direct send:', quotedErr);
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              imgPayload
-            );
-          }
+          sentMediaMsg = await dispatchMediaPayload(imgPayload, 'image');
         } else if (media.type === 'audio') {
           // Send authentic playable WhatsApp Voice Note (PTT with green/blue waveform, NOT a generic audio file!)
           const isPtt = media.ptt ?? true;
@@ -2539,28 +2659,18 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             audioPayload.seconds = media.seconds || getOggOpusDurationSeconds(audioBuf);
             audioPayload.waveform = media.waveform || generateSpeechWaveform(audioBuf);
             try {
-              await this.socket?.sendPresenceUpdate('recording', chatId);
+              await this.socket?.sendPresenceUpdate('recording', deliveryChatId);
             } catch {}
           } else if (!isPtt && media.fileName) {
             audioPayload.fileName = media.fileName;
           }
 
           try {
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              audioPayload,
-              sendOptions
-            );
-          } catch (quotedErr) {
-            console.warn('[WhatsAppBaileys] Quoted audio send failed, falling back to direct send:', quotedErr);
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              audioPayload
-            );
+            sentMediaMsg = await dispatchMediaPayload(audioPayload, 'audio');
           } finally {
             if (isPtt) {
               try {
-                await this.socket?.sendPresenceUpdate('paused', chatId);
+                await this.socket?.sendPresenceUpdate('paused', deliveryChatId);
               } catch {}
             }
           }
@@ -2570,19 +2680,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             mimetype: media.mimeType || 'video/mp4',
             ...(media.caption ? { caption: media.caption } : {}),
           };
-          try {
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              videoPayload,
-              sendOptions
-            );
-          } catch (quotedErr) {
-            console.warn('[WhatsAppBaileys] Quoted video send failed, falling back to direct send:', quotedErr);
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              videoPayload
-            );
-          }
+          sentMediaMsg = await dispatchMediaPayload(videoPayload, 'video');
         } else if (media.type === 'document') {
           const docPayload: any = {
             document: media.dataBuffer,
@@ -2590,24 +2688,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             fileName: media.fileName || 'CARDOSO_AI_Guide.pdf',
             ...(media.caption ? { caption: media.caption } : {}),
           };
-          try {
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              docPayload,
-              sendOptions
-            );
-          } catch (quotedErr) {
-            console.warn('[WhatsAppBaileys] Quoted document send failed, falling back to direct send:', quotedErr);
-            sentMediaMsg = await this.socket!.sendMessage(
-              chatId,
-              docPayload
-            );
-          }
+          sentMediaMsg = await dispatchMediaPayload(docPayload, 'document');
         }
 
         // Track bot-sent media IDs so students can quote or reply to them in groups
         if (sentMediaMsg?.key?.id) {
-          if (chatId !== 'status@broadcast') {
+          if (deliveryChatId !== 'status@broadcast') {
             this.cacheRawMessage(sentMediaMsg);
           }
           this.botSentMessageIds.add(sentMediaMsg.key.id);
@@ -2619,8 +2705,13 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
         this.lastActivityTimestamp = Date.now();
         return true;
-      } catch (err) {
-        console.error('[WhatsAppBaileys] Error sending media:', err);
+      } catch (err: any) {
+        console.error(`[WhatsAppBaileys:${this.tenantId}] Error sending media (chatId=${chatId}):`, err);
+        errorLogService.record(
+          `WhatsAppBaileys:${this.tenantId}:sendMedia`,
+          err instanceof Error ? err : new Error(String(err?.message || err)),
+          'error'
+        );
         return false;
       }
     });
@@ -2834,10 +2925,132 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   }
 
   /**
+   * Installs Signal encryption self-healing and stanza participant guards:
+   * - For 1-on-1 DMs / groups: if `encryptMessage` hits "No session record" / "Bad MAC",
+   *   forces `assertSessions([jid], true)` and retries encryption immediately instead of
+   *   returning an empty 0-byte buffer that silently strips the recipient from the stanza!
+   * - For `status@broadcast` fanouts (`activeStatusRelayDepth > 0`) or secondary companion
+   *   devices (`device > 0`): gracefully skips un-sessioned devices so one unreachable device
+   *   never blocks delivery to the primary phone.
+   * - In `sendNode`: guarantees `addressing_mode="pn"` on `status@broadcast` and aborts if a
+   *   non-status stanza ever has ALL recipient `<to>` nodes stripped down to 0.
+   */
+  public installSignalAndSendGuards(socket: any): void {
+    if (!socket) return;
+
+    if (socket.signalRepository?.encryptMessage && !(socket.signalRepository.encryptMessage as any).__cardosoWrapped) {
+      const sigRepo = socket.signalRepository;
+      const origEncrypt = sigRepo.encryptMessage.bind(sigRepo);
+      const wrappedEncrypt = async (args: { jid: string; data: Buffer }) => {
+        try {
+          return await origEncrypt(args);
+        } catch (err: any) {
+          const targetUser = args?.jid?.split(':')[0]?.split('@')[0] || '';
+          const targetDevice = args?.jid?.split(':')[1]?.split('@')[0] || '0';
+          const isPrimaryDevice = targetDevice === '0' || !args?.jid?.includes(':');
+
+          // 1. If PN failed for the host account itself, retry using its companion LID mapping
+          try {
+            const myPhone = socket?.user?.id?.split(':')[0]?.split('@')[0];
+            const myLid = (socket?.user as any)?.lid?.split(':')[0]?.split('@')[0];
+            if (myPhone && myLid && targetUser === myPhone) {
+              const lidJid = `${myLid}:${targetDevice}@lid`;
+              const lidRes = await origEncrypt({ jid: lidJid, data: args.data });
+              if (lidRes?.ciphertext && lidRes.ciphertext.length > 0) {
+                return lidRes;
+              }
+            }
+          } catch {}
+
+          const errMsg = String(err?.message || err || '');
+          const isSessionErr =
+            errMsg.includes('No session record') ||
+            errMsg.includes('Session') ||
+            errMsg.includes('session') ||
+            errMsg.includes('MAC');
+
+          // 2. For real 1-on-1 DMs / groups (NOT status@broadcast), self-heal the Signal session
+          //    via assertSessions([jid], true) and retry encryption ONCE before giving up!
+          if (isSessionErr && this.activeStatusRelayDepth === 0 && typeof socket.assertSessions === 'function') {
+            try {
+              if (errMsg.includes('MAC') && typeof sigRepo.jidToSignalProtocolAddress === 'function') {
+                const signalId = String(sigRepo.jidToSignalProtocolAddress(args.jid));
+                await socket?.authState?.keys?.set?.({ session: { [signalId]: null } }).catch(() => {});
+              }
+              await socket.assertSessions([args.jid], true);
+              const healed = await origEncrypt(args);
+              if (healed?.ciphertext && healed.ciphertext.length > 0) {
+                console.log(`🩹 [Signal Self-Heal:${this.tenantId}] Re-established session & encrypted DM for ${args.jid}!`);
+                return healed;
+              }
+            } catch (healErr: any) {
+              console.warn(`⚠️ [Signal Self-Heal:${this.tenantId}] Session re-assert failed for ${args.jid}: ${healErr?.message || healErr}`);
+            }
+          }
+
+          // 3. ONLY skip with empty buffer for status@broadcast fanouts OR secondary companion devices (device > 0).
+          //    NEVER silently drop the primary recipient device (device 0) of a 1-on-1 DM!
+          if (isSessionErr && (this.activeStatusRelayDepth > 0 || !isPrimaryDevice)) {
+            console.warn(
+              `🛡️ [Signal Repository:${this.tenantId}] Skipping un-sessioned ${this.activeStatusRelayDepth > 0 ? 'status recipient' : 'secondary device'} ${args.jid}.`
+            );
+            return { type: 'msg', ciphertext: Buffer.alloc(0) };
+          }
+          throw err;
+        }
+      };
+      (wrappedEncrypt as any).__cardosoWrapped = true;
+      sigRepo.encryptMessage = wrappedEncrypt;
+    }
+
+    if (typeof socket.sendNode === 'function' && !(socket.sendNode as any).__cardosoWrapped) {
+      const origSendNode = socket.sendNode.bind(socket);
+      const wrappedSendNode = async (frame: any) => {
+        const isStatusStanza = frame?.tag === 'message' && frame?.attrs?.to === 'status@broadcast';
+        if (isStatusStanza) {
+          // WhatsApp server on LID-migrated accounts strictly requires addressing_mode="pn" on status stanzas
+          // to avoid rejecting with <ack error="479"/> (smax-invalid)
+          frame.attrs.addressing_mode = 'pn';
+        }
+
+        if (frame?.tag === 'message' && Array.isArray(frame.content)) {
+          for (const child of frame.content) {
+            if (child?.tag === 'participants' && Array.isArray(child.content)) {
+              const beforeCount = child.content.length;
+              const seenJids = new Set<string>();
+              child.content = child.content.filter((toNode: any) => {
+                if (!toNode || toNode.tag !== 'to' || !Array.isArray(toNode.content)) return false;
+                // Deduplicate identical participant stanzas while preserving authentic device targeting (e.g. :0 for phone)
+                if (toNode.attrs?.jid) {
+                  if (seenJids.has(toNode.attrs.jid)) return false;
+                  seenJids.add(toNode.attrs.jid);
+                }
+                const encNode = toNode.content.find((c: any) => c?.tag === 'enc');
+                if (encNode && (!encNode.content || encNode.content.length === 0)) {
+                  return false;
+                }
+                return true;
+              });
+              // For non-status messages, NEVER silently transmit a ghost stanza whose encrypted recipients were all stripped!
+              if (!isStatusStanza && beforeCount > 0 && child.content.length === 0) {
+                throw new Error(`All encrypted participant nodes were empty for ${frame?.attrs?.to || 'unknown'}`);
+              }
+            }
+          }
+        }
+        return await origSendNode(frame);
+      };
+      (wrappedSendNode as any).__cardosoWrapped = true;
+      socket.sendNode = wrappedSendNode;
+    }
+  }
+
+  /**
    * Instruments a Baileys socket to:
-   * 1. Force `useUserDevicesCache: false` on `status@broadcast` relays (Baileys `sendMessage` strips it).
-   * 2. Cache outgoing status payloads by message ID for retry receipts.
-   * 3. Restore `statusJidList` and heal owner `:0` PN sessions when a retry arrives for `status@broadcast`,
+   * 1. Guard Baileys 6.7.9's `@lid` `me.lid.split(':')` crash on freshly paired sessions.
+   * 2. Force `useUserDevicesCache: false` on `status@broadcast` relays (Baileys `sendMessage` strips it).
+   * 3. Cache outgoing status payloads by message ID for retry receipts.
+   * 4. Restore `statusJidList` and heal owner `:0` PN sessions when a retry arrives for `status@broadcast`,
    *    preventing Baileys `sendMessagesAgain` from sending empty participant lists or mangling `@lid` JIDs.
    */
   public installStatusHooks(socket: any): void {
@@ -2854,64 +3067,75 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       const origRelay = socket.relayMessage.bind(socket);
       const wrappedRelay = async (jid: string, message: any, options: any = {}) => {
         if (jid !== 'status@broadcast') {
+          // Guard against Baileys 6.7.9 messages-send.js:412 TypeError:
+          // `authState.creds?.me?.lid.split(':')[0] || user` crashes if `me.lid` is undefined on a newly linked account;
+          // setting it to '' makes `''.split(':')[0] || user` safely fall back to `user`!
+          if (jid.endsWith('@lid') && socket?.authState?.creds?.me && socket.authState.creds.me.lid == null) {
+            socket.authState.creds.me.lid = '';
+          }
           return origRelay(jid, message, options);
         }
 
-        const relayOpts: any = { ...(options || {}), useUserDevicesCache: false };
+        this.activeStatusRelayDepth++;
+        try {
+          const relayOpts: any = { ...(options || {}), useUserDevicesCache: false };
 
-        if (Array.isArray(relayOpts.statusJidList) && relayOpts.statusJidList.length > 0) {
-          // Reactions to other people's statuses don't need owner session healing or posted-status retry caching
-          if (!message?.reactionMessage) {
-            await this.whatsappManager.ensureOwnerSessionHealthy(false);
-            if (relayOpts.messageId) {
-              this.cacheSentStatusMessage(String(relayOpts.messageId), message, relayOpts.statusJidList);
+          if (Array.isArray(relayOpts.statusJidList) && relayOpts.statusJidList.length > 0) {
+            // Reactions to other people's statuses don't need owner session healing or posted-status retry caching
+            if (!message?.reactionMessage) {
+              await this.whatsappManager.ensureOwnerSessionHealthy(false);
+              if (relayOpts.messageId) {
+                this.cacheSentStatusMessage(String(relayOpts.messageId), message, relayOpts.statusJidList);
+              }
             }
+            return await origRelay(jid, message, relayOpts);
           }
-          return origRelay(jid, message, relayOpts);
-        }
 
-        // Retry path (or omitted statusJidList): determine requester and ensure clean SKDM delivery
-        const messageId = relayOpts.messageId ? String(relayOpts.messageId) : '';
-        const recordedParticipant = messageId ? this.statusRetryParticipants.get(messageId) : undefined;
-        const requesterJid = String(relayOpts.participant?.jid || recordedParticipant || '').trim();
+          // Retry path (or omitted statusJidList): determine requester and ensure clean SKDM delivery
+          const messageId = relayOpts.messageId ? String(relayOpts.messageId) : '';
+          const recordedParticipant = messageId ? this.statusRetryParticipants.get(messageId) : undefined;
+          const requesterJid = String(relayOpts.participant?.jid || recordedParticipant || '').trim();
 
-        await this.whatsappManager.resetStatusSenderKeyMemory();
+          await this.whatsappManager.resetStatusSenderKeyMemory();
 
-        if (!requesterJid || this.isOwnerParticipantJid(requesterJid, socket)) {
-          await this.whatsappManager.ensureOwnerSessionHealthy(true);
-          delete relayOpts.participant;
-          let ownerRecipients = this.whatsappManager.getOwnerOnlyRecipients();
-          if (ownerRecipients.length === 0) {
-            const sockPhone = String(socket?.user?.id || '').split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
-            if (sockPhone) {
-              ownerRecipients = [`${sockPhone}@s.whatsapp.net`];
-            }
-          }
-          if (ownerRecipients.length > 0) {
-            relayOpts.statusJidList = ownerRecipients;
-          }
-        } else if (requesterJid.endsWith('@s.whatsapp.net')) {
-          if (!relayOpts.participant?.jid || !String(relayOpts.participant.jid).endsWith('@s.whatsapp.net')) {
+          if (!requesterJid || this.isOwnerParticipantJid(requesterJid, socket)) {
+            await this.whatsappManager.ensureOwnerSessionHealthy(true);
             delete relayOpts.participant;
-            const cleanUser = requesterJid.split('@')[0]?.split(':')[0];
-            if (cleanUser) {
-              relayOpts.statusJidList = [`${cleanUser}@s.whatsapp.net`];
+            let ownerRecipients = this.whatsappManager.getOwnerOnlyRecipients();
+            if (ownerRecipients.length === 0) {
+              const sockPhone = String(socket?.user?.id || '').split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
+              if (sockPhone) {
+                ownerRecipients = [`${sockPhone}@s.whatsapp.net`];
+              }
+            }
+            if (ownerRecipients.length > 0) {
+              relayOpts.statusJidList = ownerRecipients;
+            }
+          } else if (requesterJid.endsWith('@s.whatsapp.net')) {
+            if (!relayOpts.participant?.jid || !String(relayOpts.participant.jid).endsWith('@s.whatsapp.net')) {
+              delete relayOpts.participant;
+              const cleanUser = requesterJid.split('@')[0]?.split(':')[0];
+              if (cleanUser) {
+                relayOpts.statusJidList = [`${cleanUser}@s.whatsapp.net`];
+              }
+            }
+          } else {
+            // Third-party @lid retry: Baileys messages-send.js:366 encodes @lid participant retries as @s.whatsapp.net
+            // when groupData is absent, so strip participant and use PN recipient list instead.
+            delete relayOpts.participant;
+            const cachedRecipients = messageId ? this.sentStatusMessages.get(messageId)?.statusJidList : undefined;
+            const fallbackRecipients = (cachedRecipients && cachedRecipients.length > 0)
+              ? cachedRecipients
+              : this.whatsappManager.getStatusRecipients();
+            if (fallbackRecipients.length > 0) {
+              relayOpts.statusJidList = fallbackRecipients;
             }
           }
-        } else {
-          // Third-party @lid retry: Baileys messages-send.js:366 encodes @lid participant retries as @s.whatsapp.net
-          // when groupData is absent, so strip participant and use PN recipient list instead.
-          delete relayOpts.participant;
-          const cachedRecipients = messageId ? this.sentStatusMessages.get(messageId)?.statusJidList : undefined;
-          const fallbackRecipients = (cachedRecipients && cachedRecipients.length > 0)
-            ? cachedRecipients
-            : this.whatsappManager.getStatusRecipients();
-          if (fallbackRecipients.length > 0) {
-            relayOpts.statusJidList = fallbackRecipients;
-          }
-        }
 
-        return origRelay(jid, message, relayOpts);
+          return await origRelay(jid, message, relayOpts);
+        } finally {
+          this.activeStatusRelayDepth = Math.max(0, this.activeStatusRelayDepth - 1);
+        }
       };
       (wrappedRelay as any).__statusWrapped = true;
       socket.relayMessage = wrappedRelay;

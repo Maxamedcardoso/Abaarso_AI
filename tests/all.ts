@@ -28,6 +28,7 @@ const testFiles = [
   'tests/rules-pdf-dashboard.test.ts',
   'tests/poll-quiz.test.ts',
   'tests/pairing-code.test.ts',
+  'tests/lid-reply-delivery.test.ts',
 ];
 
 console.log(`\n================================================================`);

@@ -858,6 +858,7 @@ SHURUUCDA DUGSIIYA:
     if (this.subscriptionCheck) {
       const sub = this.subscriptionCheck();
       if (!sub.active) {
+        console.warn(`⚠️ [Router:${this.tenantId}] Message from ${message.senderPhone || message.senderId} skipped (${sub.reason || 'Subscription inactive or expired'}).`);
         return { handled: false, reason: sub.reason || 'Subscription inactive or expired' };
       }
     }
@@ -4415,20 +4416,21 @@ SHURUUCDA DUGSIIYA:
       return { handled: false, reason: 'Group stealth error suppressed' };
     }
 
-    console.log(`\n📤 [Router] Jawaabta waxaa loo dirayaa WhatsApp: "${advisorResult.replyText.substring(0, 80)}..."`);
+    console.log(`\n📤 [Router:${this.tenantId}] Jawaabta waxaa loo dirayaa WhatsApp (${message.chatId}): "${advisorResult.replyText.substring(0, 80)}..."`);
 
     // 8. Dispatch reply through transport (with media support for images & voice notes)
     // STRICT USER RULE: "@cardoso hadii qoro marnaba qof cod hagu jaawibin"
     // If the message contains @cardoso, suppress any audio replyMedia and send strictly text!
+    let delivered: boolean | void = true;
     if (advisorResult.replyMedia && transport.sendMedia && !(hasCardosoText && advisorResult.replyMedia.type === 'audio')) {
       if (advisorResult.replyMedia.type === 'image') {
         // Send generated image with caption
         const sent = await transport.sendMedia(message.chatId, advisorResult.replyMedia, {
           replyToMessageId: message.id,
         });
-        if (!sent) {
+        if (sent === false) {
           console.warn('[Router] Image upload failed, notifying user with fallback');
-          await transport.sendMessage(message.chatId, `⚠️ ${advisorResult.replyText}\n\n*(Cilad yar oo xidhiidhka ah ayaa ku timid soo diridda sawirka, fadlan mar kale tijaabi)*`, {
+          delivered = await transport.sendMessage(message.chatId, `⚠️ ${advisorResult.replyText}\n\n*(Cilad yar oo xidhiidhka ah ayaa ku timid soo diridda sawirka, fadlan mar kale tijaabi)*`, {
             replyToMessageId: message.id,
           });
         }
@@ -4438,25 +4440,32 @@ SHURUUCDA DUGSIIYA:
           replyToMessageId: message.id,
         });
         // Zero-Drop Fallback: If media upload was interrupted by WhatsApp, deliver text fallback immediately so user is never ignored!
-        if (!sent) {
+        if (sent === false) {
           console.warn('[Router] Voice upload failed, seamlessly delivering text response to user');
-          await transport.sendMessage(message.chatId, advisorResult.replyText, {
+          delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, {
             replyToMessageId: message.id,
           });
         }
       } else {
-        await transport.sendMessage(message.chatId, advisorResult.replyText, {
+        delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, {
           replyToMessageId: message.id,
         });
       }
     } else {
-      await transport.sendMessage(message.chatId, advisorResult.replyText, {
+      delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, {
         replyToMessageId: message.id,
       });
     }
 
+    if (delivered === false) {
+      const failMsg = `Reply delivery returned false for chatId=${message.chatId} (tenant=${this.tenantId})`;
+      console.error(`❌ [Router:${this.tenantId}] ${failMsg}`);
+      errorLogService.record(`MessageRouter${this.isOwnerTenant ? '' : ':' + this.tenantId}`, new Error(failMsg), 'error');
+      return { handled: false, reason: 'Transport sendMessage failed' };
+    }
+
     this.pingPongGuard.recordBotReply(message.chatId, Date.now());
-    console.log(`✅ [Router] Jawaabtii si guul leh ayaa loogu diray WhatsApp!`);
+    console.log(`✅ [Router:${this.tenantId}] Jawaabtii si guul leh ayaa loogu diray WhatsApp!`);
 
     return { handled: true };
   }
