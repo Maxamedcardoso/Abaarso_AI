@@ -280,8 +280,10 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
                 Ku fur WhatsApp (<strong id="ownerPairPhoneNote" style="color:#22d3ee;">+252...</strong>): <strong>Linked Devices ➔ Link with phone number instead</strong>
               </div>
               <div class="pairing-digits" id="ownerPairDigits">---- ----</div>
+              <div id="ownerPairCountdown" style="font-size:0.78rem;color:#fbbf24;margin-bottom:0.45rem;">⏳ Geli 8-da xaraf (ha gelin "-").</div>
               <button class="btn btn-ghost btn-sm" onclick="copyText(window.ownerPairingRaw || '', 'Koodka waa la koobiyey')">📋 Copy Code</button>
             </div>
+            <div id="ownerPairErrorBox" style="display:none;margin-top:0.7rem;padding:0.7rem;border-radius:10px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.4);color:#fde68a;font-size:0.82rem;"></div>
             <div id="ownerQrBox" style="display:none;text-align:center;margin-top:0.85rem;">
               <div style="background:#fff;padding:8px;border-radius:10px;display:inline-block;">
                 <img id="ownerQrImage" width="180" height="180" alt="Owner QR" />
@@ -1093,9 +1095,30 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
       }
     }
 
+    function startOwnerPairCountdown(expiresAt) {
+      if (window.__ownerPairTimer) clearInterval(window.__ownerPairTimer);
+      const el = document.getElementById('ownerPairCountdown');
+      if (!el || !expiresAt) return;
+      const tick = () => {
+        const rem = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+        if (rem <= 0) {
+          el.textContent = '⏰ Koodhkii wuu dhacay — guji Pairing Code si aad mid cusub u hesho.';
+          el.style.color = '#fca5a5';
+          clearInterval(window.__ownerPairTimer);
+        } else {
+          el.textContent = '⏳ Geli 8-da xaraf (ha gelin "-") — waxaa ka hadhay ' + rem + ' ilbiriqsi.';
+          el.style.color = rem <= 20 ? '#fca5a5' : '#fbbf24';
+        }
+      };
+      tick();
+      window.__ownerPairTimer = setInterval(tick, 1000);
+    }
+
     async function requestOwnerPairing(btnEl) {
       const phone = document.getElementById('ownerPairPhone').value.trim();
+      const errBox = document.getElementById('ownerPairErrorBox');
       const btn = btnEl || null;
+      if (errBox) errBox.style.display = 'none';
       if (btn) { btn.disabled = true; btn.textContent = '⏳ Waa la diyaarinayaa...'; }
       try {
         const res = await fetch('/api/owner/pair', {
@@ -1109,10 +1132,17 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
           document.getElementById('ownerPairBox').style.display = 'block';
           document.getElementById('ownerPairDigits').textContent = data.formattedCode;
           if (data.phone) document.getElementById('ownerPairPhoneNote').textContent = '+' + data.phone;
+          startOwnerPairCountdown(data.expiresAt || (Date.now() + 110000));
           showToast('🔑 Pairing Code: ' + data.formattedCode);
         } else {
-          showToast('❌ ' + (data.message || 'Lama helin'), true);
+          const msg = data.message || 'Lama helin';
+          if (errBox) { errBox.style.display = 'block'; errBox.textContent = '⚠️ ' + msg; }
+          showToast('❌ ' + msg, true);
         }
+      } catch (e) {
+        const msg = 'Server-ka lama gaadhi karin — fadlan mar kale guji.';
+        if (errBox) { errBox.style.display = 'block'; errBox.textContent = '⚠️ ' + msg; }
+        showToast('❌ ' + msg, true);
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = '🔑 Pairing Code'; }
       }

@@ -90,6 +90,7 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
             <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
               <button class="btn btn-primary" id="pairBtn" onclick="requestPairing()">🔑 Soo Saar 8-Lambar (Hal Taleefan)</button>
               <button class="btn btn-ghost" onclick="toggleQRBox()">📷 QR Code (Screen Labaad)</button>
+              <button class="btn btn-ghost btn-sm" onclick="unlinkWhatsApp()" title="Nadiifi session hore haddii xidhiidhku xayirmo">🔄 Reset Session</button>
             </div>
 
             <div id="pairingResultBox" class="pairing-code-box" style="display:none;">
@@ -98,9 +99,11 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
                 <strong>Linked Devices ➔ Link a Device ➔ Link with phone number instead</strong>
               </div>
               <div class="pairing-digits" id="pairingDigitsDisplay">---- ----</div>
-              <div style="font-size:0.75rem;color:#fbbf24;margin-bottom:0.5rem;">⏳ Geli 8-da xaraf sida ay u qoran yihiin (ha gelin xariiqda "-") 45 ilbiriqsi gudahood.</div>
+              <div id="pairingCountdownNote" style="font-size:0.78rem;color:#fbbf24;margin-bottom:0.5rem;">⏳ Geli 8-da xaraf sida ay u qoran yihiin (ha gelin xariiqda "-").</div>
               <button class="btn btn-ghost btn-sm" onclick="copyText(window.latestPairingRaw || '', 'Koodka waa la koobiyey')">📋 Copy Code</button>
             </div>
+
+            <div id="pairingErrorBox" style="display:none;margin-top:0.85rem;padding:0.75rem;border-radius:10px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.4);color:#fde68a;font-size:0.84rem;line-height:1.45;"></div>
 
             <div id="qrBox" style="display:none;margin-top:1rem;text-align:center;">
               <div id="qrImgWrap" style="display:none;background:#fff;padding:10px;border-radius:12px;display:inline-block;">
@@ -436,12 +439,25 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
         document.getElementById('connectedBox').style.display = 'none';
         document.getElementById('connectControls').style.display = 'block';
         document.getElementById('pairingPhoneNote').textContent = '+' + t.allowedPhone;
-        if (data.whatsapp.currentPairingCode) {
-          window.latestPairingRaw = String(data.whatsapp.currentPairingCode).replace(/[^A-Z0-9]/gi, '');
-          document.getElementById('pairingResultBox').style.display = 'block';
-          document.getElementById('pairingDigitsDisplay').textContent = data.whatsapp.currentPairingCode;
-        } else {
-          document.getElementById('pairingResultBox').style.display = 'none';
+        if (!window.__pairingBusy) {
+          if (data.whatsapp.currentPairingCode) {
+            window.latestPairingRaw = String(data.whatsapp.currentPairingCode).replace(/[^A-Z0-9]/gi, '');
+            document.getElementById('pairingResultBox').style.display = 'block';
+            document.getElementById('pairingDigitsDisplay').textContent = data.whatsapp.currentPairingCode;
+            startClientPairingCountdown(data.whatsapp.pairingCodeExpiresAt || (data.whatsapp.pairingSecondsLeft ? Date.now() + data.whatsapp.pairingSecondsLeft * 1000 : null));
+          } else {
+            document.getElementById('pairingResultBox').style.display = 'none';
+            stopClientPairingCountdown();
+          }
+          const errBox = document.getElementById('pairingErrorBox');
+          if (errBox) {
+            if (data.whatsapp.pairingError && !data.whatsapp.currentPairingCode) {
+              errBox.style.display = 'block';
+              errBox.textContent = '⚠️ ' + data.whatsapp.pairingError;
+            } else {
+              errBox.style.display = 'none';
+            }
+          }
         }
         if (data.whatsapp.currentQR) {
           document.getElementById('qrImage').src = 'https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=' + encodeURIComponent(data.whatsapp.currentQR);
@@ -531,10 +547,43 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
       }
     }
 
+    function stopClientPairingCountdown() {
+      if (window.__clientPairTimer) {
+        clearInterval(window.__clientPairTimer);
+        window.__clientPairTimer = null;
+      }
+    }
+
+    function startClientPairingCountdown(expiresAt) {
+      stopClientPairingCountdown();
+      const noteEl = document.getElementById('pairingCountdownNote');
+      if (!noteEl) return;
+      if (!expiresAt) {
+        noteEl.textContent = '⏳ Geli 8-da xaraf sida ay u qoran yihiin (ha gelin xariiqda "-").';
+        return;
+      }
+      const tick = () => {
+        const rem = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+        if (rem <= 0) {
+          noteEl.textContent = '⏰ Koodhkii wuu dhacay — guji "Soo Saar 8-Lambar" si aad mid cusub u hesho.';
+          noteEl.style.color = '#fca5a5';
+          stopClientPairingCountdown();
+        } else {
+          noteEl.textContent = '⏳ Geli 8-da xaraf (ha gelin "-") — waxaa ka hadhay ' + rem + ' ilbiriqsi.';
+          noteEl.style.color = rem <= 20 ? '#fca5a5' : '#fbbf24';
+        }
+      };
+      tick();
+      window.__clientPairTimer = setInterval(tick, 1000);
+    }
+
     async function requestPairing() {
       const btn = document.getElementById('pairBtn');
+      const errBox = document.getElementById('pairingErrorBox');
+      window.__pairingBusy = true;
       btn.disabled = true;
-      btn.textContent = '⏳ Koodka waa la soo saarayaa...';
+      btn.textContent = '⏳ Koodka waa la soo saarayaa (sug 5–15s)...';
+      if (errBox) errBox.style.display = 'none';
       try {
         const res = await fetch(apiUrl('/pair'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         const data = await res.json();
@@ -543,11 +592,25 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
           document.getElementById('pairingResultBox').style.display = 'block';
           document.getElementById('pairingDigitsDisplay').textContent = data.formattedCode;
           if (data.phone) document.getElementById('pairingPhoneNote').textContent = '+' + data.phone;
+          startClientPairingCountdown(data.expiresAt || (Date.now() + 110000));
           showToast('🔑 Pairing code waa diyaar!');
         } else {
-          showToast('❌ ' + (data.message || 'Lama soo saari karin'), true);
+          const msg = data.message || 'Lama soo saari karin — mar kale guji';
+          if (errBox) {
+            errBox.style.display = 'block';
+            errBox.textContent = '⚠️ ' + msg;
+          }
+          showToast('❌ ' + msg, true);
         }
+      } catch (e) {
+        const msg = 'Xidhiidhka internet-ka ama server-ku wuu hakaday — fadlan mar kale guji.';
+        if (errBox) {
+          errBox.style.display = 'block';
+          errBox.textContent = '⚠️ ' + msg;
+        }
+        showToast('❌ ' + msg, true);
       } finally {
+        window.__pairingBusy = false;
         btn.disabled = false;
         btn.textContent = '🔑 Soo Saar 8-Lambar (Hal Taleefan)';
       }

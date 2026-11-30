@@ -4,16 +4,43 @@ import { IMessagingTransport } from '../transports/transport.interface.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 
 export function normalizePhoneNumber(raw: string): string {
-  let clean = raw.replace(/[^0-9]/g, '');
-  // If starts with 061, 062, 063, 065, 068, 090 (10 digits local e.g. 0615123456)
-  if (/^0[69]\d{8}$/.test(clean)) {
+  let clean = String(raw || '').replace(/[^0-9]/g, '');
+  // Strip international 00 prefix (e.g. 00252634... -> 252634...)
+  if (clean.startsWith('00') && clean.length >= 11) {
+    clean = clean.slice(2);
+  }
+  // Strip accidental trunk '0' right after common country codes (e.g. +252 063..., +254 07..., +251 09..., +44 07..., +971 05...)
+  if (/^2520[679]\d{8}$/.test(clean)) {
+    clean = '252' + clean.slice(4);
+  } else if (/^2540[17]\d{8}$/.test(clean)) {
+    clean = '254' + clean.slice(4);
+  } else if (/^2510[79]\d{8}$/.test(clean)) {
+    clean = '251' + clean.slice(4);
+  } else if (/^253077\d{6}$/.test(clean)) {
+    clean = '253' + clean.slice(4);
+  } else if (/^4407\d{9}$/.test(clean)) {
+    clean = '44' + clean.slice(3);
+  } else if (/^(971|966)05\d{8}$/.test(clean)) {
+    clean = clean.slice(0, 3) + clean.slice(4);
+  }
+  // If starts with 061, 062, 063, 065, 068, 077, 090 (10 digits Somali local e.g. 0615123456 or 0770123456)
+  if (/^0[679]\d{8}$/.test(clean)) {
     clean = '252' + clean.slice(1);
   }
-  // If starts with 61, 62, 63, 65, 68, 90 (9 digits local e.g. 615123456)
-  else if (/^[69]\d{8}$/.test(clean)) {
+  // If starts with 6x, 77, or 90 (9 digits Somali local e.g. 615123456, 634949642, 770123456, 907123456)
+  else if (/^(?:6\d|77|90)\d{7}$/.test(clean)) {
     clean = '252' + clean;
   }
   return clean;
+}
+
+/**
+ * Strictly normalizes a phone number for WhatsApp Baileys `requestPairingCode(digits)`:
+ * E.164 digits only (no '+', spaces, dashes, or stray trunk '0' after country code).
+ */
+export function normalizePairingPhone(raw: string): string {
+  const normalized = normalizePhoneNumber(raw).replace(/^0+/, '');
+  return normalized;
 }
 
 function decodeVCardValue(raw: string, meta: string = ''): string {

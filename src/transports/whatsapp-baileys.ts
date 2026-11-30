@@ -24,7 +24,7 @@ import {
   getOggOpusDurationSeconds,
 } from '../services/voice-reply.service.js';
 import { OutboundQueue } from './outbound-queue.js';
-import { broadcastService, BroadcastService, normalizePhoneNumber } from '../services/broadcast.service.js';
+import { broadcastService, BroadcastService, normalizePhoneNumber, normalizePairingPhone } from '../services/broadcast.service.js';
 import { whatsappManagerService, WhatsAppManagerService } from '../services/whatsapp-manager.service.js';
 import { statusReactorService, StatusReactorService } from '../services/status-reactor.service.js';
 import { StatusEngineService, StatusEngineTelemetry } from '../services/status-engine.service.js';
@@ -55,8 +55,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   public currentQR: string | null = null;
   public currentPairingCode: string | null = null;
   public pairingPhone: string | null = null;
+  public pairingCodeExpiresAt: number | null = null;
   public pairingError: string | null = null;
   public lastSecurityBlockReason: string | null = null;
+  private pairingInFlight: Promise<{ success: boolean; code?: string; formattedCode?: string; phone?: string; expiresAt?: number; error?: string }> | null = null;
+  private lastCredsSavePromise: Promise<void> = Promise.resolve();
   private socket: WASocket | null = null;
   private connected: boolean = false;
   private authDir: string;
@@ -245,38 +248,105 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     }
   }
 
-  private purgeUnregisteredAuthDir(): void {
+  private static isPreservedAuthConfigFile(filename: string): boolean {
+    return (
+      filename.endsWith('-config.json') ||
+      filename.endsWith('-cache.json') ||
+      filename.endsWith('-strikes.json') ||
+      filename.endsWith('-curfew.json') ||
+      filename === 'poll-quiz-sessions.json' ||
+      filename.endsWith('_flyer.bin')
+    );
+  }
+
+  private purgeAuthFilesForFreshPairing(force: boolean = false): void {
     const state = this.readDiskCredsState();
-    if (state.exists && !state.registered) {
+    if (force || (state.exists && !state.registered)) {
       try {
         if (fs.existsSync(this.authDir)) {
           const files = fs.readdirSync(this.authDir);
           for (const f of files) {
-            // Preserve user and feature configuration files across session refreshes
-            if (f.endsWith('-config.json') || f.endsWith('_flyer.bin')) continue;
+            // Preserve user configs, group caches, and active !poll quiz sessions across session refreshes
+            if (WhatsAppBaileysTransport.isPreservedAuthConfigFile(f)) continue;
             try {
               fs.rmSync(path.join(this.authDir, f), { recursive: true, force: true });
             } catch {}
           }
-          // Remove the directory too when nothing worth preserving remains
           try {
             if (fs.readdirSync(this.authDir).length === 0) fs.rmdirSync(this.authDir);
           } catch {}
-          console.log(`🧹 [WhatsAppBaileys:${this.tenantId}] Purged stale unregistered auth files to ensure a clean QR scan.`);
+          console.log(
+            `🧹 [WhatsAppBaileys:${this.tenantId}] Purged ${force ? 'stale disconnected' : 'unregistered'} auth files for a clean WhatsApp pairing.`
+          );
         }
       } catch {}
     }
   }
 
+  private purgeUnregisteredAuthDir(): void {
+    this.purgeAuthFilesForFreshPairing(false);
+  }
+
+  /**
+   * Returns current live pairing code info, automatically expiring stale codes so users
+   * never try entering an already-dead 8-digit code in WhatsApp.
+   */
+  public getActivePairingInfo(): {
+    code: string | null;
+    phone: string | null;
+    expiresAt: number | null;
+    secondsLeft: number;
+    error: string | null;
+  } {
+    const now = Date.now();
+    if (this.currentPairingCode && this.pairingCodeExpiresAt && now >= this.pairingCodeExpiresAt) {
+      this.currentPairingCode = null;
+      this.pairingCodeExpiresAt = null;
+      if (!this.connected && !this.pairingError) {
+        this.pairingError = 'Waqtigii pairing code-ka wuu dhammaaday — fadlan mar kale guji Soo Saar.';
+      }
+    }
+    const secondsLeft =
+      this.currentPairingCode && this.pairingCodeExpiresAt
+        ? Math.max(0, Math.ceil((this.pairingCodeExpiresAt - now) / 1000))
+        : 0;
+    return {
+      code: this.currentPairingCode,
+      phone: this.pairingPhone,
+      expiresAt: this.pairingCodeExpiresAt,
+      secondsLeft,
+      error: this.pairingError,
+    };
+  }
+
+  private static formatPairingErrorSomali(rawErr: any): string {
+    const msg = String(rawErr?.message || rawErr || '').trim();
+    const lower = msg.toLowerCase();
+    if (lower.includes('429') || lower.includes('rate') || lower.includes('too many')) {
+      return 'WhatsApp wuxuu si ku-meel-gaar ah u hakiyay isku-dayo badan — fadlan sug 2 daqiiqo kadibna mar kale guji.';
+    }
+    if (lower.includes('connection closed') || lower.includes('closed') || lower.includes('428') || lower.includes('408')) {
+      return 'Xidhiidhka WhatsApp server-ka wuu go\'ay intii koodhka la soo saarayay — fadlan mar kale guji Soo Saar.';
+    }
+    if (lower.includes('405') || lower.includes('not acceptable') || lower.includes('bad request')) {
+      return 'WhatsApp wuu diiday lambarka ama xidhiidhka — hubi in lambarku sax yahay (+252...) kadibna mar kale isku day.';
+    }
+    return msg || 'Pairing code lama soo saari karin — fadlan mar kale isku day.';
+  }
+
   public async requestPairingCodeForTenant(
     phoneInput?: string
-  ): Promise<{ success: boolean; code?: string; formattedCode?: string; phone?: string; error?: string }> {
+  ): Promise<{ success: boolean; code?: string; formattedCode?: string; phone?: string; expiresAt?: number; error?: string }> {
     if (this.connected) {
       return { success: false, error: 'WhatsApp horay ayuu ugu xidhan yahay!' };
     }
-    const cleanedInput = normalizePhoneNumber(String(phoneInput || this.allowedPhone || '').replace(/^00/, ''));
-    if (cleanedInput.length < 9) {
-      return { success: false, error: 'Fadlan geli lambar WhatsApp ah oo sax ah (tusaale: 252634xxxxxx ama 0634xxxxxx).' };
+
+    const cleanedInput = normalizePairingPhone(String(phoneInput || this.allowedPhone || ''));
+    if (cleanedInput.length < 9 || cleanedInput.length > 15) {
+      return {
+        success: false,
+        error: 'Fadlan geli lambar WhatsApp ah oo sax ah (tusaale: 252634xxxxxx ama 0634xxxxxx, ha gelin eber dheeraad ah 252 ka dib).',
+      };
     }
     if (this.allowedPhone && phoneInput && !WhatsAppBaileysTransport.phonesMatch(this.allowedPhone, cleanedInput)) {
       return {
@@ -285,61 +355,147 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       };
     }
 
-    const pairingDigits = (this.allowedPhone ? normalizePhoneNumber(this.allowedPhone.replace(/^00/, '')) : cleanedInput) || cleanedInput;
+    const pairingDigits = (this.allowedPhone ? normalizePairingPhone(this.allowedPhone) : cleanedInput) || cleanedInput;
 
-    const diskCreds = this.readDiskCredsState();
-    if (this.socket?.authState?.creds?.registered || diskCreds.registered) {
-      this.pairingError = 'Session horay ayuu u diiwaangashan yahay — marka hore Unlink dheh.';
-      return { success: false, error: this.pairingError };
+    // 1. Concurrent-request mutex: prevents double clicks or overlapping admin+client clicks from destroying each other's socket/keys!
+    if (this.pairingInFlight) {
+      return this.pairingInFlight;
     }
 
-    // Always recycle into a clean unregistered WebSocket + fresh Noise/creds state so pairingEphemeralKeyPair stays synced
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.socket) {
-      this.suppressCloseReconnect = true;
-      try {
-        this.socket.ev.removeAllListeners('connection.update');
-        this.socket.end(undefined);
-      } catch {}
-      this.socket = null;
-    }
-    this.currentQR = null;
-    this.currentPairingCode = null;
-    this.pairingError = null;
-    this.purgeUnregisteredAuthDir();
-
-    this.start().catch((err) => {
-      this.pairingError = err?.message || 'Socket start failed';
-    });
-
-    const deadline = Date.now() + 12000;
-    while (Date.now() < deadline && (!this.getSocket() || (!this.currentQR && !this.connected))) {
-      await new Promise((r) => setTimeout(r, 200));
+    // 2. If a brand-new live pairing code was JUST generated within the last 15s for this exact phone on an active socket, reuse it
+    //    instead of tearing down the socket & invalidating the code already displayed on the user's phone!
+    const existingInfo = this.getActivePairingInfo();
+    if (
+      existingInfo.code &&
+      existingInfo.phone === pairingDigits &&
+      existingInfo.secondsLeft >= 95 &&
+      this.socket &&
+      !this.connected
+    ) {
+      const raw = existingInfo.code.replace(/[^A-Z0-9]/gi, '');
+      return {
+        success: true,
+        code: raw,
+        formattedCode: existingInfo.code,
+        phone: pairingDigits,
+        expiresAt: existingInfo.expiresAt || undefined,
+      };
     }
 
-    const activeSock = this.getSocket();
-    if (!activeSock || !this.currentQR) {
-      this.pairingError = 'Xidhiidhka WhatsApp server-ka wuu daahay, fadlan mar kale guji.';
-      return { success: false, error: this.pairingError };
-    }
-
-    // Settle briefly so the initial WS Noise frame queue clears cleanly before sending companion_hello
-    await new Promise((r) => setTimeout(r, 350));
-
-    try {
-      const rawCode = await activeSock.requestPairingCode(pairingDigits);
-      const formatted = rawCode && rawCode.length === 8 ? `${rawCode.slice(0, 4)}-${rawCode.slice(4)}` : rawCode;
-      this.currentPairingCode = formatted;
-      this.pairingPhone = pairingDigits;
+    const runAttempt = async (attemptNum: number): Promise<{
+      success: boolean;
+      code?: string;
+      formattedCode?: string;
+      phone?: string;
+      expiresAt?: number;
+      error?: string;
+      retryable?: boolean;
+    }> => {
+      // Recycle into a completely fresh unregistered WebSocket + Noise/creds state so pairingEphemeralKeyPair ALWAYS matches!
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      if (this.socket) {
+        this.suppressCloseReconnect = true;
+        try {
+          this.socket.ev.removeAllListeners('connection.update');
+          this.socket.end(undefined);
+        } catch {}
+        this.socket = null;
+      }
+      this.currentQR = null;
+      this.currentPairingCode = null;
+      this.pairingCodeExpiresAt = null;
       this.pairingError = null;
-      console.log(`🔑 [Pairing Code:${this.tenantId}] Generated code ${formatted} for +${pairingDigits}`);
-      return { success: true, code: rawCode, formattedCode: formatted, phone: pairingDigits };
-    } catch (err: any) {
-      this.pairingError = err?.message || 'Pairing code lama soo saari karin';
-      return { success: false, error: this.pairingError || undefined };
+      this.sessionExpired = true; // Prevent start() from re-injecting stale env session bundle during fresh pairing!
+
+      // If disconnected but disk had stale/half-broken creds (which previously locked out users forever!), clean them automatically!
+      this.purgeAuthFilesForFreshPairing(true);
+
+      let startErr: any = null;
+      this.start({ skipEnvRestore: true }).catch((err) => {
+        startErr = err;
+        this.pairingError = WhatsAppBaileysTransport.formatPairingErrorSomali(err);
+      });
+
+      // Wait up to 20s for Baileys handshake + QR/ref ready (Render cold starts can exceed 12s!)
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline && !startErr && !this.connected && (!this.getSocket() || !this.currentQR)) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
+      if (this.connected) {
+        return { success: false, error: 'WhatsApp horay ayuu ugu xidhan yahay!', retryable: false };
+      }
+
+      const activeSock = this.getSocket();
+      if (startErr || !activeSock || !this.currentQR) {
+        const msg = startErr
+          ? WhatsAppBaileysTransport.formatPairingErrorSomali(startErr)
+          : 'Xidhiidhka WhatsApp server-ka wuu daahay, fadlan mar kale guji.';
+        this.pairingError = msg;
+        return { success: false, error: msg, retryable: true };
+      }
+
+      // Brief settle so the initial Noise/QR frame queue clears cleanly before companion_hello
+      await new Promise((r) => setTimeout(r, 450));
+
+      try {
+        const rawCode = await activeSock.requestPairingCode(pairingDigits);
+        const cleanCode = String(rawCode || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        if (cleanCode.length < 8) {
+          throw new Error('WhatsApp ma soo celin koodh 8 xaraf ah');
+        }
+        const formatted = `${cleanCode.slice(0, 4)}-${cleanCode.slice(4, 8)}`;
+        const expiresAt = Date.now() + 110_000; // Valid ~110s before WhatsApp QR refs 408 timeout
+        this.currentPairingCode = formatted;
+        this.pairingPhone = pairingDigits;
+        this.pairingCodeExpiresAt = expiresAt;
+        this.pairingError = null;
+        console.log(`🔑 [Pairing Code:${this.tenantId}] Generated code ${formatted} for +${pairingDigits} (attempt ${attemptNum})`);
+        return { success: true, code: cleanCode, formattedCode: formatted, phone: pairingDigits, expiresAt };
+      } catch (err: any) {
+        const rawMsg = String(err?.message || err || '').toLowerCase();
+        const isRateLimited = rawMsg.includes('429') || rawMsg.includes('rate') || rawMsg.includes('too many');
+        const friendly = WhatsAppBaileysTransport.formatPairingErrorSomali(err);
+        this.pairingError = friendly;
+        return { success: false, error: friendly, retryable: !isRateLimited };
+      }
+    };
+
+    const job = (async () => {
+      const first = await runAttempt(1);
+      if (first.success || !first.retryable) {
+        return {
+          success: first.success,
+          code: first.code,
+          formattedCode: first.formattedCode,
+          phone: first.phone,
+          expiresAt: first.expiresAt,
+          error: first.error,
+        };
+      }
+      console.warn(`⚠️ [Pairing Code:${this.tenantId}] Attempt 1 failed (${first.error}). Retrying automatically on fresh socket...`);
+      await new Promise((r) => setTimeout(r, 600));
+      const second = await runAttempt(2);
+      return {
+        success: second.success,
+        code: second.code,
+        formattedCode: second.formattedCode,
+        phone: second.phone,
+        expiresAt: second.expiresAt,
+        error: second.error,
+      };
+    })();
+
+    this.pairingInFlight = job;
+    try {
+      return await job;
+    } finally {
+      if (this.pairingInFlight === job) {
+        this.pairingInFlight = null;
+      }
     }
   }
 
@@ -352,6 +508,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.connected = false;
     this.currentQR = null;
     this.currentPairingCode = null;
+    this.pairingCodeExpiresAt = null;
     this.whatsappManager.setSocket(null);
     if (this.socket) {
       try {
@@ -372,18 +529,18 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         await this.socket.logout();
       }
     } catch {}
-    try {
-      fs.rmSync(this.authDir, { recursive: true, force: true });
-    } catch {}
+    this.purgeAuthFilesForFreshPairing(true);
     this.connected = false;
+    this.sessionExpired = true;
     this.currentQR = null;
     this.currentPairingCode = null;
+    this.pairingCodeExpiresAt = null;
     this.pairingError = null;
     this.pairingPhone = null;
     this.contactsResyncAttempted = false;
     this.whatsappManager.setSocket(null);
     if (!this.manualStopped) {
-      this.reconnectTimer = setTimeout(() => this.start(), 1500);
+      this.reconnectTimer = setTimeout(() => this.start({ skipEnvRestore: true }), 1500);
     }
   }
 
@@ -415,13 +572,13 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     return undefined;
   }
 
-  public async start(): Promise<void> {
+  public async start(options?: { skipUnregisteredPurge?: boolean; skipEnvRestore?: boolean }): Promise<void> {
     this.manualStopped = false;
     this.suppressCloseReconnect = false;
     this.printSafetyWarning();
 
     // 1. Support complete session bundle (SESSION_BUNDLE_BASE64) for primary owner instance only
-    if (this.allowEnvSessionRestore && !this.sessionExpired && process.env.SESSION_BUNDLE_BASE64 && !fs.existsSync(path.join(this.authDir, 'creds.json'))) {
+    if (!options?.skipEnvRestore && this.allowEnvSessionRestore && !this.sessionExpired && process.env.SESSION_BUNDLE_BASE64 && !fs.existsSync(path.join(this.authDir, 'creds.json'))) {
       try {
         if (!fs.existsSync(this.authDir)) {
           fs.mkdirSync(this.authDir, { recursive: true });
@@ -453,7 +610,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     }
 
     // 2. Fallback to single creds.json (SESSION_CREDS_BASE64) for primary owner instance only
-    if (this.allowEnvSessionRestore && !this.sessionExpired && process.env.SESSION_CREDS_BASE64 && !fs.existsSync(path.join(this.authDir, 'creds.json'))) {
+    if (!options?.skipEnvRestore && this.allowEnvSessionRestore && !this.sessionExpired && process.env.SESSION_CREDS_BASE64 && !fs.existsSync(path.join(this.authDir, 'creds.json'))) {
       try {
         if (!fs.existsSync(this.authDir)) {
           fs.mkdirSync(this.authDir, { recursive: true });
@@ -497,7 +654,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     // If a previous QR/pairing attempt left unregistered half-baked creds (registered !== true), wipe them cleanly
     // so Baileys performs fresh device registration rather than failing login with "Couldn't link device".
-    this.purgeUnregisteredAuthDir();
+    // CRITICAL: Skip purging during a 515 pairing completion restart so newly accepted creds are NEVER wiped!
+    if (!options?.skipUnregisteredPurge) {
+      this.purgeUnregisteredAuthDir();
+    }
 
     this.botStartTime = Math.floor(Date.now() / 1000);
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
@@ -768,9 +928,17 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.whatsappManager.setSocket(this.socket);
 
     this.socket.ev.on('creds.update', async () => {
-      await saveCreds();
-      this.writeAtomicCredsBackup();
-      this.onCredsSaved?.();
+      const saveTask = (async () => {
+        try {
+          await saveCreds();
+          this.writeAtomicCredsBackup();
+          this.onCredsSaved?.();
+        } catch (err: any) {
+          console.warn(`⚠️ [WhatsAppBaileys:${this.tenantId}] creds.update save warning:`, err?.message || err);
+        }
+      })();
+      this.lastCredsSavePromise = saveTask;
+      await saveTask;
     });
 
     this.socket.ev.on('connection.update', (update) => {
@@ -810,24 +978,31 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         if (statusCode === DisconnectReason.loggedOut) {
           this.sessionExpired = true;
           this.currentPairingCode = null;
+          this.pairingCodeExpiresAt = null;
           this.pairingPhone = null;
           console.warn(`⚠️ [WhatsAppBaileys:${this.tenantId}] Session expired or unlinked (401 Logged Out). Purging stale auth...`);
-          try {
-            fs.rmSync(this.authDir, { recursive: true, force: true });
-          } catch {}
+          this.purgeAuthFilesForFreshPairing(true);
           if (!this.manualStopped) {
             this.reconnectTimer = setTimeout(() => this.start(), 2000);
           }
         } else if (statusCode === DisconnectReason.restartRequired) {
-          // 515 Stream Restart right after entering 8-digit pairing code or scanning QR: reconnect immediately!
-          console.log(`🔄 [WhatsAppBaileys:${this.tenantId}] Pairing restart required (515). Completing WhatsApp link in 400ms...`);
-          this.reconnectTimer = setTimeout(() => this.start(), 400);
+          // 515 Stream Restart right after entering 8-digit pairing code or scanning QR:
+          // Await any in-flight creds.json flush and skip unregistered purge so brand-new pairing NEVER drops!
+          this.currentPairingCode = null;
+          this.pairingCodeExpiresAt = null;
+          console.log(`🔄 [WhatsAppBaileys:${this.tenantId}] Pairing restart required (515). Flushing creds & completing WhatsApp link...`);
+          Promise.resolve(this.lastCredsSavePromise).finally(() => {
+            if (!this.manualStopped) {
+              this.reconnectTimer = setTimeout(() => this.start({ skipUnregisteredPurge: true }), 700);
+            }
+          });
         } else if (statusCode === DisconnectReason.connectionReplaced) {
           console.warn(`⚠️ [WhatsAppBaileys:${this.tenantId}] Session conflict (440 Connection Replaced by another running instance). Backing off 15s...`);
           this.reconnectTimer = setTimeout(() => this.start(), 15000);
         } else if (shouldReconnect && !this.manualStopped) {
           if (statusCode === DisconnectReason.timedOut && !this.readDiskCredsState().registered) {
             this.currentPairingCode = null;
+            this.pairingCodeExpiresAt = null;
             this.pairingError = 'Waqtigii pairing code-ka wuu dhammaaday — fadlan mar kale guji Soo Saar.';
             this.purgeUnregisteredAuthDir();
             // If an unregistered subscriber tenant times out on QR pairing, pause and wait for user action in Web Studio
@@ -836,6 +1011,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
               console.log(`⏸️ [WhatsAppBaileys:${this.tenantId}] QR pairing timed out (408). Standing by for Web Studio user action.`);
               return;
             }
+          } else if (!this.readDiskCredsState().registered && this.currentPairingCode) {
+            // Socket dropped before pairing finished: clear invalidated code so user doesn't type a dead code
+            this.currentPairingCode = null;
+            this.pairingCodeExpiresAt = null;
           }
           this.reconnectTimer = setTimeout(() => this.start(), 3000);
         }
@@ -866,8 +1045,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
 
         this.connected = true;
+        this.sessionExpired = false;
         this.currentQR = null;
         this.currentPairingCode = null;
+        this.pairingCodeExpiresAt = null;
         this.pairingError = null;
         this.lastSecurityBlockReason = null;
         this.lastActivityTimestamp = Date.now();

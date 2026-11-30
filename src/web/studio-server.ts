@@ -1473,6 +1473,14 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     const ctx = tenantManager.getContext(tenant.id);
     const leads = ctx ? await ctx.memory.getLeads(500) : [];
 
+    const pairingInfo = ctx?.transport?.getActivePairingInfo?.() || {
+      code: ctx?.transport?.currentPairingCode || null,
+      phone: ctx?.transport?.pairingPhone || null,
+      expiresAt: ctx?.transport?.pairingCodeExpiresAt || null,
+      secondsLeft: 0,
+      error: ctx?.transport?.pairingError || null,
+    };
+
     res.json({
       status: 'ok',
       isActive,
@@ -1481,8 +1489,10 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         connected: Boolean(ctx?.transport?.isConnected),
         botNumber: ctx?.transport?.getBotNumber() || null,
         currentQR: ctx?.transport?.currentQR || null,
-        currentPairingCode: ctx?.transport?.currentPairingCode || null,
-        pairingError: ctx?.transport?.pairingError || null,
+        currentPairingCode: pairingInfo.code,
+        pairingCodeExpiresAt: pairingInfo.expiresAt,
+        pairingSecondsLeft: pairingInfo.secondsLeft,
+        pairingError: pairingInfo.error,
         securityBlockReason: ctx?.transport?.lastSecurityBlockReason || null,
       },
       contacts: ctx?.broadcast.getStats() || { total: 0, withNames: 0, sent: 0, remaining: 0, sentToday: 0, dailyLimit: 0, optedOut: 0 },
@@ -1575,7 +1585,16 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     if (!pair || !tenantManager) return;
     const result = await tenantManager.requestPairingCode(pair.tenant.id, req.body?.phone);
     if (result.success) {
-      res.json({ status: 'ok', code: result.code, formattedCode: result.formattedCode, phone: result.phone });
+      const expiresAt = (result as any).expiresAt || Date.now() + 110_000;
+      const secondsLeft = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      res.json({
+        status: 'ok',
+        code: result.code,
+        formattedCode: result.formattedCode,
+        phone: result.phone,
+        expiresAt,
+        secondsLeft,
+      });
     } else {
       res.status(400).json({ status: 'error', message: result.error || 'Pairing code lama soo saari karin' });
     }
@@ -2289,7 +2308,9 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     const isBaileys = transport instanceof WhatsAppBaileysTransport;
     const isConnected = isBaileys ? (transport as WhatsAppBaileysTransport).isConnected : true;
     const currentQR = isBaileys ? (transport as WhatsAppBaileysTransport).currentQR : null;
-    const currentPairingCode = isBaileys ? (transport as WhatsAppBaileysTransport).currentPairingCode : null;
+    const pairingInfo = isBaileys
+      ? (transport as WhatsAppBaileysTransport).getActivePairingInfo()
+      : { code: null, expiresAt: null, secondsLeft: 0, error: null };
     const botNumber = isBaileys ? (transport as WhatsAppBaileysTransport).getBotNumber() : null;
     const stats = broadcast.getStats();
 
@@ -2298,7 +2319,10 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       mode: config.messaging.mode,
       isConnected,
       currentQR,
-      currentPairingCode,
+      currentPairingCode: pairingInfo.code,
+      pairingCodeExpiresAt: pairingInfo.expiresAt,
+      pairingSecondsLeft: pairingInfo.secondsLeft,
+      pairingError: pairingInfo.error,
       botNumber,
       contacts: stats,
       uptimeSeconds: Math.floor(process.uptime()),
@@ -2314,7 +2338,16 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     const phone = String(req.body?.phone || config.security.adminPhoneNumbers[0] || '');
     const result = await transport.requestPairingCodeForTenant(phone);
     if (result.success) {
-      res.json({ status: 'ok', code: result.code, formattedCode: result.formattedCode, phone: result.phone });
+      const expiresAt = result.expiresAt || Date.now() + 110_000;
+      const secondsLeft = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      res.json({
+        status: 'ok',
+        code: result.code,
+        formattedCode: result.formattedCode,
+        phone: result.phone,
+        expiresAt,
+        secondsLeft,
+      });
     } else {
       res.status(400).json({ status: 'error', message: result.error || 'Pairing failed' });
     }

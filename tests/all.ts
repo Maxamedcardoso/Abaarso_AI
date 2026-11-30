@@ -27,6 +27,7 @@ const testFiles = [
   'tests/group-dm-broadcast.test.ts',
   'tests/rules-pdf-dashboard.test.ts',
   'tests/poll-quiz.test.ts',
+  'tests/pairing-code.test.ts',
 ];
 
 console.log(`\n================================================================`);
