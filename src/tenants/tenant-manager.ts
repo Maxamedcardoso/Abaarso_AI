@@ -18,7 +18,6 @@ import { getCategoryStarterTemplate } from './tenant-templates.js';
 import { CloudStateSync } from './cloud-state-sync.js';
 import { WhatsAppOnboardingService } from './whatsapp-onboarding.js';
 import { generateSubscriberGuidePdfBuffer } from '../services/user-guide-pdf.service.js';
-import { botPeerRegistry } from '../pipeline/bot-peer-guard.js';
 
 export interface TenantContext {
   tenantId: string;
@@ -290,9 +289,9 @@ export class TenantManager {
 
   public async mountTenant(tenant: TenantRecord, startSocket: boolean = this.startSockets): Promise<TenantContext> {
     const existing = this.contexts.get(tenant.id);
-    if (tenant.allowedPhone) {
-      botPeerRegistry.registerOwnIdentity(tenant.id, tenant.allowedPhone);
-    }
+    // NOTE: Do NOT register disconnected/unpaired tenants into botPeerRegistry here!
+    // WhatsAppBaileysTransport registers the tenant ONLY on connection === 'open' and unregisters on close/stop,
+    // so unpaired, offline, or duplicate-number accounts NEVER silently block real human messages!
     if (existing) {
       this.refreshContextSettings(existing, tenant);
       if (startSocket && existing.transport && !existing.started) {

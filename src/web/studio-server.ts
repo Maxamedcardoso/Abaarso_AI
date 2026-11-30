@@ -1494,6 +1494,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         pairingSecondsLeft: pairingInfo.secondsLeft,
         pairingError: pairingInfo.error,
         securityBlockReason: ctx?.transport?.lastSecurityBlockReason || null,
+        dmTraces: ctx?.transport?.getDmTraces?.().slice(0, 10) || [],
       },
       contacts: ctx?.broadcast.getStats() || { total: 0, withNames: 0, sent: 0, remaining: 0, sentToday: 0, dailyLimit: 0, optedOut: 0 },
       leadsCount: leads.length,
@@ -2325,6 +2326,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       pairingError: pairingInfo.error,
       botNumber,
       contacts: stats,
+      dmTraces: isBaileys ? (transport as WhatsAppBaileysTransport).getDmTraces().slice(0, 10) : [],
       uptimeSeconds: Math.floor(process.uptime()),
     });
   });

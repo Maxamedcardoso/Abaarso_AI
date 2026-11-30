@@ -579,6 +579,20 @@ SHURUUCDA DUGSIIYA:
       `${stStats.viewFailed > 0 ? ` • Failed ❌ ${stStats.viewFailed}` : ''}`
       : '';
 
+    const dmTraces: Array<{ timestamp: number; stage: string; chatId: string; detail: string }> =
+      typeof anyTransport.getDmTraces === 'function' ? anyTransport.getDmTraces() : [];
+    const dmTraceBlock =
+      dmTraces.length > 0
+        ? `\n\n📨 *DM TRACE (5-tii u dambeysay):*\n` +
+          dmTraces
+            .slice(0, 5)
+            .map((t, idx) => {
+              const shortJid = t.chatId.split('@')[0].slice(-9);
+              return `${idx + 1}. \`${formatClock(t.timestamp)}\` *${t.stage}* (${shortJid}) — ${t.detail.slice(0, 65)}`;
+            })
+            .join('\n')
+        : '';
+
     const health =
       `⚙️ *XAALADDA BOT-KA*\n` +
       `• WhatsApp: ${connected ? '✅ Waa ku xidhan yahay' : '🛑 Ma xidhna'}${botNumber ? ` (+${botNumber})` : ''}\n` +
@@ -608,7 +622,7 @@ SHURUUCDA DUGSIIYA:
     }
 
     const out =
-      `🩺 *[CARDOSO AI — INFO & BOT HEALTH]* 🩺\n\n${health}\n\n${errBlock}\n\n` +
+      `🩺 *[CARDOSO AI — INFO & BOT HEALTH]* 🩺\n\n${health}${dmTraceBlock}\n\n${errBlock}\n\n` +
       `_Amarrada:_ \`!info errors\` (faahfaahin + halka uu ka yimid) • \`!info clear\` (nadiifi)`;
     return out.length > MAX ? out.slice(0, MAX) + '…' : out;
   }
@@ -676,11 +690,27 @@ SHURUUCDA DUGSIIYA:
             TASK_WATCHDOG_MS
           );
         });
-        return Promise.race([this.processMessageInternal(message, transport), timeoutPromise]).finally(() => {
-          if (timer) clearTimeout(timer);
-        });
+        return Promise.race([this.processMessageInternal(message, transport), timeoutPromise])
+          .then((res) => {
+            // Record non-replied / blocked private DM outcomes into transport's DM trace buffer for instant `!info` visibility
+            if (
+              !message.isGroup &&
+              !message.isFromMe &&
+              res?.reason &&
+              typeof (transport as any)?.recordDmTrace === 'function'
+            ) {
+              (transport as any).recordDmTrace('router_skip', message.chatId, res.reason, message.id);
+            }
+            return res;
+          })
+          .finally(() => {
+            if (timer) clearTimeout(timer);
+          });
       })
       .catch((err) => {
+        if (!message.isGroup && typeof (transport as any)?.recordDmTrace === 'function') {
+          (transport as any).recordDmTrace('router_err', message.chatId, String(err?.message || err).slice(0, 90), message.id);
+        }
         errorLogService.record(`MessageRouter${this.isOwnerTenant ? '' : ':' + this.tenantId}`, err, 'error');
         throw err;
       });

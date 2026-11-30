@@ -8,6 +8,8 @@ import makeWASocket, {
   WASocket,
   downloadContentFromMessage,
   downloadMediaMessage,
+  generateMessageIDV2,
+  generateWAMessageContent,
   getBinaryNodeChild,
   jidNormalizedUser,
 } from '@whiskeysockets/baileys';
@@ -36,6 +38,14 @@ import {
 } from '../pipeline/bot-peer-guard.js';
 import { detectDirectGroupMention } from '../pipeline/group-mention.js';
 import { errorLogService } from '../services/error-log.service.js';
+
+export interface DmTraceEntry {
+  timestamp: number;
+  stage: string;
+  chatId: string;
+  detail: string;
+  messageId?: string;
+}
 
 export interface BaileysTransportOptions {
   authDir?: string;
@@ -109,6 +119,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   private pnToLidMap: Map<string, string> = new Map();
   /** Tracks active status@broadcast relay calls; ONLY status fanouts may silently skip un-sessioned contacts. */
   private activeStatusRelayDepth: number = 0;
+  /** Bounded recent DM pipeline trace (last 20 entries) for instant `!info` & Studio diagnostics. */
+  private dmTraces: DmTraceEntry[] = [];
+  /** Short-lived cache of raw non-status CB:message stanzas so CIPHERTEXT failures can trigger fast prekey retry. */
+  private rawDmStanzas: Map<string, { node: any; receivedAt: number }> = new Map();
+  private dmFastRetriedIds: Set<string> = new Set();
+  /** Watchdog timer that auto-flushes Baileys 6.7.x's event buffer if it ever stays stuck in buffering mode. */
+  private bufferWatchdogInterval: NodeJS.Timeout | null = null;
+  private consecutiveBufferTicks: number = 0;
 
   constructor(authDirOrOptions: string | BaileysTransportOptions = './baileys_auth_info') {
     if (typeof authDirOrOptions === 'string') {
@@ -141,6 +159,39 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
   public getStatusTelemetry(): StatusEngineTelemetry {
     return this.statusEngine.getTelemetry();
+  }
+
+  public recordDmTrace(stage: string, chatId: string, detail: string, messageId?: string): void {
+    this.dmTraces.unshift({
+      timestamp: Date.now(),
+      stage,
+      chatId: String(chatId || '?'),
+      detail: String(detail || '').slice(0, 140),
+      ...(messageId ? { messageId } : {}),
+    });
+    if (this.dmTraces.length > 20) {
+      this.dmTraces.length = 20;
+    }
+  }
+
+  public getDmTraces(): DmTraceEntry[] {
+    return [...this.dmTraces];
+  }
+
+  /**
+   * Immediately flushes Baileys 6.7.x's event buffer if currently stuck in buffering mode.
+   */
+  public flushStuckEventBuffer(reason: string = 'manual'): boolean {
+    try {
+      const ev: any = (this.socket as any)?.ev;
+      if (ev && typeof ev.isBuffering === 'function' && ev.isBuffering() && typeof ev.flush === 'function') {
+        ev.flush();
+        this.consecutiveBufferTicks = 0;
+        console.log(`🔄 [BufferGuard:${this.tenantId}] Flushed stuck Baileys event buffer (${reason}).`);
+        return true;
+      }
+    } catch {}
+    return false;
   }
 
   /**
@@ -307,12 +358,15 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     try {
       this.contactsResyncAttempted = true;
       await this.socket.resyncAppState(['critical_unblock_low'], force);
-      // resyncAppState uses ev.createBufferedFunction -> ev.buffer() without auto-flush in Baileys 6.7.x
-      this.statusEngine.scheduleOfflineBufferFlush(this.socket);
       return { synced: true, total: this.broadcast.getContactsCount() };
     } catch (err: any) {
       console.warn(`⚠️ [Contacts Sync:${this.tenantId}] resyncAppState failed:`, err?.message || err);
       return { synced: false, total: this.broadcast.getContactsCount() };
+    } finally {
+      // CRITICAL: resyncAppState uses ev.createBufferedFunction -> ev.buffer() WITHOUT auto-flush in Baileys 6.7.x!
+      // Always flush in finally (even on error!) so live incoming messages.upsert events are NEVER trapped!
+      this.flushStuckEventBuffer('syncContactsFromWhatsApp');
+      this.statusEngine.scheduleOfflineBufferFlush(this.socket);
     }
   }
 
@@ -629,7 +683,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.bufferWatchdogInterval) {
+      clearInterval(this.bufferWatchdogInterval);
+      this.bufferWatchdogInterval = null;
+    }
     this.connected = false;
+    botPeerRegistry.unregisterOwnIdentity(this.tenantId);
     this.currentQR = null;
     this.currentPairingCode = null;
     this.pairingCodeExpiresAt = null;
@@ -648,6 +707,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.bufferWatchdogInterval) {
+      clearInterval(this.bufferWatchdogInterval);
+      this.bufferWatchdogInterval = null;
+    }
     try {
       if (this.socket) {
         await this.socket.logout();
@@ -655,6 +718,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     } catch {}
     this.purgeAuthFilesForFreshPairing(true);
     this.connected = false;
+    botPeerRegistry.unregisterOwnIdentity(this.tenantId);
     this.sessionExpired = true;
     this.currentQR = null;
     this.currentPairingCode = null;
@@ -880,13 +944,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           const isCorruptSession =
             msg.includes('Bad MAC') ||
             msg.includes('No matching sessions') ||
-            msg.includes('Failed to decrypt message with any known session');
+            msg.includes('Failed to decrypt message with any known session') ||
+            msg.includes('Invalid PreKey ID');
           if (isCorruptSession && signalId) {
             const count = (this.badMacCounts.get(signalId) || 0) + 1;
             this.badMacCounts.set(signalId, count);
             const lastHeal = this.lastSessionHealAt.get(signalId) || 0;
             const now = Date.now();
-            if (count >= 2 && now - lastHeal > 60_000) {
+            // Heal immediately on first Bad MAC / missing session (rate-limited to once per 30s per JID)
+            // so a new or desynced contact recovers on the very first retry instead of failing twice!
+            if (count >= 1 && now - lastHeal > 30_000) {
               this.lastSessionHealAt.set(signalId, now);
               this.badMacCounts.set(signalId, 0);
               try {
@@ -895,7 +962,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
                 if (fs.existsSync(safeFile)) {
                   fs.unlinkSync(safeFile);
                 }
-                console.warn(`🩹 [Signal Self-Heal:${this.tenantId}] Cleared corrupted Bad MAC session "${signalId}" so next retry establishes a fresh session.`);
+                console.warn(`🩹 [Signal Self-Heal:${this.tenantId}] Cleared corrupted decrypt session "${signalId}" (${msg.slice(0, 60)}) so next retry establishes a fresh session.`);
               } catch {}
             }
           }
@@ -909,7 +976,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       (this.socket.ws as any).on('CB:ack', (node: any) => {
         try {
           if (node?.attrs?.class === 'message' && node?.attrs?.error) {
-            console.error(`🚨 [WhatsApp Server Error ACK] Message ID ${node.attrs.id} was REJECTED by WhatsApp server with error code ${node.attrs.error}!`);
+            const ackErrMsg = `WhatsApp Server rejected message ${node.attrs.id} (to=${node.attrs.from || '?'}, error=${node.attrs.error})`;
+            console.error(`🚨 [WhatsApp Server Error ACK:${this.tenantId}] ${ackErrMsg}`);
+            errorLogService.record(`WhatsAppBaileys:${this.tenantId}:CB:ack`, new Error(ackErrMsg), 'error');
+            if (node.attrs.from !== 'status@broadcast') {
+              this.recordDmTrace('ack_err', String(node.attrs.from || '?'), `WhatsApp rejected outbound reply (error=${node.attrs.error})`, String(node.attrs.id || ''));
+            }
           } else if (node?.attrs?.class === 'message' && node?.attrs?.from === 'status@broadcast') {
             console.log(`✅ [WhatsApp Server ACK] Status broadcast ${node.attrs.id} was successfully accepted by WhatsApp server!`);
           } else if (node?.attrs?.class === 'receipt' && node?.attrs?.error) {
@@ -928,28 +1000,60 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         this.statusEngine.observeRawStatusNode(node, this.socket).catch(() => {});
       });
 
-      // Passively observe raw status@broadcast stanzas (captures LID/PN wire metadata & arms fallback watchdog,
-      // WITHOUT racing Baileys' decryption or delivery ack!).
-      // Also log & capture Broadcast List (<id>@broadcast) wire metadata before Baileys strips it!
+      // Passively observe raw status@broadcast stanzas, Broadcast Lists, AND every private DM wire stanza!
+      // Captures LID <-> PN wire attributes early (before cleanMessage) & caches raw DM nodes for fast CIPHERTEXT retry.
       (this.socket.ws as any).on('CB:message', (node: any) => {
         this.statusEngine.observeRawStanza(node, this.socket);
         try {
-          const fromAttr = String(node?.attrs?.from || '');
-          const recipAttr = String(node?.attrs?.recipient || '');
+          const attrs = node?.attrs || {};
+          const fromAttr = String(attrs.from || '');
+          const recipAttr = String(attrs.recipient || '');
+          const msgId = String(attrs.id || '').trim();
+
+          // Always schedule an offline buffer flush when ANY offline stanza arrives (not just status@broadcast!)
+          if (attrs.offline) {
+            this.statusEngine.scheduleOfflineBufferFlush(this.socket);
+          }
+
+          // Capture bidirectional LID <-> PN mappings directly from raw wire attributes on EVERY message
+          if (fromAttr.endsWith('@lid')) {
+            this.recordLidPnMapping(fromAttr, attrs.sender_pn || attrs.peer_recipient_pn || attrs.participant_pn);
+          } else if (fromAttr.endsWith('@s.whatsapp.net') && attrs.sender_lid) {
+            this.recordLidPnMapping(attrs.sender_lid, fromAttr);
+          }
+          if (attrs.participant && String(attrs.participant).endsWith('@lid') && attrs.participant_pn) {
+            this.recordLidPnMapping(attrs.participant, attrs.participant_pn);
+          } else if (attrs.participant && String(attrs.participant).endsWith('@s.whatsapp.net') && attrs.participant_lid) {
+            this.recordLidPnMapping(attrs.participant_lid, attrs.participant);
+          }
+
+          // Cache raw non-status DM stanzas briefly (max 200) so CIPHERTEXT decrypt failures can request immediate prekey retry
+          if (msgId && fromAttr && fromAttr !== 'status@broadcast' && !fromAttr.endsWith('@newsletter')) {
+            this.rawDmStanzas.set(msgId, { node, receivedAt: Date.now() });
+            this.trimBoundedMap(this.rawDmStanzas, 200);
+          }
+
           const bcJid = this.whatsappManager.isBroadcastListJid(fromAttr)
             ? fromAttr
             : this.whatsappManager.isBroadcastListJid(recipAttr)
               ? recipAttr
               : '';
           if (bcJid) {
-            const part = String(node?.attrs?.participant || '');
+            const part = String(attrs.participant || '');
             this.whatsappManager.recordBroadcastList({ id: bcJid }, false);
             if (part) {
               this.whatsappManager.recordBroadcastListRecipient(bcJid, part, true);
             }
-            console.log(`📢 [Raw Broadcast List Stanza] list=${bcJid} id=${node?.attrs?.id || '?'} from=${fromAttr} recipient=${recipAttr || '-'} participant=${part || '-'}`);
+            console.log(`📢 [Raw Broadcast List Stanza] list=${bcJid} id=${msgId || '?'} from=${fromAttr} recipient=${recipAttr || '-'} participant=${part || '-'}`);
           }
         } catch {}
+      });
+
+      // Baileys 6.7.x server_sync / offline notifications invoke resyncAppState (ev.buffer() without auto-flush)
+      (this.socket.ws as any).on('CB:notification', (node: any) => {
+        if (node?.attrs?.offline || node?.attrs?.type === 'server_sync') {
+          this.statusEngine.scheduleOfflineBufferFlush(this.socket);
+        }
       });
 
       // Capture raw CB:receipt stanzas for WhatsApp Broadcast Lists!
@@ -1037,10 +1141,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
       if (connection === 'close') {
         this.connected = false;
+        botPeerRegistry.unregisterOwnIdentity(this.tenantId);
         if (this.statusPresenceInterval) {
           clearInterval(this.statusPresenceInterval);
           this.statusPresenceInterval = null;
         }
+        if (this.bufferWatchdogInterval) {
+          clearInterval(this.bufferWatchdogInterval);
+          this.bufferWatchdogInterval = null;
+        }
+        this.consecutiveBufferTicks = 0;
         this.whatsappManager.setSocket(null);
         if (this.manualStopped || this.suppressCloseReconnect) {
           this.suppressCloseReconnect = false;
@@ -1159,8 +1269,37 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         this.socket?.presenceSubscribe?.('status@broadcast').catch(() => {});
         // Check phone Read-Receipts privacy setting so !info / !statusinfo warns immediately if Read Receipts are OFF
         this.statusEngine.checkReadReceiptsPrivacy(this.socket).catch(() => {});
+        // Sync socket.user.lid into authState.creds.me.lid if missing so Baileys 6.7.x LID replies never crash
+        if (botLid && (this.socket as any)?.authState?.creds?.me && !(this.socket as any).authState.creds.me.lid) {
+          (this.socket as any).authState.creds.me.lid = botLid;
+        }
+
         // Flush any events buffered during initial connect/offline sync
         this.statusEngine.scheduleOfflineBufferFlush(this.socket);
+
+        // Stuck-buffer watchdog: Baileys 6.7.x ev.createBufferedFunction activates ev.buffer() without auto-flush.
+        // If ev.isBuffering() ever stays stuck true for 2 consecutive 2.5s ticks (~5s), force-flush immediately so
+        // live incoming messages.upsert events can NEVER freeze!
+        if (this.bufferWatchdogInterval) clearInterval(this.bufferWatchdogInterval);
+        this.consecutiveBufferTicks = 0;
+        this.bufferWatchdogInterval = setInterval(() => {
+          const ev: any = (this.socket as any)?.ev;
+          if (!this.connected || !ev || typeof ev.isBuffering !== 'function') {
+            this.consecutiveBufferTicks = 0;
+            return;
+          }
+          if (ev.isBuffering()) {
+            this.consecutiveBufferTicks++;
+            if (this.consecutiveBufferTicks >= 2) {
+              this.flushStuckEventBuffer('watchdog_5s');
+            }
+          } else {
+            this.consecutiveBufferTicks = 0;
+          }
+        }, 2500);
+        if (typeof this.bufferWatchdogInterval.unref === 'function') {
+          this.bufferWatchdogInterval.unref();
+        }
         // Re-arm persisted !poll quizzes & immediately deliver any results that finished while offline/restarting
         this.whatsappManager.getPollQuiz().onTransportConnected(this);
         // Proactively warm up participating groups cache so Admin Dashboard Voice Note to Groups loads instantly!
@@ -1802,10 +1941,46 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   private async processIncomingBaileysMessage(msg: any, source: string): Promise<void> {
     if (!msg?.key) return;
 
-    // View-Once stub without content → wait for retry/resend, never stay silent
+    // View-Once stub or undecrypted CIPHERTEXT stub without content
     if (!msg.message) {
       if ((msg.key as any)?.isViewOnce) {
         this.handleViewOnceStub(msg);
+        return;
+      }
+      const stubType = (msg as any)?.messageStubType;
+      const remoteJid = String(msg.key.remoteJid || '');
+      if (
+        stubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
+        remoteJid &&
+        remoteJid !== 'status@broadcast' &&
+        !msg.key.fromMe
+      ) {
+        const msgId = String(msg.key.id || '');
+        const stubParams = Array.isArray((msg as any)?.messageStubParameters)
+          ? (msg as any).messageStubParameters.join('; ')
+          : 'CIPHERTEXT';
+        console.warn(`🔐 [DM Decrypt Retry:${this.tenantId}] Message ${msgId} from ${remoteJid} failed decryption (${stubParams}). Requesting fast prekey retry...`);
+        this.recordDmTrace('ciphertext_fail', remoteJid, `Decrypt failed (${stubParams.slice(0, 80)})`, msgId);
+        errorLogService.record(
+          `WhatsAppBaileys:${this.tenantId}:decrypt`,
+          new Error(`DM CIPHERTEXT from ${remoteJid}: ${stubParams}`),
+          'warn'
+        );
+
+        // Trigger immediate prekey retry (forceIncludeKeys=true) using cached raw stanza so new/desynced senders
+        // re-encrypt on attempt #1 instead of waiting for Baileys' 5s placeholder sleep without prekeys!
+        const cachedRaw = msgId ? this.rawDmStanzas.get(msgId) : undefined;
+        const sock: any = this.socket;
+        if (cachedRaw?.node && msgId && !this.dmFastRetriedIds.has(msgId) && typeof sock?.sendRetryRequest === 'function') {
+          this.dmFastRetriedIds.add(msgId);
+          if (this.dmFastRetriedIds.size > 500) {
+            const oldest = this.dmFastRetriedIds.values().next().value;
+            if (oldest) this.dmFastRetriedIds.delete(oldest);
+          }
+          Promise.resolve(sock.sendRetryRequest(cachedRaw.node, true)).catch((e: any) => {
+            console.warn(`⚠️ [DM Decrypt Retry:${this.tenantId}] Fast prekey retry failed for ${msgId}: ${e?.message || e}`);
+          });
+        }
       }
       return;
     }
@@ -2319,6 +2494,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       });
       if (peerGuardCheck.blocked) {
         console.log(`🛡️ [BotPeerGuard:${this.tenantId}] Dropped bot-to-bot message from ${resolvedSenderPhone || senderId}: ${peerGuardCheck.reason}`);
+        if (!isGroup) {
+          this.recordDmTrace('dropped_bot_peer', chatId, peerGuardCheck.reason || 'BotPeerGuard blocked', msg.key.id || undefined);
+        }
         return;
       }
     }
@@ -2409,6 +2587,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       clearInterval(this.statusPresenceInterval);
       this.statusPresenceInterval = null;
     }
+    if (this.bufferWatchdogInterval) {
+      clearInterval(this.bufferWatchdogInterval);
+      this.bufferWatchdogInterval = null;
+    }
     if (this.socket) {
       this.socket.end(undefined);
       this.socket = null;
@@ -2429,6 +2611,17 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     return Boolean(this.socket && this.connected);
   }
 
+  private ensureSafeCredsMeLid(jid: string): void {
+    if (!jid.endsWith('@lid')) return;
+    const sock: any = this.socket;
+    const me = sock?.authState?.creds?.me;
+    if (!me) return;
+    if (me.lid == null) {
+      const userLid = (sock?.user as any)?.lid;
+      me.lid = userLid ? String(userLid) : '';
+    }
+  }
+
   private async socketSendWithTimeout(
     jid: string,
     payload: any,
@@ -2436,6 +2629,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     timeoutMs: number = 20_000
   ): Promise<any> {
     if (!this.socket) throw new Error('WhatsApp socket not available');
+    // Guard Baileys 6.7.x messages-send.js:412 `me.lid.split(':')` crash directly before sendMessage()
+    // (sendMessage calls internal closure relayMessage, bypassing socket.relayMessage wrappers!)
+    this.ensureSafeCredsMeLid(jid);
     let timer: NodeJS.Timeout | undefined;
     const sendPromise = sendOptions !== undefined
       ? this.socket.sendMessage(jid, payload, sendOptions)
@@ -2448,6 +2644,54 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     });
     try {
       return await Promise.race([sendPromise, timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Fallback #3 for 1-on-1 DMs when standard multi-device `socket.sendMessage()` fails
+   * (e.g., Baileys 6.7.x `assertSessions` threw because a secondary companion device or missing `me.lid`
+   * returned `<error>` in `<iq xmlns="encrypt">`).
+   * Targets ONLY the recipient's primary device (`participant: { jid }`), bypassing `getUSyncDevices`
+   * and broken self-device fanout so the human STILL receives the reply!
+   */
+  private async relayDirectToPrimaryDevice(
+    targetJid: string,
+    msgPayload: any,
+    timeoutMs: number = 20_000
+  ): Promise<any> {
+    const sock: any = this.socket;
+    if (!sock || typeof sock.relayMessage !== 'function') {
+      throw new Error('Socket relayMessage not available');
+    }
+    if (targetJid.endsWith('@g.us') || targetJid === 'status@broadcast') {
+      throw new Error('Primary-device relay is for 1-on-1 DMs only');
+    }
+    this.ensureSafeCredsMeLid(targetJid);
+    const cleanTarget = jidNormalizedUser(targetJid) || targetJid;
+    const protoMsg = await generateWAMessageContent(msgPayload, {
+      upload: sock.waUploadToServer,
+    });
+    const messageId = generateMessageIDV2(sock.user?.id);
+    let timer: NodeJS.Timeout | undefined;
+    const relayPromise = sock.relayMessage(cleanTarget, protoMsg, {
+      messageId,
+      participant: { jid: cleanTarget },
+      useUserDevicesCache: false,
+    });
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`WhatsApp primary-device relay timed out after ${timeoutMs}ms (jid=${cleanTarget})`)),
+        timeoutMs
+      );
+    });
+    try {
+      await Promise.race([relayPromise, timeoutPromise]);
+      return {
+        key: { id: messageId, remoteJid: cleanTarget, fromMe: true },
+        message: protoMsg,
+      };
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -2505,11 +2749,6 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           this.trimBoundedMap(this.recentSentTexts, 200);
         }
 
-        // Send "Seen" read receipt ONLY now that an actual reply is being dispatched!
-        if (!isStatus && text.trim().length > 0 && rawQuoted) {
-          this.markMessageReadIfNeeded(rawQuoted);
-        }
-
         // Realistic human typing pacing ONLY right before an actual non-empty text message is sent (skip on status updates)
         if (!isStatus && text.trim().length > 0) {
           const envPace = process.env.WHATSAPP_TYPING_PACE_MS;
@@ -2556,6 +2795,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           msgPayload.mentions = options.mentions;
         }
 
+        const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
         try {
           sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, sendOptions, 20_000);
         } catch (sendErr) {
@@ -2565,14 +2805,41 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, undefined, 20_000);
           } catch (directErr) {
             // Fallback 2: if PN <-> LID alternate JID exists for this 1-on-1 chat, retry on alternate JID!
-            const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
+            let altErr: any = directErr;
             if (altChatId && altChatId !== deliveryChatId) {
               console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
-              sentMsg = await this.socketSendWithTimeout(altChatId, msgPayload, undefined, 20_000);
-            } else {
-              throw directErr;
+              try {
+                sentMsg = await this.socketSendWithTimeout(altChatId, msgPayload, undefined, 20_000);
+              } catch (e2) {
+                altErr = e2;
+              }
+            }
+            // Fallback 3: Primary-device direct relay (bypasses broken multi-device assertSessions / missing me.lid!)
+            if (!sentMsg && !isStatus && !deliveryChatId.endsWith('@g.us')) {
+              const relayTargets = Array.from(new Set([deliveryChatId, altChatId].filter((j): j is string => Boolean(j))));
+              let relaySucceeded = false;
+              for (const rTarget of relayTargets) {
+                try {
+                  console.warn(`🩹 [WhatsAppBaileys:${this.tenantId}] Multi-device send failed — attempting primary-device direct relay to ${rTarget}...`);
+                  sentMsg = await this.relayDirectToPrimaryDevice(rTarget, msgPayload, 20_000);
+                  relaySucceeded = true;
+                  break;
+                } catch (relayErr) {
+                  altErr = relayErr;
+                }
+              }
+              if (!relaySucceeded) {
+                throw altErr;
+              }
+            } else if (!sentMsg) {
+              throw altErr;
             }
           }
+        }
+
+        // Send "Seen" read receipt ONLY AFTER the reply actually succeeded (ZERO Seen-Zone on failed sends!)
+        if (!isStatus && text.trim().length > 0 && rawQuoted) {
+          this.markMessageReadIfNeeded(rawQuoted);
         }
 
         if (sentMsg?.key?.id) {
@@ -2586,10 +2853,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           }
         }
 
+        if (!isStatus && !deliveryChatId.endsWith('@g.us')) {
+          this.recordDmTrace('send_ok', deliveryChatId, `Replied (${text.trim().slice(0, 48)})`, sentMsg?.key?.id);
+        }
         this.lastActivityTimestamp = Date.now();
         return true;
       } catch (err: any) {
         console.error(`[WhatsAppBaileys:${this.tenantId}] Send error (chatId=${chatId}):`, err);
+        if (chatId !== 'status@broadcast' && !chatId.endsWith('@g.us')) {
+          this.recordDmTrace('send_err', chatId, String(err?.message || err).slice(0, 100));
+        }
         errorLogService.record(
           `WhatsAppBaileys:${this.tenantId}:sendMessage`,
           err instanceof Error ? err : new Error(String(err?.message || err)),
@@ -2654,10 +2927,6 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         const customStatusJids = (options as any)?.statusJidList?.length
           ? (options as any).statusJidList
           : (isStatus ? this.whatsappManager.getStatusRecipients() : undefined);
-
-        if (!isStatus && rawQuoted) {
-          this.markMessageReadIfNeeded(rawQuoted);
-        }
 
         const sendOptions: any = {};
         if (isStatus) {
@@ -2759,6 +3028,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           sentMediaMsg = await dispatchMediaPayload(docPayload, 'document');
         }
 
+        // Mark incoming message Seen ONLY AFTER media reply actually succeeded
+        if (!isStatus && rawQuoted) {
+          this.markMessageReadIfNeeded(rawQuoted);
+        }
+
         // Track bot-sent media IDs so students can quote or reply to them in groups
         if (sentMediaMsg?.key?.id) {
           if (deliveryChatId !== 'status@broadcast') {
@@ -2771,6 +3045,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           }
         }
 
+        if (!isStatus && !deliveryChatId.endsWith('@g.us')) {
+          this.recordDmTrace('send_ok', deliveryChatId, `Replied media (${media.type})`, sentMediaMsg?.key?.id);
+        }
         this.lastActivityTimestamp = Date.now();
         return true;
       } catch (err: any) {
@@ -3005,6 +3282,29 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
    */
   public installSignalAndSendGuards(socket: any): void {
     if (!socket) return;
+
+    // Guard Baileys' executeUSyncQuery (called directly via sock.executeUSyncQuery inside getUSyncDevices):
+    // When replying to a brand-new @lid or a number with a broken linked device, USyncDeviceProtocol.parser
+    // throws on ANY single <error> node and kills the entire sendMessage()! Degrading gracefully to an empty
+    // additional device list lets Baileys deliver straight to the recipient's primary phone (device 0)!
+    if (typeof socket.executeUSyncQuery === 'function' && !(socket.executeUSyncQuery as any).__cardosoWrapped) {
+      const origUSync = socket.executeUSyncQuery.bind(socket);
+      const wrappedUSync = async (usyncQuery: any) => {
+        try {
+          return await origUSync(usyncQuery);
+        } catch (err: any) {
+          const isDeviceQuery = Array.isArray(usyncQuery?.protocols) &&
+            usyncQuery.protocols.some((p: any) => p?.name === 'devices');
+          if (isDeviceQuery) {
+            console.warn(`🩹 [USync Guard:${this.tenantId}] Device lookup error (${err?.message || err}) — falling back to primary device.`);
+            return { list: [], sideList: [] };
+          }
+          throw err;
+        }
+      };
+      (wrappedUSync as any).__cardosoWrapped = true;
+      socket.executeUSyncQuery = wrappedUSync;
+    }
 
     if (socket.signalRepository?.encryptMessage && !(socket.signalRepository.encryptMessage as any).__cardosoWrapped) {
       const sigRepo = socket.signalRepository;

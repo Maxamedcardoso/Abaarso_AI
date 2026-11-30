@@ -133,13 +133,26 @@ export class GeminiProvider implements IAIProvider {
 
     let lastError: any = null;
     let boostTokensForEmpty = false;
+    // Keep total failover budget well under MessageRouter's 55s chat watchdog so GeminiProvider
+    // ALWAYS finishes and returns either an AI reply or a graceful Somali fallback (never silent timeout kill!)
+    const totalBudgetMs =
+      options.timeoutMs && options.timeoutMs > 15_000
+        ? Math.min(50_000, options.timeoutMs * 2)
+        : 38_000;
+    const overallDeadline = startTime + totalBudgetMs;
 
     for (let modelIdx = 0; modelIdx < candidateModels.length; modelIdx++) {
+      if (overallDeadline - Date.now() < 3500) {
+        console.warn(`[GeminiProvider] Overall failover budget (${totalBudgetMs}ms) reached; returning graceful fallback.`);
+        break;
+      }
       const currentModelName = candidateModels[modelIdx];
 
       // Try across available rotated API keys for this model before falling over
       const keyAttempts = Math.max(1, this.clients.length);
       for (let kAttempt = 0; kAttempt < keyAttempts; kAttempt++) {
+        const remainingBeforeTry = overallDeadline - Date.now();
+        if (remainingBeforeTry < 3500) break;
         try {
           let attemptNum = 0;
           const responseText = await executeWithRetry(
@@ -193,17 +206,48 @@ export class GeminiProvider implements IAIProvider {
                 return txt;
               })();
 
-              // Fast 15s default timeout (overrideable via options.timeoutMs e.g. 35s for long podcasts)
-              const effectiveTimeoutMs = Math.max(5000, Math.min(60000, options.timeoutMs ?? 15000));
+              // Fast 15s default timeout (bounded by remaining overall failover budget)
+              const requestedTimeout = Math.max(5000, Math.min(60000, options.timeoutMs ?? 15000));
+              const remainingMs = Math.max(3000, overallDeadline - Date.now());
+              const effectiveTimeoutMs = Math.min(requestedTimeout, remainingMs);
+              let timeoutHandle: NodeJS.Timeout | undefined;
               const timeoutPromise = new Promise<string>((_, reject) => {
-                setTimeout(() => reject(new Error(`Timeout: ${currentModelName} took longer than ${effectiveTimeoutMs}ms`)), effectiveTimeoutMs);
+                timeoutHandle = setTimeout(() => reject(new Error(`Timeout: ${currentModelName} took longer than ${effectiveTimeoutMs}ms`)), effectiveTimeoutMs);
               });
 
-              return await Promise.race([callPromise, timeoutPromise]);
+              try {
+                return await Promise.race([callPromise, timeoutPromise]);
+              } finally {
+                if (timeoutHandle) clearTimeout(timeoutHandle);
+              }
             },
             {
               maxRetries: 1, // Fast retry on current model before switching
               initialDelayMs: 400,
+              shouldRetry: (err) => {
+                if (overallDeadline - Date.now() < 4000) return false;
+                const msgLower = String(err?.message || '').toLowerCase();
+                const isQuotaErr =
+                  err?.status === 429 ||
+                  msgLower.includes('429') ||
+                  msgLower.includes('quota') ||
+                  msgLower.includes('resource_exhausted');
+                // With a single API key, fail over IMMEDIATELY on 429 to the next model's separate free quota bucket
+                if (isQuotaErr && this.clients.length <= 1) return false;
+                if (msgLower.includes('timeout:')) return false;
+                return (
+                  isQuotaErr ||
+                  err?.status === 503 ||
+                  msgLower.includes('503') ||
+                  msgLower.includes('unavailable') ||
+                  msgLower.includes('overloaded') ||
+                  msgLower.includes('econnreset') ||
+                  msgLower.includes('etimedout') ||
+                  msgLower.includes('fetch failed') ||
+                  msgLower.includes('network error') ||
+                  msgLower.includes('empty response text')
+                );
+              },
               onRetry: (attempt, delayMs, err) => {
                 console.warn(`[GeminiProvider] Retry ${attempt} on ${currentModelName} in ${delayMs}ms due to: ${err.message}`);
                 if (err.message.includes('429') || err.message.includes('quota') || err.message.includes('ResourceExhausted')) {

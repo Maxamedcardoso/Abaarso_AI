@@ -8,6 +8,9 @@ import { TenantManager } from '../src/tenants/tenant-manager.js';
 import { config } from '../src/config/env.js';
 import { botPeerRegistry, BotPingPongGuard } from '../src/pipeline/bot-peer-guard.js';
 import { OutboundQueue } from '../src/transports/outbound-queue.js';
+import { GeminiProvider } from '../src/ai/gemini.provider.js';
+import { QuotaTracker } from '../src/ai/quota-tracker.js';
+import { proto } from '@whiskeysockets/baileys';
 
 let passed = 0;
 let failed = 0;
@@ -436,6 +439,195 @@ export async function runLidReplyDeliveryTests(): Promise<{ passed: boolean; mes
     assert(
       reconnectedSendOk === true,
       'sendMessage waits briefly during active socket reconnect instead of dropping the reply immediately'
+    );
+
+    // ─── Test 12: Zero Seen-Zone even when sendMessage FAILS completely ──────
+    const failReads: string[] = [];
+    const failTransport = new WhatsAppBaileysTransport({
+      authDir,
+      tenantId: 't_fail_no_seen',
+      whatsappManager: waManager,
+      autoSyncContactsOnEmpty: false,
+      allowEnvSessionRestore: false,
+    });
+    (failTransport as any).connected = true;
+    (failTransport as any).socket = {
+      user: { id: '252634555111:12@s.whatsapp.net' },
+      readMessages: async (keys: any[]) => {
+        for (const k of keys) failReads.push(k.id);
+      },
+      sendPresenceUpdate: async () => {},
+      sendMessage: async () => {
+        throw new Error('assertSessions 400 bad-request');
+      },
+      relayMessage: async () => {
+        throw new Error('relay also failed');
+      },
+      end: () => {},
+    };
+    (failTransport as any).rawMessages.set('msg_fail_1', {
+      key: { id: 'msg_fail_1', remoteJid: '252634111999@s.whatsapp.net', fromMe: false },
+      message: { conversation: 'asc' },
+    });
+    const failedOk = await failTransport.sendMessage('252634111999@s.whatsapp.net', 'Wcs', {
+      replyToMessageId: 'msg_fail_1',
+    });
+    assert(
+      failedOk === false && failReads.length === 0,
+      `Failed sendMessage NEVER marks incoming DM as Seen (ok=${failedOk}, reads=${failReads.length})`
+    );
+    assert(
+      failTransport.getDmTraces().some((t) => t.stage === 'send_err'),
+      'Failed DM send is recorded cleanly in DM diagnostic traces for !info'
+    );
+
+    // ─── Test 13: USync Device Guard gracefully degrades on new @lid error ───
+    const usyncSocket: any = {
+      executeUSyncQuery: async () => {
+        throw new Error('USync device protocol error 404');
+      },
+    };
+    failTransport.installSignalAndSendGuards(usyncSocket);
+    const degradedRes = await usyncSocket.executeUSyncQuery({ protocols: [{ name: 'devices' }] });
+    assert(
+      Array.isArray(degradedRes?.list) && degradedRes.list.length === 0,
+      'USync device error degrades to empty list so Baileys still delivers to primary phone (device 0)'
+    );
+
+    // ─── Test 14: Fallback #3 Primary-Device Direct Relay + creds.me.lid guard on sendMessage ──
+    const relayCalls: Array<{ jid: string; participant?: string }> = [];
+    const relayReads: string[] = [];
+    const primaryFallbackSocket: any = {
+      user: { id: '252634555111:12@s.whatsapp.net' },
+      authState: { creds: { me: { id: '252634555111:12@s.whatsapp.net' } } }, // lid intentionally undefined!
+      readMessages: async (keys: any[]) => {
+        for (const k of keys) relayReads.push(k.id);
+      },
+      sendPresenceUpdate: async () => {},
+      sendMessage: async () => {
+        // Verify creds.me.lid was already guarded BEFORE sendMessage ran!
+        if (primaryFallbackSocket.authState.creds.me.lid == null) {
+          throw new TypeError("Cannot read properties of undefined (reading 'split')");
+        }
+        throw new Error('assertSessions failed on stale companion device');
+      },
+      relayMessage: async (jid: string, _msg: any, opts: any) => {
+        relayCalls.push({ jid, participant: opts?.participant?.jid });
+        return opts?.messageId || 'relay_ok_1';
+      },
+      end: () => {},
+    };
+    (failTransport as any).socket = primaryFallbackSocket;
+    (failTransport as any).rawMessages.set('msg_lid_only_1', {
+      key: { id: 'msg_lid_only_1', remoteJid: '99887766554433@lid', fromMe: false },
+      message: { conversation: 'asc walaal' },
+    });
+    const relayFallbackOk = await failTransport.sendMessage('99887766554433@lid', 'Wcs sxb!', {
+      replyToMessageId: 'msg_lid_only_1',
+    });
+    assert(
+      relayFallbackOk === true &&
+        primaryFallbackSocket.authState.creds.me.lid === '' &&
+        relayCalls.length === 1 &&
+        relayCalls[0].jid === '99887766554433@lid' &&
+        relayCalls[0].participant === '99887766554433@lid' &&
+        relayReads.length === 1 &&
+        relayReads[0] === 'msg_lid_only_1',
+      `Fallback #3 primary-device relay delivers to @lid & marks Seen ONLY after success (relayCalls=${JSON.stringify(relayCalls)})`
+    );
+
+    // ─── Test 15: Stuck Baileys ev.buffer() flushed even when resyncAppState throws ──
+    let buffering = false;
+    let flushCount = 0;
+    (failTransport as any).socket = {
+      resyncAppState: async () => {
+        buffering = true; // simulates Baileys ev.createBufferedFunction calling ev.buffer()
+        throw new Error('appStateSyncKey missing');
+      },
+      ev: {
+        isBuffering: () => buffering,
+        flush: () => {
+          buffering = false;
+          flushCount++;
+          return true;
+        },
+      },
+      end: () => {},
+    };
+    await failTransport.syncContactsFromWhatsApp(true);
+    assert(
+      buffering === false && flushCount >= 1,
+      `Failed syncContactsFromWhatsApp ALWAYS flushes Baileys event buffer in finally (buffering=${buffering}, flushes=${flushCount})`
+    );
+
+    // ─── Test 16: Incoming CIPHERTEXT DM triggers immediate prekey retry + DM trace ──
+    const retryNodes: Array<{ id: string; forceKeys: boolean }> = [];
+    (failTransport as any).socket = {
+      sendRetryRequest: async (node: any, forceKeys: boolean) => {
+        retryNodes.push({ id: node?.attrs?.id, forceKeys: Boolean(forceKeys) });
+      },
+      end: () => {},
+    };
+    const fakeRawNode = { tag: 'message', attrs: { id: 'ct_dm_1', from: '252634123789@s.whatsapp.net', t: String(Math.floor(Date.now() / 1000)) } };
+    (failTransport as any).rawDmStanzas.set('ct_dm_1', { node: fakeRawNode, receivedAt: Date.now() });
+    await (failTransport as any).processIncomingBaileysMessage(
+      {
+        key: { id: 'ct_dm_1', remoteJid: '252634123789@s.whatsapp.net', fromMe: false },
+        messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT,
+        messageStubParameters: ['Bad MAC'],
+      },
+      'notify'
+    );
+    assert(
+      retryNodes.length === 1 && retryNodes[0].id === 'ct_dm_1' && retryNodes[0].forceKeys === true,
+      `Incoming CIPHERTEXT DM triggers immediate prekey retry with forceIncludeKeys=true (retries=${JSON.stringify(retryNodes)})`
+    );
+    assert(
+      failTransport.getDmTraces().some((t) => t.stage === 'ciphertext_fail' && t.messageId === 'ct_dm_1'),
+      'Incoming CIPHERTEXT DM is recorded in DM diagnostic traces for !info'
+    );
+
+    await failTransport.stop();
+
+    // ─── Test 17: Disconnected mounted subscriber NEVER poisons botPeerRegistry ──
+    botPeerRegistry.clearForTests();
+    const offlineSub = await manager.createAndStartSubscriber({
+      name: 'Offline Sub',
+      phone: '252634777000',
+      category: 'personal',
+      planTier: 'trial_free',
+      durationDays: 30,
+    });
+    assert(
+      botPeerRegistry.isOtherLocalBot('owner', '252634777000') === false,
+      `Unconnected subscriber (${offlineSub.tenantId}) is NOT registered as an active bot in botPeerRegistry`
+    );
+
+    // ─── Test 18: Single-key GeminiProvider fails over IMMEDIATELY on 429 without wasting a retry ──
+    const modelCalls: string[] = [];
+    const gp = new GeminiProvider('fake-single-key', 'gemini-flash-lite-latest', new QuotaTracker(100, 100, tmpDir));
+    (gp as any).clients = [
+      {
+        getGenerativeModel: ({ model }: { model: string }) => ({
+          generateContent: async () => {
+            modelCalls.push(model);
+            if (model === 'gemini-flash-lite-latest') {
+              const e: any = new Error('[429 Too Many Requests] quota exceeded');
+              e.status = 429;
+              throw e;
+            }
+            return { response: { text: () => 'Wcs sxb!' } };
+          },
+        }),
+      },
+    ];
+    const fastFailRes = await gp.generateResponse('asc sxb', [], { temperature: 0.7 });
+    assert(
+      fastFailRes.text === 'Wcs sxb!' &&
+        modelCalls.length === 2 &&
+        modelCalls[0] === 'gemini-flash-lite-latest' &&
+        modelCalls[1] === 'gemini-2.5-flash-lite',
+      `Single-key 429 fails over immediately to next model without wasting retry (calls=${JSON.stringify(modelCalls)})`
     );
 
     await manager.shutdown();

@@ -5,6 +5,7 @@ export interface RetryOptions {
   initialDelayMs?: number;
   backoffFactor?: number;
   maxDelayMs?: number;
+  shouldRetry?: (error: any) => boolean;
   onRetry?: (attempt: number, delayMs: number, error: any) => void;
 }
 
@@ -62,7 +63,8 @@ export async function executeWithRetry<T>(
     } catch (err: any) {
       attempt++;
 
-      if (attempt > maxRetries || !isRetryableError(err)) {
+      const canRetry = options.shouldRetry ? options.shouldRetry(err) : isRetryableError(err);
+      if (attempt > maxRetries || !canRetry) {
         // Fatal or max retries exceeded
         throw err;
       }
