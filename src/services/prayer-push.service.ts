@@ -656,11 +656,13 @@ export class PrayerPushService {
 
       if (!response.ok && response.status >= 400) {
         const errBody = response.text ? await response.text().catch(() => '') : '';
+        const errDetail = errBody ? `HTTP ${response.status}: ${errBody.slice(0, 180)}` : `HTTP ${response.status}`;
+        console.warn(`⚠️ [PrayerPush] Push delivery failed (${errDetail}) for endpoint ${sub.endpoint.slice(0, 60)}...`);
         this.incrementFailCount(sub.endpoint);
         return {
           ok: false,
           statusCode: response.status,
-          error: errBody ? `HTTP ${response.status}: ${errBody.slice(0, 180)}` : `HTTP ${response.status}`,
+          error: errDetail,
         };
       }
 
@@ -726,12 +728,16 @@ export class PrayerPushService {
     sseBroadcasted: boolean;
   }> {
     const eat = this.prayerService.getEATDate(customDate);
-    const currentHour = eat.getHours();
-    const currentMinute = eat.getMinutes();
+    const currentTotalMinutes = eat.getHours() * 60 + eat.getMinutes();
     const schedule = this.prayerService.getTodaySchedule(customDate);
 
+    // 3-minute grace window (exact minute + up to 2 minutes after) so brief Render cold-starts/restarts
+    // never miss a prayer; strictly deduplicated per prayer per day via lastSentKey & lastSseDispatchedKey.
     const duePrayer =
-      schedule.prayers.find((p) => p.hour === currentHour && p.minute === currentMinute) || null;
+      schedule.prayers.find((p) => {
+        const pMin = p.hour * 60 + p.minute;
+        return currentTotalMinutes >= pMin && currentTotalMinutes <= pMin + 2;
+      }) || null;
 
     if (!duePrayer) {
       return { duePrayer: null, pushAttempted: 0, pushDelivered: 0, sseBroadcasted: false };

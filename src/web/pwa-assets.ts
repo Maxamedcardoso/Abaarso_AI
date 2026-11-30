@@ -518,6 +518,26 @@ async function notifyBestOpenWindow(payload, fromNotificationClick) {
   return target;
 }
 
+async function safeShowPrayerNotification(built) {
+  try {
+    await self.registration.showNotification(built.title, built.options);
+    return true;
+  } catch {
+    try {
+      // Fallback without actions/vibrate/renotify for stricter browsers (Safari / Firefox / older WebViews)
+      await self.registration.showNotification(built.title, {
+        body: built.options.body,
+        icon: built.options.icon,
+        tag: built.options.tag,
+        data: built.options.data
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 self.addEventListener('push', (event) => {
   let data = {};
   try {
@@ -534,7 +554,7 @@ self.addEventListener('push', (event) => {
   const built = buildPrayerNotificationOptions(data);
   event.waitUntil(
     Promise.all([
-      self.registration.showNotification(built.title, built.options).catch(() => {}),
+      safeShowPrayerNotification(built).catch(() => {}),
       notifyBestOpenWindow(data, false).catch(() => {})
     ])
   );
@@ -610,7 +630,7 @@ self.addEventListener('message', (event) => {
 
   if (msg.type === 'SHOW_LOCAL_PRAYER_NOTIFICATION' && msg.payload) {
     const built = buildPrayerNotificationOptions(msg.payload);
-    event.waitUntil(self.registration.showNotification(built.title, built.options).catch(() => {}));
+    event.waitUntil(safeShowPrayerNotification(built).catch(() => {}));
   }
 });
 

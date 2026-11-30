@@ -76,7 +76,10 @@ export function getPrayerClientJS(): string {
     duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
     duaText: '',
     audioUnlocked: false,
+    audioElPrimed: false,
     audioCtx: null,
+    webAudioSource: null,
+    webAudioGain: null,
     activePayload: null,
     stage: 'idle',
     autoplayBlocked: false,
@@ -205,6 +208,40 @@ export function getPrayerClientJS(): string {
     return output;
   }
 
+  var SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+  function pushSubscriptionMatchesVapid(sub, vapidPublicKey) {
+    try {
+      if (!sub || !vapidPublicKey) return true;
+      var rawKey = sub.options && sub.options.applicationServerKey;
+      if (!rawKey) return true;
+      var existingBytes = new Uint8Array(rawKey);
+      var expectedBytes = urlBase64ToUint8Array(vapidPublicKey);
+      if (existingBytes.length !== expectedBytes.length) return false;
+      for (var i = 0; i < existingBytes.length; i++) {
+        if (existingBytes[i] !== expectedBytes[i]) return false;
+      }
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  function stopWebAudioFallback() {
+    if (prayerState.webAudioSource) {
+      try {
+        prayerState.webAudioSource.onended = null;
+        prayerState.webAudioSource.stop(0);
+        prayerState.webAudioSource.disconnect();
+      } catch {}
+      prayerState.webAudioSource = null;
+    }
+    if (prayerState.webAudioGain) {
+      try { prayerState.webAudioGain.disconnect(); } catch {}
+      prayerState.webAudioGain = null;
+    }
+  }
+
   function unlockAthanAudioEngine() {
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -220,8 +257,29 @@ export function getPrayerClientJS(): string {
         src.start(0);
       }
       var audioEl = document.getElementById('globalAthanAudio');
-      if (audioEl && audioEl.paused && !audioEl.src) {
-        audioEl.volume = prayerState.volume;
+      if (audioEl && !prayerState.audioElPrimed && prayerState.stage === 'idle' && audioEl.paused) {
+        prayerState.audioElPrimed = true;
+        audioEl.muted = true;
+        audioEl.src = SILENT_WAV_DATA_URI;
+        var primePromise = audioEl.play();
+        if (primePromise && typeof primePromise.then === 'function') {
+          primePromise.then(function() {
+            if (prayerState.stage === 'idle') {
+              audioEl.pause();
+              audioEl.currentTime = 0;
+              audioEl.removeAttribute('src');
+              audioEl.muted = false;
+              audioEl.volume = prayerState.volume;
+            }
+          }).catch(function() {
+            audioEl.muted = false;
+            prayerState.audioElPrimed = false;
+          });
+        } else {
+          audioEl.pause();
+          audioEl.muted = false;
+          audioEl.volume = prayerState.volume;
+        }
       }
       prayerState.audioUnlocked = true;
     } catch {}
@@ -523,6 +581,9 @@ export function getPrayerClientJS(): string {
     if (volSlider) prayerState.volume = Math.max(0.1, Math.min(1, Number(volSlider.value || 100) / 100));
     var audioEl = document.getElementById('globalAthanAudio');
     if (audioEl) audioEl.volume = prayerState.volume;
+    if (prayerState.webAudioGain) {
+      try { prayerState.webAudioGain.gain.value = prayerState.volume; } catch {}
+    }
     updatePrayerNotificationUI();
     syncPushSubscriptionPrefsIfActive();
   }
@@ -547,7 +608,7 @@ export function getPrayerClientJS(): string {
     var unlockBtn = document.getElementById('athanAutoplayUnlockBtn');
 
     var active = prayerState.stage !== 'idle' && Boolean(prayerState.activePayload);
-    var isPlaying = Boolean(audioEl && !audioEl.paused && !audioEl.ended);
+    var isPlaying = Boolean((audioEl && !audioEl.paused && !audioEl.ended) || prayerState.webAudioSource);
 
     if (miniBar) miniBar.classList.toggle('show', active);
     if (stopQuick) stopQuick.style.display = active ? 'inline-flex' : 'none';
@@ -627,6 +688,18 @@ export function getPrayerClientJS(): string {
       updateAthanPlayerChrome();
       renderPrayerGrid(true);
     });
+    audioEl.addEventListener('error', function() {
+      if (prayerState.stage === 'idle' || !prayerState.activePayload) return;
+      if (audioEl.dataset.retriedDirect !== '1' && audioEl.src && audioEl.src.indexOf('data:') !== 0) {
+        audioEl.dataset.retriedDirect = '1';
+        var sep = audioEl.src.indexOf('?') === -1 ? '?' : '&';
+        audioEl.src = audioEl.src + sep + 'r=' + Date.now();
+        audioEl.load();
+        audioEl.play().catch(function() {
+          playAthanViaWebAudioFallback(audioEl.src, prayerState.activePayload);
+        });
+      }
+    });
     audioEl.addEventListener('ended', function() {
       if (prayerState.stage === 'athan' && prayerState.playDua && prayerState.activePayload && prayerState.activePayload.playDua !== false) {
         prayerState.stage = 'dua';
@@ -650,8 +723,61 @@ export function getPrayerClientJS(): string {
     });
   }
 
+  async function playAthanViaWebAudioFallback(audioUrl, payload) {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      if (!prayerState.audioCtx) prayerState.audioCtx = new AC();
+      var ctx = prayerState.audioCtx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      if (ctx.state !== 'running') return false;
+      var res = await fetch(audioUrl);
+      if (!res || !res.ok) return false;
+      var arrBuf = await res.arrayBuffer();
+      var decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+      stopWebAudioFallback();
+      var src = ctx.createBufferSource();
+      var gain = ctx.createGain();
+      gain.gain.value = prayerState.volume;
+      src.buffer = decoded;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      prayerState.webAudioSource = src;
+      prayerState.webAudioGain = gain;
+      prayerState.autoplayBlocked = false;
+      src.onended = function() {
+        if (prayerState.webAudioSource !== src) return;
+        stopWebAudioFallback();
+        if (prayerState.stage === 'athan' && prayerState.playDua && payload && payload.playDua !== false) {
+          prayerState.stage = 'dua';
+          updateMediaSessionForAthan(payload, 'dua');
+          updateAthanPlayerChrome();
+          playAthanViaWebAudioFallback(payload.duaAudioUrl || prayerState.duaAudioUrl, payload);
+          return;
+        }
+        if (payload && payload.prayerKey) {
+          markPrayerFinishedToday(payload.dateStr || getCurrentEatParts().dateStr, payload.prayerKey);
+        }
+        prayerState.stage = 'idle';
+        prayerState.activePayload = null;
+        closeAthanLiveModal();
+        updateAthanPlayerChrome();
+        renderPrayerGrid(true);
+      };
+      src.start(0);
+      updateAthanPlayerChrome();
+      renderPrayerGrid(true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function playAthanWithPayload(payload, showModal) {
     setupGlobalAthanAudioEvents();
+    stopWebAudioFallback();
     var audioEl = document.getElementById('globalAthanAudio');
     if (!audioEl) return;
 
@@ -664,6 +790,8 @@ export function getPrayerClientJS(): string {
       : (payload.audioUrl || (payload.isFajr ? '/api/app/prayer-audio/fajr.mp3' : '/api/app/prayer-audio/standard.mp3'));
 
     audioEl.pause();
+    audioEl.muted = false;
+    audioEl.dataset.retriedDirect = '0';
     audioEl.src = audioUrl;
     audioEl.volume = prayerState.volume;
     audioEl.currentTime = 0;
@@ -675,27 +803,45 @@ export function getPrayerClientJS(): string {
     var p = audioEl.play();
     if (p && typeof p.catch === 'function') {
       p.catch(function() {
-        prayerState.autoplayBlocked = true;
-        openAthanLiveModal();
-        updateAthanPlayerChrome();
-        playSoftPrayerChime();
-        toastSafe('🔊 Guji badhanka cagaaran si aad u maqasho Eedanka!');
+        // Fallback: try decoding & playing real human Adhan MP3 through already-unlocked Web Audio API!
+        playAthanViaWebAudioFallback(audioUrl, payload).then(function(playedViaCtx) {
+          if (playedViaCtx) return;
+          prayerState.autoplayBlocked = true;
+          openAthanLiveModal();
+          updateAthanPlayerChrome();
+          playSoftPrayerChime();
+          toastSafe('🔊 Guji badhanka cagaaran si aad u maqasho Eedanka!');
+        });
       });
     }
   }
 
   function resumeBlockedAthan() {
     unlockAthanAudioEngine();
+    stopWebAudioFallback();
     var audioEl = document.getElementById('globalAthanAudio');
     if (!audioEl) return;
     prayerState.autoplayBlocked = false;
+    audioEl.muted = false;
     audioEl.volume = prayerState.volume;
-    audioEl.play().catch(function() {});
+    audioEl.play().catch(function() {
+      if (prayerState.activePayload) {
+        var fallbackUrl = prayerState.stage === 'dua'
+          ? (prayerState.activePayload.duaAudioUrl || '/api/app/prayer-audio/dua.mp3')
+          : (prayerState.activePayload.audioUrl || '/api/app/prayer-audio/standard.mp3');
+        playAthanViaWebAudioFallback(fallbackUrl, prayerState.activePayload);
+      }
+    });
     updateAthanPlayerChrome();
   }
 
   function togglePlayPauseGlobalAthan() {
     unlockAthanAudioEngine();
+    if (prayerState.webAudioSource) {
+      stopWebAudioFallback();
+      updateAthanPlayerChrome();
+      return;
+    }
     var audioEl = document.getElementById('globalAthanAudio');
     if (!audioEl) return;
     if (audioEl.paused) audioEl.play().catch(function() {});
@@ -704,6 +850,7 @@ export function getPrayerClientJS(): string {
   }
 
   function stopGlobalAthan() {
+    stopWebAudioFallback();
     var audioEl = document.getElementById('globalAthanAudio');
     if (audioEl) {
       audioEl.pause();
@@ -754,19 +901,46 @@ export function getPrayerClientJS(): string {
   async function showLocalWebPrayerNotification(payload) {
     try {
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-      if ('serviceWorker' in navigator) {
-        var reg = await navigator.serviceWorker.getRegistration('/');
-        var worker = (reg && reg.active) || navigator.serviceWorker.controller;
-        if (worker) {
-          worker.postMessage({ type: 'SHOW_LOCAL_PRAYER_NOTIFICATION', payload: payload });
-          return;
-        }
-      }
-      var n = new Notification(payload.title || ('🕌 Waqtiga Salaadda ' + (payload.somaliName || '')), {
-        body: payload.body || 'Allahu Akbar! Waxaa la gaadhay waqtigii salaadda.',
+      var title = payload.title || ('🕌 Waqtiga Salaadda ' + (payload.somaliName || ''));
+      var body = payload.body || 'Allahu Akbar! Waxaa la gaadhay waqtigii salaadda.';
+      var tag = 'cardoso-prayer-' + (payload.prayerKey || 'dhuhr') + (payload.isTest ? ('-test-' + Date.now()) : ('-' + (payload.dateStr || '')));
+      var fullOpts = {
+        body: body,
         icon: '/pwa/icon-192.png',
         badge: '/pwa/icon-192.png',
+        tag: tag,
+        renotify: true,
         requireInteraction: true,
+        silent: false,
+        vibrate: [400, 200, 400, 200, 700],
+        data: payload
+      };
+      var minimalOpts = {
+        body: body,
+        icon: '/pwa/icon-192.png',
+        tag: tag,
+        data: payload
+      };
+
+      if ('serviceWorker' in navigator) {
+        try {
+          var reg = await navigator.serviceWorker.getRegistration('/');
+          if (reg && typeof reg.showNotification === 'function') {
+            try {
+              await reg.showNotification(title, fullOpts);
+              return;
+            } catch {
+              await reg.showNotification(title, minimalOpts);
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      var n = new Notification(title, {
+        body: body,
+        icon: '/pwa/icon-192.png',
+        tag: tag,
         silent: false
       });
       n.onclick = function() {
@@ -782,7 +956,8 @@ export function getPrayerClientJS(): string {
     try {
       var prev = Number(localStorage.getItem(lockKey) || 0);
       var now = Date.now();
-      if (prev && (now - prev) < 120000) return false;
+      // 5-minute lock covers the full 4-minute active Adhan window so each prayer triggers strictly ONCE
+      if (prev && (now - prev) < 300000) return false;
       localStorage.setItem(lockKey, String(now));
       return true;
     } catch {
@@ -988,7 +1163,9 @@ export function getPrayerClientJS(): string {
 
     for (var j = 0; j < prayerState.prayers.length; j++) {
       var p = prayerState.prayers[j];
-      if (p.hour === nowEat.hour && p.minute === nowEat.minute) {
+      var pStartSec = p.hour * 3600 + p.minute * 60;
+      var inActiveWindow = nowSeconds >= pStartSec && nowSeconds < (pStartSec + ATHAN_ACTIVE_WINDOW_SEC);
+      if (inActiveWindow && !isPrayerFinishedToday(nowEat.dateStr, p.key)) {
         var triggerKey = nowEat.dateStr + ':' + p.key;
         if (prayerState.lastLocalTriggeredKey !== triggerKey) {
           prayerState.lastLocalTriggeredKey = triggerKey;
@@ -1096,14 +1273,22 @@ export function getPrayerClientJS(): string {
     try {
       if ('serviceWorker' in navigator && 'PushManager' in window) {
         var reg = await navigator.serviceWorker.getRegistration('/');
+        if (!reg && prayerState.enabled) {
+          reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() { return null; });
+        }
         var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
         if (sub && sub.endpoint) {
+          var keyMatches = pushSubscriptionMatchesVapid(sub, prayerState.vapidPublicKey);
           prayerState.pushSubscribed = true;
           prayerState.pushEndpoint = sub.endpoint;
           if (!prayerState.enabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
             prayerState.enabled = true;
             savePrayerPrefs();
           }
+          // Always re-sync existing subscription with server (and force resubscribe if VAPID key rotated on Render!)
+          registerWebPushSubscription(!keyMatches).catch(function() {});
+        } else if (prayerState.enabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          registerWebPushSubscription(false).catch(function() {});
         }
       }
     } catch {}
@@ -1113,7 +1298,20 @@ export function getPrayerClientJS(): string {
     if (prayerState.enabled) {
       connectPrayerSse();
       syncAndroidNativeAlarms();
+      evaluateLocalPrayerClockTick();
     }
+
+    // Re-check live prayer window & reconnect SSE immediately whenever tab returns from sleep/background
+    var onResumeActive = function() {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      evaluateLocalPrayerClockTick();
+      if (prayerState.enabled && !prayerState.sse) {
+        connectPrayerSse();
+      }
+    };
+    document.addEventListener('visibilitychange', onResumeActive);
+    window.addEventListener('focus', onResumeActive);
+    window.addEventListener('online', onResumeActive);
 
     try {
       var params = new URLSearchParams(location.search || '');

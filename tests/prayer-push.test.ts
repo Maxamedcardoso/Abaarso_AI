@@ -179,6 +179,42 @@ async function runPrayerPushTests(): Promise<void> {
   const dispatch2 = await pushService2.checkAndDispatchDuePrayers(novDhuhrDate);
   assert(dispatch2.pushAttempted === 0 && dispatch2.sseBroadcasted === false, 'Duplicate dispatch in same prayer minute must be prevented');
 
+  // 3-minute grace window (+2 min = 11:53 EAT / 08:53 UTC): already-notified device must NOT double-send,
+  // while a newly registered/recovered device within the grace window still gets notified once.
+  const novDhuhrGraceDate = new Date('2026-11-30T08:53:00.000Z');
+  const dispatchGraceExisting = await pushService2.checkAndDispatchDuePrayers(novDhuhrGraceDate);
+  assert(
+    dispatchGraceExisting.duePrayer?.key === 'dhuhr' &&
+      dispatchGraceExisting.pushAttempted === 0 &&
+      dispatchGraceExisting.sseBroadcasted === false,
+    'Grace window must keep already-notified subscriber deduplicated'
+  );
+
+  const lateSubEndpoint = 'https://fcm.googleapis.com/fcm/send/cardoso-device-grace-002';
+  pushService2.upsertSubscription({
+    endpoint: lateSubEndpoint,
+    keys: { p256dh: clientPubB64, auth: clientAuthB64 },
+    enabledPrayers: ['dhuhr'],
+    playDua: true,
+    soundEnabled: true,
+    sessionId: 'sess_grace_2',
+  });
+  const dispatchGraceLate = await pushService2.checkAndDispatchDuePrayers(novDhuhrGraceDate);
+  assert(
+    dispatchGraceLate.duePrayer?.key === 'dhuhr' &&
+      dispatchGraceLate.pushAttempted === 1 &&
+      dispatchGraceLate.pushDelivered === 1,
+    'Device inside 3-minute grace window after Render restart/cold-start must still receive prayer push'
+  );
+  const dispatchGraceLateDup = await pushService2.checkAndDispatchDuePrayers(novDhuhrGraceDate);
+  assert(dispatchGraceLateDup.pushAttempted === 0, 'Grace-window subscriber must not receive duplicate push');
+  pushService2.removeSubscription(lateSubEndpoint);
+
+  // Outside grace window (+3 min = 11:54 EAT / 08:54 UTC): no prayer should be due
+  const novDhuhrPastGrace = new Date('2026-11-30T08:54:00.000Z');
+  const dispatchPastGrace = await pushService2.checkAndDispatchDuePrayers(novDhuhrPastGrace);
+  assert(dispatchPastGrace.duePrayer === null && dispatchPastGrace.pushAttempted === 0, 'Prayer outside 3-minute grace window must not dispatch');
+
   // Asr (15:08 EAT = 12:08 UTC) is NOT in enabledPrayers ['dhuhr', 'maghrib'], so pushAttempted must be 0
   const novAsrDate = new Date('2026-11-30T12:08:00.000Z');
   const dispatchAsr = await pushService2.checkAndDispatchDuePrayers(novAsrDate);
@@ -270,11 +306,26 @@ async function runPrayerPushTests(): Promise<void> {
       clientJsRes.text.includes('/api/app/prayer-events') &&
       clientJsRes.text.includes('isPrayerCurrentlyLive') &&
       clientJsRes.text.includes('markPrayerFinishedToday') &&
-      clientJsRes.text.includes('openIosInstallSheet'),
-      '/pwa/prayer-client.js should expose prayer notification, live-window Eedan guard, iPhone install sheet & SSE engine'
+      clientJsRes.text.includes('openIosInstallSheet') &&
+      clientJsRes.text.includes('SILENT_WAV_DATA_URI') &&
+      clientJsRes.text.includes('playAthanViaWebAudioFallback') &&
+      clientJsRes.text.includes('pushSubscriptionMatchesVapid') &&
+      clientJsRes.text.includes('inActiveWindow') &&
+      clientJsRes.text.includes('visibilitychange'),
+      '/pwa/prayer-client.js should expose prayer notification, audio unlock/WebAudio fallback, VAPID resync, active-window trigger, iPhone install sheet & SSE engine'
     );
     new vm.Script(clientJsRes.text, { filename: 'prayer-client.js' });
     console.log('  ✅ PASS: /pwa/prayer-client.js serves syntactically valid cached Adhan & iPhone install engine');
+
+    // Service Worker safeShowPrayerNotification + cache contract verification
+    const swRes = await invokeServer('GET', '/sw.js');
+    assert(swRes.status === 200, `/sw.js should return 200, got ${swRes.status}`);
+    assert(
+      swRes.text.includes('safeShowPrayerNotification') && swRes.text.includes('cardoso-ai-pwa-v8'),
+      '/sw.js should expose safeShowPrayerNotification fallback and preserve cardoso-ai-pwa-v8 cache key'
+    );
+    new vm.Script(swRes.text, { filename: 'sw.js' });
+    console.log('  ✅ PASS: /sw.js serves syntactically valid service worker with notification fallback');
 
     // Verify /app prayer UI shows Somaliland, iPhone install buttons & hides removed test/manual buttons
     const appHtmlRes = await invokeServer('GET', '/app');
