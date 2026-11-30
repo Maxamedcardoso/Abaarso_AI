@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     private static final String APP_HOST = "abaarso-ai.onrender.com";
     private static final int FILE_CHOOSER_REQ_CODE = 1001;
     private static final int MEDIA_PERM_REQ_CODE = 1002;
+    private static final int NOTIF_PERM_REQ_CODE = 1003;
     private static final long LOAD_TIMEOUT_MS = 22000L;
 
     private WebView webView;
@@ -571,7 +572,69 @@ public class MainActivity extends Activity {
         webView.evaluateJavascript(js, null);
     }
 
+    private void requestPostNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIF_PERM_REQ_CODE);
+            }
+        }
+    }
+
     private class CardosoAndroidBridge {
+        @JavascriptInterface
+        public boolean isNativeAthanSupported() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void syncPrayerAlarms(final String scheduleJson) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    requestPostNotificationPermissionIfNeeded();
+                    PrayerAlarmReceiver.scheduleAllFromJson(getApplicationContext(), scheduleJson);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelPrayerAlarms() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    PrayerAlarmReceiver.cancelAll(getApplicationContext(), true);
+                    stopNativeAthan();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void playTestNativeAthan(final String prayerKey, final int delaySeconds) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    requestPostNotificationPermissionIfNeeded();
+                    PrayerAlarmReceiver.precacheAudioFilesAsync(getApplicationContext(), "https://" + APP_HOST);
+                    PrayerAlarmReceiver.scheduleTestAthan(getApplicationContext(), prayerKey, delaySeconds);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopNativeAthan() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent stopIntent = new Intent(getApplicationContext(), AthanPlaybackService.class);
+                        stopIntent.setAction(AthanPlaybackService.ACTION_STOP);
+                        startService(stopIntent);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
         @JavascriptInterface
         public void saveBase64File(final String dataUrl, final String filename, final String mimeType) {
             runOnUiThread(new Runnable() {

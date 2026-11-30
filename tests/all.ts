@@ -17,6 +17,7 @@ const testFiles = [
   'tests/error-log.test.ts',
   'tests/status-engine.test.ts',
   'tests/pwa-app.test.ts',
+  'tests/prayer-push.test.ts',
   'tests/views-hub.test.ts',
   'tests/podcast.test.ts',
   'tests/voice-groups.test.ts',

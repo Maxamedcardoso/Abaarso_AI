@@ -117,13 +117,20 @@ async function main() {
 
   // 3. Compile Java sources (targeting Java 8 bytecode for Android 5.0+ compatibility)
   const rJavaPath = path.join(genSrcDir, 'com', 'cardoso', 'ai', 'R.java');
-  const mainJavaPath = path.join(SRC_DIR, 'com', 'cardoso', 'ai', 'MainActivity.java');
+  const javaSources = [rJavaPath];
+  const collectJava = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) collectJava(full);
+      else if (ent.name.endsWith('.java')) javaSources.push(full);
+    }
+  };
+  collectJava(SRC_DIR);
   runTool(isWin ? 'javac.exe' : 'javac', [
     '--release', '8',
     '-classpath', androidJar,
     '-d', classesDir,
-    rJavaPath,
-    mainJavaPath,
+    ...javaSources,
   ]);
 
   // 4. Convert .class files -> classes.dex using d8

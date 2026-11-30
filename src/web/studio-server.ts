@@ -19,7 +19,8 @@ import {
   VoiceReplyService,
 } from '../services/voice-reply.service.js';
 import { MediaUrlDownloaderService } from '../services/media-url-downloader.service.js';
-import { PrayerTimesService } from '../services/prayer-times.service.js';
+import { PrayerKey, PrayerTimesService } from '../services/prayer-times.service.js';
+import { ALL_PRAYER_KEYS, PrayerPushPayload, PrayerPushService } from '../services/prayer-push.service.js';
 import { ViewsHubError, ViewsHubService } from '../services/views-hub.service.js';
 import { AppConfig } from '../config/env.js';
 import { BotCategory, PlanTier } from '../tenants/plan-catalog.js';
@@ -33,6 +34,7 @@ import {
   getServiceWorkerJS,
   renderOfflineHTML,
 } from './pwa-assets.js';
+import { getPrayerClientJS } from './prayer-client.js';
 import { renderJoinHTML } from './views/join-page.js';
 import { renderClientPortalHTML } from './views/client-page.js';
 import { renderAdminDashboardHTML } from './views/admin-page.js';
@@ -213,6 +215,17 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   // ─── 1. Public Health, Installable PWA App, Views Hub & Self-Signup ────────
   const prayerTimesService = new PrayerTimesService();
+  const prayerPushService = new PrayerPushService({
+    getDatabase: () => getOwnerRefs().memory.getDatabase(),
+    prayerTimesService,
+    onDataChanged: () => tenantManager?.markTenantDirty('owner', ['db'], false),
+  });
+  try {
+    prayerPushService.initialize();
+    prayerPushService.startScheduler(20_000);
+  } catch (err: any) {
+    console.warn('[PrayerPush] Deferred initialization:', err?.message || err);
+  }
   const viewsHub = new ViewsHubService(
     () => getOwnerRefs().memory.getDatabase(),
     config.security.adminPhoneNumbers[0] || ''
@@ -452,6 +465,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     res.send(renderOfflineHTML());
   });
 
+  app.get('/pwa/prayer-client.js', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(getPrayerClientJS());
+  });
+
   // Direct Android APK download (signed 77KB native WebView wrapper for users who prefer an installable .apk)
   const apkFilePath = path.resolve(process.cwd(), 'assets', 'apk', 'CARDOSO-AI.apk');
   app.get(['/download/cardoso-ai.apk', '/apk'], (_req: Request, res: Response) => {
@@ -600,6 +619,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
           voiceTts: true,
           visionUpload: true,
           prayerTimes: true,
+          prayerPushNotifications: true,
           pwaInstallable: true,
           liveVideoCall: true,
         },
@@ -610,22 +630,40 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   });
 
   app.get('/api/app/prayer-times', (_req: Request, res: Response) => {
-    const eat = prayerTimesService.getEATDate();
+    const nowMs = Date.now();
+    const eat = prayerTimesService.getEATDate(new Date(nowMs));
     const schedule = prayerTimesService.getTodaySchedule(eat);
-    const nowMinutes = eat.getHours() * 60 + eat.getMinutes();
-    let nextPrayer = schedule.prayers.find((p) => p.hour * 60 + p.minute > nowMinutes);
-    if (!nextPrayer) nextPrayer = schedule.prayers[0];
+    const nowSeconds = eat.getHours() * 3600 + eat.getMinutes() * 60 + eat.getSeconds();
+    let nextPrayer = schedule.prayers.find((p) => p.hour * 3600 + p.minute * 60 > nowSeconds);
+    let nextPrayerSecondsRemaining = 0;
+    if (nextPrayer) {
+      nextPrayerSecondsRemaining = nextPrayer.hour * 3600 + nextPrayer.minute * 60 - nowSeconds;
+    } else {
+      nextPrayer = schedule.prayers[0];
+      nextPrayerSecondsRemaining = 24 * 3600 - nowSeconds + nextPrayer.hour * 3600 + nextPrayer.minute * 60;
+    }
 
     res.json({
       status: 'ok',
       dateStr: schedule.dateStr,
+      serverNowMs: nowMs,
       currentTimeEAT: prayerTimesService.formatTime(eat.getHours(), eat.getMinutes()),
       nextPrayerKey: nextPrayer?.key || 'fajr',
+      nextPrayerSecondsRemaining,
+      duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
+      duaText: prayerTimesService.getDuaAfterAthanText(),
       prayers: schedule.prayers.map((p) => ({
         key: p.key,
         somaliName: p.somaliName,
         arabicName: p.arabicName,
+        hour: p.hour,
+        minute: p.minute,
+        isFajr: Boolean(p.isFajr || p.key === 'fajr'),
         timeStr: prayerTimesService.formatTime(p.hour, p.minute),
+        audioUrl: (p.isFajr || p.key === 'fajr') ? '/api/app/prayer-audio/fajr.mp3' : '/api/app/prayer-audio/standard.mp3',
+        ayahArabic: p.quranAyahArabic,
+        ayahSomali: p.quranAyahSomali,
+        ayahRef: p.quranSurahRef,
       })),
       featuredAyah: nextPrayer
         ? {
@@ -635,6 +673,251 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
           ref: nextPrayer.quranSurahRef,
         }
         : null,
+    });
+  });
+
+  // Real Human Adhan & Sunnah Du'a MP3 streaming (HTTP Range / 206 Partial Content supported for iOS/Android/Desktop)
+  app.get('/api/app/prayer-audio/:kind', async (req: Request, res: Response) => {
+    try {
+      const rawKind = String(req.params.kind || 'standard').toLowerCase().replace(/\.mp3$/i, '');
+      const kind: 'standard' | 'fajr' | 'dua' =
+        rawKind === 'fajr' ? 'fajr' : rawKind === 'dua' ? 'dua' : 'standard';
+
+      const asset = await prayerTimesService.getWebAudioAsset(kind);
+      if (!asset) {
+        res.status(404).json({ status: 'error', message: 'Codka Eedanka lama helin' });
+        return;
+      }
+
+      res.setHeader('Content-Type', asset.mimeType || 'audio/mpeg');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      res.setHeader('Content-Disposition', `inline; filename="${asset.fileName}"`);
+
+      if (asset.filePath && fs.existsSync(asset.filePath)) {
+        const stat = fs.statSync(asset.filePath);
+        const total = stat.size;
+        const rangeHeader = String(req.headers.range || '').trim();
+        if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+          const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
+          const start = Math.max(0, parseInt(startStr, 10) || 0);
+          const end = endStr ? Math.min(total - 1, parseInt(endStr, 10)) : total - 1;
+          if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
+            res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+            return;
+          }
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(end - start + 1));
+          fs.createReadStream(asset.filePath, { start, end }).pipe(res);
+          return;
+        }
+        res.setHeader('Content-Length', String(total));
+        fs.createReadStream(asset.filePath).pipe(res);
+        return;
+      }
+
+      if (asset.buffer) {
+        const total = asset.buffer.length;
+        const rangeHeader = String(req.headers.range || '').trim();
+        if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+          const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
+          const start = Math.max(0, parseInt(startStr, 10) || 0);
+          const end = endStr ? Math.min(total - 1, parseInt(endStr, 10)) : total - 1;
+          if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
+            res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+            return;
+          }
+          const slice = asset.buffer.subarray(start, end + 1);
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(slice.length));
+          res.end(slice);
+          return;
+        }
+        res.setHeader('Content-Length', String(total));
+        res.end(asset.buffer);
+        return;
+      }
+
+      res.status(404).json({ status: 'error', message: 'Codka Eedanka lama helin' });
+    } catch (err: any) {
+      res.status(500).json({ status: 'error', message: err?.message || 'Khalad ayaa ka dhacay codka Eedanka' });
+    }
+  });
+
+  // Web Push (RFC 8291/8292) Prayer Notification Subscription & Live SSE Endpoints
+  app.get('/api/app/prayer-push/config', (_req: Request, res: Response) => {
+    try {
+      const stats = prayerPushService.getStats();
+      res.json({
+        status: 'ok',
+        supported: true,
+        vapidPublicKey: stats.vapidPublicKey,
+        subscriberCount: stats.subscriberCount,
+        sseClientsCount: stats.sseClientsCount,
+        nextPrayer: stats.nextPrayer,
+      });
+    } catch (err: any) {
+      res.status(500).json({ status: 'error', message: err?.message || 'Push config unavailable' });
+    }
+  });
+
+  app.post('/api/app/prayer-push/subscribe', (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      const sub = body.subscription || body;
+      const endpoint = String(sub?.endpoint || '').trim();
+      const p256dh = String(sub?.keys?.p256dh || '').trim();
+      const auth = String(sub?.keys?.auth || '').trim();
+
+      const saved = prayerPushService.upsertSubscription({
+        endpoint,
+        keys: { p256dh, auth },
+        enabledPrayers: Array.isArray(body.enabledPrayers) ? body.enabledPrayers : undefined,
+        playDua: body.playDua !== undefined ? Boolean(body.playDua) : true,
+        soundEnabled: body.soundEnabled !== undefined ? Boolean(body.soundEnabled) : true,
+        city: typeof body.city === 'string' ? body.city : undefined,
+        tzOffsetMinutes: typeof body.tzOffsetMinutes === 'number' ? body.tzOffsetMinutes : 180,
+        sessionId: typeof body.sessionId === 'string' ? body.sessionId : undefined,
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
+      });
+
+      res.status(201).json({
+        status: 'ok',
+        message: '✅ Ogeysiiska & Eedanka Salaadaha waa la shiday!',
+        subscriberCount: prayerPushService.getSubscriberCount(),
+        preferences: {
+          enabledPrayers: saved.enabledPrayers,
+          playDua: saved.playDua,
+          soundEnabled: saved.soundEnabled,
+          city: saved.city,
+        },
+      });
+    } catch (err: any) {
+      res.status(400).json({ status: 'error', message: err?.message || 'Isdiiwaangelinta Web Push way fashilantay' });
+    }
+  });
+
+  app.post('/api/app/prayer-push/unsubscribe', (req: Request, res: Response) => {
+    try {
+      const endpoint = String(req.body?.endpoint || req.body?.subscription?.endpoint || '').trim();
+      const removed = prayerPushService.removeSubscription(endpoint);
+      res.json({
+        status: 'ok',
+        removed,
+        subscriberCount: prayerPushService.getSubscriberCount(),
+      });
+    } catch (err: any) {
+      res.status(400).json({ status: 'error', message: err?.message || 'Unsubscribe failed' });
+    }
+  });
+
+  app.post('/api/app/prayer-push/test', async (req: Request, res: Response) => {
+    try {
+      const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : undefined;
+      const sessionId = typeof req.body?.sessionId === 'string'
+        ? req.body.sessionId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+        : undefined;
+      const rawKey = String(req.body?.prayerKey || 'dhuhr').toLowerCase() as PrayerKey;
+      const prayerKey: PrayerKey = ALL_PRAYER_KEYS.includes(rawKey) ? rawKey : 'dhuhr';
+      const playDua = req.body?.playDua !== false;
+      const delaySeconds = Math.max(0, Math.min(15, Math.round(Number(req.body?.delaySeconds || 0))));
+
+      if (delaySeconds > 0) {
+        const timer = setTimeout(() => {
+          prayerPushService
+            .sendTestPrayerNotification({ endpoint, sessionId, prayerKey, playDua })
+            .catch(() => {});
+        }, delaySeconds * 1000);
+        if (typeof timer.unref === 'function') timer.unref();
+
+        res.json({
+          status: 'ok',
+          scheduled: true,
+          delaySeconds,
+          prayerKey,
+          message: `🔔 Tijaabada Eedanka waxay soo dhici doontaa ${delaySeconds} ilbiriqsi kaddib — hadda waad ka bixi kartaa bogga si aad u tijaabiso!`,
+        });
+        return;
+      }
+
+      const result = await prayerPushService.sendTestPrayerNotification({
+        endpoint,
+        sessionId,
+        prayerKey,
+        playDua,
+      });
+
+      res.json({
+        status: 'ok',
+        scheduled: false,
+        pushSent: result.pushSent,
+        pushStatusCode: result.pushResult?.statusCode || 0,
+        pushError: result.pushResult?.error,
+        sseEmitted: result.sseEmitted,
+        payload: result.payload,
+      });
+    } catch (err: any) {
+      res.status(500).json({ status: 'error', message: err?.message || 'Test notification failed' });
+    }
+  });
+
+  // Real-time Server-Sent Events (SSE) stream so background/minimized web tabs play full Adhan instantly
+  app.get('/api/app/prayer-events', (req: Request, res: Response) => {
+    const clientSessionId = String(req.query.sessionId || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64);
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    const sendEvent = (eventName: string, data: unknown) => {
+      try {
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        // client closed
+      }
+    };
+
+    const removeListener = prayerPushService.addSseListener((payload: PrayerPushPayload, targetSessionId?: string) => {
+      if (targetSessionId && clientSessionId && targetSessionId !== clientSessionId) {
+        return;
+      }
+      if (targetSessionId && !clientSessionId) {
+        return;
+      }
+      sendEvent('prayer', payload);
+    });
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        // ignore
+      }
+    }, 25_000);
+    if (typeof heartbeat.unref === 'function') heartbeat.unref();
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      removeListener();
+    };
+
+    req.on('close', cleanup);
+    req.on('aborted', cleanup);
+
+    const stats = prayerPushService.getStats();
+    sendEvent('connected', {
+      status: 'ok',
+      serverNowMs: Date.now(),
+      nextPrayer: stats.nextPrayer,
     });
   });
 
@@ -2466,6 +2749,11 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     config: liveCallCfg,
   });
   (httpServer as any).__livePeerWsHandle = livePeerWsHandle;
+  (httpServer as any).__prayerPushService = prayerPushService;
+
+  httpServer.on('close', () => {
+    prayerPushService.stopScheduler();
+  });
 
   return httpServer;
 }

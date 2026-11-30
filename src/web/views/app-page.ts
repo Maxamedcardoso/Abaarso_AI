@@ -1321,6 +1321,11 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
         </div>
 
         <div class="topbar-actions">
+          <button class="icon-btn" type="button" id="prayerAlertTopBtn" onclick="openPrayerAthanPanel()" title="Ogeysiiska &amp; Codka Eedanka Salaadda">
+            <svg class="ico-svg ico-sm" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span class="voice-label-text" id="prayerAlertTopLabel">Eedan: Off</span>
+          </button>
+
           <button class="icon-btn" type="button" id="autoVoiceToggleBtn" onclick="toggleAutoVoice()" title="Jawaab kasta cod ha la socdo">
             <svg class="ico-svg ico-sm" id="autoVoiceIcon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
             <span class="voice-label-text" id="autoVoiceLabel">Cod: Off</span>
@@ -1553,8 +1558,68 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
               </button>
             </div>
 
-            <!-- Sub-tab 1: Prayer Times -->
+            <!-- Sub-tab 1: Prayer Times & Live Adhan Web Notifications -->
             <div class="tool-panel active" id="tool-panel-prayer">
+              <!-- Master Web Notification + Adhan Sound Control Card -->
+              <div class="card" style="border-color:rgba(16,185,129,0.34);">
+                <h3>
+                  <span class="card-title-grp">
+                    <svg class="ico-svg" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                    <span>Ogeysiiska &amp; Eedanka Tooska ah (Web Notification + Cod)</span>
+                  </span>
+                  <span class="athan-status-pill off" id="athanNotifStatusBadge">Waa Dansan Yahay</span>
+                </h3>
+                <p class="sub">
+                  Marka la gaadho waqtiga salaadaha, Web Notification + Codka Eedanka dhabta ah (Sheikh Nasser Al-Qatami &amp; Mishary Alafasy) ayaa kuu soo dhacaya xitaa haddii aad web-ka banaankiisa joogto!
+                </p>
+
+                <div style="display:flex;gap:0.55rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
+                  <button class="btn btn-emerald" type="button" id="athanEnableBtn" onclick="togglePrayerNotifications()" style="flex:1;min-width:210px;">
+                    🔔 Daar Eedanka &amp; Web Notification
+                  </button>
+                  <button class="btn btn-primary btn-sm" type="button" id="athanTestDelayBtn" onclick="triggerDelayedAthanTest(5)" title="5 ilbiriqsi kadib waxaa soo dhacaya Notification + Eedan si aad uga baxdo bogga oo u tijaabiso">
+                    🔔 Tijaabi (5s Kadib)
+                  </button>
+                </div>
+
+                <div style="font-size:0.74rem;font-weight:700;color:var(--muted);margin-bottom:0.2rem;">Dooro Salaadaha Eedanku Kuu Soo Dhacayo:</div>
+                <div class="prayer-toggle-row" id="prayerToggleChips">
+                  <button type="button" class="prayer-toggle-chip active" data-prayer-toggle="fajr" onclick="toggleSinglePrayerPref('fajr')">✓ Subax</button>
+                  <button type="button" class="prayer-toggle-chip active" data-prayer-toggle="dhuhr" onclick="toggleSinglePrayerPref('dhuhr')">✓ Duhur</button>
+                  <button type="button" class="prayer-toggle-chip active" data-prayer-toggle="asr" onclick="toggleSinglePrayerPref('asr')">✓ Casar</button>
+                  <button type="button" class="prayer-toggle-chip active" data-prayer-toggle="maghrib" onclick="toggleSinglePrayerPref('maghrib')">✓ Maqrib</button>
+                  <button type="button" class="prayer-toggle-chip active" data-prayer-toggle="isha" onclick="toggleSinglePrayerPref('isha')">✓ Cishe</button>
+                </div>
+
+                <div class="athan-opts-row">
+                  <label class="athan-switch-label">
+                    <input type="checkbox" id="athanPlayDuaChk" checked onchange="updatePrayerAudioPrefs()" />
+                    <span>🤲 Ducada Eedanka Kaddib (Auto-play)</span>
+                  </label>
+                  <div class="athan-vol-wrap">
+                    <span>🔊 Codka:</span>
+                    <input type="range" id="athanVolumeSlider" min="10" max="100" value="100" oninput="updatePrayerAudioPrefs()" />
+                    <span id="athanVolLabel">100%</span>
+                  </div>
+                </div>
+
+                <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+                  <button class="btn btn-ghost btn-sm" type="button" onclick="playAthanAudioByKind('standard')">🔊 Dhageyso Eedanka</button>
+                  <button class="btn btn-ghost btn-sm" type="button" onclick="playAthanAudioByKind('fajr')">🌅 Eedanka Subaxda</button>
+                  <button class="btn btn-ghost btn-sm" type="button" onclick="playAthanAudioByKind('dua')">🤲 Ducada Eedanka</button>
+                  <button class="btn btn-danger btn-sm" type="button" id="athanStopQuickBtn" style="display:none;" onclick="stopGlobalAthan()">⏹ Jooji</button>
+                </div>
+
+                <div class="athan-note-box" id="athanHelpNote">
+                  <strong>💡 Sida uu ugu shaqeeyo banaanka Web-ka:</strong><br/>
+                  • <b>Tab furan (Background / App kale):</b> Markay salaaddu gasho, Eedanka oo cod buuxa leh ayaa si toos ah u dhawaaqaya + Web Notification.<br/>
+                  • <b>Haddii Browser-ku xidhan yahay (Web Push):</b> Ogeysiiska Salaadda + codka ogeysiiska ayaa shaashadda soo dhacaya — hal taabasho ayuu Eedanka oo buuxa isla markiiba u shidaa.<br/>
+                  • <b>Android APK:</b> Ku soo deji <a href="/download/cardoso-ai.apk" style="color:var(--primary);font-weight:700;" download="CARDOSO-AI.apk">CARDOSO-AI.apk</a> si Eedanka oo buuxa u dhawaaqo xitaa telefoonka oo xidhan!
+                  <div style="margin-top:0.35rem;font-size:0.72rem;color:var(--muted);" id="athanSubCountLabel">Web Push Subscribers: --</div>
+                </div>
+              </div>
+
+              <!-- Daily Prayer Timetable Card -->
               <div class="card">
                 <h3>
                   <span class="card-title-grp">
@@ -1563,7 +1628,16 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
                   </span>
                   <span style="font-size:0.75rem;color:var(--primary);font-weight:700;" id="prayerDateLabel">--</span>
                 </h3>
-                <p class="sub">Jadwalka 5-ta salaadood iyo Aayad Quraan ah oo maalinle ah.</p>
+                <p class="sub">Jadwalka 5-ta salaadood iyo Aayad Quraan ah oo maalinle ah. Guji <b>▶</b> si aad u dhageysato Eedanka salaad kasta.</p>
+
+                <div class="prayer-countdown-banner" id="prayerCountdownBar" style="display:none;">
+                  <div class="prayer-cd-left">
+                    <span class="prayer-cd-label">Salaadda Xigta</span>
+                    <span class="prayer-cd-name" id="prayerNextTitle">--</span>
+                  </div>
+                  <div class="prayer-cd-clock" id="prayerCountdownClock">--:--:--</div>
+                </div>
+
                 <div class="prayer-grid" id="prayerGrid">
                   <div class="prayer-box"><div class="p-name">Waa la soo rarayaa...</div></div>
                 </div>
@@ -1858,7 +1932,7 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
         3. Dooro <b>Add to Home Screen</b> kadibna guji <b>Add</b>.
       </div>
       <div class="install-step">
-        <strong>Android (APK Toos ah — 77 KB)</strong>
+        <strong>Android (APK Toos ah — 81 KB)</strong>
         Guji hoos si aad toos u soo dejiso faylka Android App-ka (<b>CARDOSO-AI.apk</b>), kadibna ku dhufo <b>Install</b>:<br/>
         <a href="/download/cardoso-ai.apk" class="btn btn-emerald btn-sm" style="margin-top:0.5rem;" download="CARDOSO-AI.apk">Soo Deji CARDOSO-AI.apk</a>
       </div>
@@ -1872,6 +1946,69 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
         Guji calaamadda <b>Install</b> ee dhinaca midig ee address bar-ka.
       </div>
       <button class="btn btn-primary" type="button" style="width:100%;" onclick="document.getElementById('pwaInstallHelpModal').classList.remove('open')">Waan Fahmay</button>
+    </div>
+  </div>
+
+  <!-- Persistent Global Adhan Audio Element -->
+  <audio id="globalAthanAudio" preload="auto" playsinline style="display:none;"></audio>
+
+  <!-- Floating Mini Adhan Now-Playing Bar (visible across all tabs) -->
+  <div id="athanMiniBar" class="athan-mini-bar">
+    <div style="display:flex;align-items:center;gap:0.65rem;min-width:0;cursor:pointer;" onclick="openAthanLiveModal()">
+      <div class="athan-eq-bars" id="athanMiniEq"><span></span><span></span><span></span><span></span></div>
+      <div style="min-width:0;">
+        <div style="font-size:0.84rem;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="athanMiniTitle">🕌 Eedanka Salaadda</div>
+        <div style="font-size:0.72rem;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="athanMiniSub">Waa la daarayaa...</div>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:0.38rem;flex-shrink:0;">
+      <button class="btn btn-emerald btn-sm" type="button" id="athanMiniPlayPauseBtn" onclick="togglePlayPauseGlobalAthan()">⏸</button>
+      <button class="btn btn-danger btn-sm" type="button" onclick="stopGlobalAthan()">⏹</button>
+    </div>
+  </div>
+
+  <!-- Full Live Adhan Player & Sunnah Du'a Overlay Modal -->
+  <div id="athanLiveModal" class="modal-backdrop" onclick="if(event.target===this)closeAthanLiveModal()">
+    <div class="modal-box athan-modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.6rem;margin-bottom:0.85rem;">
+        <div>
+          <div style="font-size:0.72rem;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#34d399;" id="athanModalBadge">🕌 WAQTIGA SALAADDA</div>
+          <h3 style="font-size:1.18rem;font-weight:800;margin-top:0.15rem;color:#fff;" id="athanModalTitle">Salaadda Duhur (الظهر)</h3>
+          <div style="font-size:0.8rem;color:#94a3b8;margin-top:0.12rem;" id="athanModalSub">Allahu Akbar — Sheikh Nasser Al-Qatami / Mishary Alafasy</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" type="button" onclick="closeAthanLiveModal()" title="Yaree (Codku wuu sii soconayaa)">✕</button>
+      </div>
+
+      <button type="button" id="athanAutoplayUnlockBtn" class="athan-unlock-cta" onclick="resumeBlockedAthan()">
+        🔊 GUJI HALKAN SI AAD U MAQASHO EEDANKA
+      </button>
+
+      <div class="athan-progress-track">
+        <div class="athan-progress-fill" id="athanModalProgress"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:0.73rem;color:#94a3b8;margin-bottom:0.9rem;">
+        <span id="athanModalElapsed">00:00</span>
+        <span id="athanModalStage">Eedanka Codka ah</span>
+        <span id="athanModalDuration">--:--</span>
+      </div>
+
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+        <button class="btn btn-emerald" type="button" style="flex:1;" id="athanModalPlayPauseBtn" onclick="togglePlayPauseGlobalAthan()">⏸ Hakii</button>
+        <button class="btn btn-primary btn-sm" type="button" onclick="playAthanAudioByKind('dua')">🤲 Ducada</button>
+        <button class="btn btn-danger btn-sm" type="button" onclick="stopGlobalAthan()">⏹ Jooji</button>
+      </div>
+
+      <div id="athanModalAyahBox" style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.28);border-radius:13px;padding:0.85rem;margin-bottom:0.75rem;display:none;">
+        <div id="athanModalAyahAr" style="font-size:1rem;text-align:right;direction:rtl;color:#f8fafc;margin-bottom:0.4rem;"></div>
+        <div id="athanModalAyahSo" style="font-size:0.8rem;color:#cbd5e1;line-height:1.5;"></div>
+        <div id="athanModalAyahRef" style="font-size:0.72rem;color:#34d399;font-weight:700;margin-top:0.3rem;"></div>
+      </div>
+
+      <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:13px;padding:0.8rem;font-size:0.78rem;line-height:1.55;color:#cbd5e1;">
+        <strong style="color:#67e8f9;display:block;margin-bottom:0.3rem;">🤲 Ducada Eedanka Kaddib (Saxiixul Bukhaari: 614)</strong>
+        <div style="direction:rtl;text-align:right;font-size:0.92rem;color:#f8fafc;margin-bottom:0.35rem;">«اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ»</div>
+        <div>"Ilaahayow, Rabbiga baaqan qumman iyo salaaddan taagan, sii Nebi Muxammad (SCW) darajada sare iyo fadliga, una soo bixi booska ammaananka badan ee aad u yaboohday."</div>
+      </div>
     </div>
   </div>
 
@@ -2689,33 +2826,12 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
       } catch {}
     }
 
-    let prayersLoaded = false;
-    async function loadPrayerTimes() {
-      if (prayersLoaded) return;
-      try {
-        const res = await fetch('/api/app/prayer-times');
-        const data = await res.json();
-        if (!data || data.status !== 'ok') return;
-        prayersLoaded = true;
-        document.getElementById('prayerDateLabel').textContent = data.dateStr + ' (' + (data.currentTimeEAT || '') + ' EAT)';
-        const grid = document.getElementById('prayerGrid');
-        grid.innerHTML = '';
-        (data.prayers || []).forEach(function(p) {
-          const box = document.createElement('div');
-          box.className = 'prayer-box' + (p.key === data.nextPrayerKey ? ' next' : '');
-          box.innerHTML =
-            '<div class="p-name">' + escapeHtml(p.somaliName) + (p.key === data.nextPrayerKey ? ' · Next' : '') + '</div>' +
-            '<div class="p-ar">' + escapeHtml(p.arabicName) + '</div>' +
-            '<div class="p-time">' + escapeHtml(p.timeStr) + '</div>';
-          grid.appendChild(box);
-        });
-        if (data.featuredAyah) {
-          document.getElementById('prayerAyahBox').style.display = 'block';
-          document.getElementById('prayerAyahAr').textContent = data.featuredAyah.arabic || '';
-          document.getElementById('prayerAyahSo').textContent = data.featuredAyah.somali || '';
-          document.getElementById('prayerAyahRef').textContent = data.featuredAyah.ref || '';
-        }
-      } catch {}
+    function loadPrayerTimes(force) {
+      if (typeof window.__cardosoLoadPrayerTimes === 'function') return window.__cardosoLoadPrayerTimes(force);
+    }
+    function openPrayerAthanPanel() {
+      switchAppTab('tools');
+      switchToolSubTab('prayer');
     }
 
     async function generateStudioVoice() {
@@ -2949,6 +3065,7 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
 
     ${renderLiveCallClientJS()}
   </script>
+  <script src="/pwa/prayer-client.js" defer></script>
 </body>
 </html>`;
 }

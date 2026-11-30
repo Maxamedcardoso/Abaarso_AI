@@ -391,6 +391,54 @@ export class PrayerTimesService {
   }
 
   /**
+   * Resolves authentic human MP3 audio file path or buffer for direct Web / PWA / Mobile playback.
+   */
+  public async getWebAudioAsset(
+    kind: 'standard' | 'fajr' | 'dua'
+  ): Promise<{ filePath?: string; buffer?: Buffer; mimeType: string; fileName: string } | null> {
+    const fileMap: Record<'standard' | 'fajr' | 'dua', string> = {
+      standard: 'athan-standard.mp3',
+      fajr: 'athan-fajr.mp3',
+      dua: 'dua-after-athan.mp3',
+    };
+    const fileName = fileMap[kind] || 'athan-standard.mp3';
+    const mp3Path = path.join(this.audioDir, fileName);
+    if (fs.existsSync(mp3Path)) {
+      try {
+        const stat = fs.statSync(mp3Path);
+        if (stat.isFile() && stat.size > 1000) {
+          return {
+            filePath: mp3Path,
+            mimeType: 'audio/mpeg',
+            fileName,
+          };
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    // Fallback to synthesized MP3 for web if asset files are missing
+    try {
+      const text =
+        kind === 'dua'
+          ? `اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ.`
+          : this.getAthanSpeechText(kind === 'fajr');
+      const webAudio = await VoiceReplyService.synthesizeMp3ForWeb(text, 'ar');
+      if (webAudio && webAudio.buffer.length > 0) {
+        return {
+          buffer: webAudio.buffer,
+          mimeType: webAudio.mimeType || 'audio/mpeg',
+          fileName,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  /**
    * Returns a complete daily prayer times summary text for the group command `!salaad`.
    */
   public getScheduleSummaryText(customDate?: Date): string {

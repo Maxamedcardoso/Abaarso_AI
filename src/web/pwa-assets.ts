@@ -75,6 +75,13 @@ export function buildWebManifest(options?: PwaManifestOptions) {
         icons: [{ src: '/pwa/icon-192.png', sizes: '192x192', type: 'image/png' }],
       },
       {
+        name: 'Waqtiga Salaadda & Eedanka',
+        short_name: 'Salaadda',
+        description: 'Jadwalka 5-ta salaadood, Eedanka codka ah & Ogeysiiska tooska ah',
+        url: '/app?tab=prayer',
+        icons: [{ src: '/pwa/icon-192.png', sizes: '192x192', type: 'image/png' }],
+      },
+      {
         name: 'Client Portal',
         short_name: 'Portal',
         description: 'Maamul dashboard-ka macmiilka',
@@ -349,14 +356,23 @@ export function getAppIconPng(size: number = 192, maskable: boolean = false): Bu
 }
 
 /**
- * Service Worker JS enabling real PWA installation, shell caching, and graceful offline handling.
+ * Service Worker JS enabling real PWA installation, shell caching, offline handling,
+ * offline Adhan MP3 caching (with HTTP Range 206 support), and background Web Push prayer notifications.
  */
 export function getServiceWorkerJS(): string {
-  return `const CACHE_NAME = 'cardoso-ai-pwa-v4';
+  return `const CACHE_NAME = 'cardoso-ai-pwa-v5';
+const AUDIO_CACHE_NAME = 'cardoso-ai-athan-audio-v1';
 const SHELL_ASSETS = [
   '/pwa/icon.svg',
+  '/pwa/icon-192.png',
+  '/pwa/prayer-client.js',
   '/manifest.webmanifest',
   '/pwa/offline'
+];
+const ATHAN_AUDIO_ASSETS = [
+  '/api/app/prayer-audio/standard.mp3',
+  '/api/app/prayer-audio/fajr.mp3',
+  '/api/app/prayer-audio/dua.mp3'
 ];
 
 self.addEventListener('install', (event) => {
@@ -371,7 +387,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== AUDIO_CACHE_NAME)
+          .map((k) => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
 });
@@ -403,12 +423,210 @@ function fetchWithTimeout(req, ms) {
   });
 }
 
+async function serveCachedOrFetchAudio(req, url) {
+  try {
+    const cache = await caches.open(AUDIO_CACHE_NAME);
+    const cacheKey = url.pathname;
+    let cached = await cache.match(cacheKey);
+    if (!cached) {
+      const netRes = await fetch(cacheKey);
+      if (netRes && netRes.status === 200) {
+        await cache.put(cacheKey, netRes.clone()).catch(() => {});
+        cached = netRes;
+      } else {
+        return netRes;
+      }
+    }
+    const rangeHeader = req.headers.get('range');
+    if (!rangeHeader) {
+      return cached;
+    }
+    const buf = await cached.arrayBuffer();
+    const total = buf.byteLength;
+    const m = /bytes=(\\d*)-(\\d*)/i.exec(rangeHeader);
+    if (!m) {
+      return new Response(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'Accept-Ranges': 'bytes',
+          'Content-Length': String(total)
+        }
+      });
+    }
+    const start = m[1] ? Math.min(total - 1, parseInt(m[1], 10)) : 0;
+    const end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+    const slice = buf.slice(start, end + 1);
+    return new Response(slice, {
+      status: 206,
+      statusText: 'Partial Content',
+      headers: {
+        'Content-Type': 'audio/mpeg',
+        'Accept-Ranges': 'bytes',
+        'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
+        'Content-Length': String(slice.byteLength)
+      }
+    });
+  } catch {
+    return fetch(req);
+  }
+}
+
+function buildPrayerNotificationOptions(data) {
+  const safe = data && typeof data === 'object' ? data : {};
+  const prayerKey = safe.prayerKey || 'dhuhr';
+  const somaliName = safe.somaliName || 'Salaadda';
+  const timeStr = safe.timeStr || '';
+  const dateStr = safe.dateStr || '';
+  const tag = 'cardoso-prayer-' + prayerKey + (safe.isTest ? ('-test-' + Date.now()) : ('-' + dateStr));
+  const title = safe.title || ('Waqtiga Salaadda ' + somaliName + (timeStr ? (' (' + timeStr + ')') : ''));
+  const body = safe.body || ('Allahu Akbar! Waxaa la gaadhay Salaadda ' + somaliName + '. Guji si aad u maqasho Eedanka codka ah.');
+
+  return {
+    title,
+    options: {
+      body,
+      icon: '/pwa/icon-192.png',
+      badge: '/pwa/icon-192.png',
+      tag,
+      renotify: true,
+      requireInteraction: true,
+      silent: false,
+      vibrate: [400, 200, 400, 200, 700, 200, 400],
+      timestamp: safe.sentAt || Date.now(),
+      data: safe,
+      actions: [
+        { action: 'play_athan', title: 'Dhageyso Eedanka' },
+        { action: 'stop_athan', title: 'Jooji' }
+      ]
+    }
+  };
+}
+
+async function notifyBestOpenWindow(payload, fromNotificationClick) {
+  const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (!windowClients || windowClients.length === 0) return null;
+
+  // Prefer an open /app window so the full Adhan player handles playback cleanly
+  let target = windowClients.find((c) => c.url && c.url.indexOf('/app') !== -1) || windowClients[0];
+  try {
+    target.postMessage({
+      type: 'CARDOSO_PRAYER_PUSH',
+      payload,
+      fromNotificationClick: Boolean(fromNotificationClick)
+    });
+  } catch {}
+  return target;
+}
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    try {
+      const txt = event.data ? event.data.text() : '';
+      data = { title: 'Waqtiga Salaadda — CARDOSO AI', body: txt || 'Allahu Akbar! Waqtigii salaadda waa la gaadhay.' };
+    } catch {
+      data = {};
+    }
+  }
+
+  const built = buildPrayerNotificationOptions(data);
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(built.title, built.options).catch(() => {}),
+      notifyBestOpenWindow(data, false).catch(() => {})
+    ])
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = (event.notification && event.notification.data) || {};
+
+  if (event.action === 'stop_athan') {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        clients.forEach((c) => {
+          try { c.postMessage({ type: 'CARDOSO_STOP_ATHAN' }); } catch {}
+        });
+      })
+    );
+    return;
+  }
+
+  const prayerKey = encodeURIComponent(String(data.prayerKey || 'dhuhr'));
+  const playDua = data.playDua === false ? '0' : '1';
+  const targetUrl = '/app?athan=1&prayer=' + prayerKey + '&playDua=' + playDua + '&auto=1';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      const appClient = windowClients.find((c) => c.url && c.url.indexOf('/app') !== -1);
+      if (appClient) {
+        try {
+          appClient.postMessage({
+            type: 'CARDOSO_PRAYER_PUSH',
+            payload: data,
+            fromNotificationClick: true
+          });
+        } catch {}
+        if (typeof appClient.focus === 'function') {
+          return appClient.focus();
+        }
+        return appClient;
+      }
+      if (self.clients && typeof self.clients.openWindow === 'function') {
+        return self.clients.openWindow(targetUrl);
+      }
+      return null;
+    })
+  );
+});
+
+self.addEventListener('message', (event) => {
+  const msg = event && event.data;
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'PRECACHE_ATHAN_AUDIO') {
+    event.waitUntil(
+      caches.open(AUDIO_CACHE_NAME).then((cache) =>
+        Promise.all(
+          ATHAN_AUDIO_ASSETS.map((assetUrl) =>
+            cache.match(assetUrl).then((hit) => {
+              if (hit) return hit;
+              return fetch(assetUrl).then((res) => {
+                if (res && res.status === 200) {
+                  return cache.put(assetUrl, res.clone());
+                }
+                return null;
+              }).catch(() => null);
+            })
+          )
+        )
+      ).catch(() => {})
+    );
+    return;
+  }
+
+  if (msg.type === 'SHOW_LOCAL_PRAYER_NOTIFICATION' && msg.payload) {
+    const built = buildPrayerNotificationOptions(msg.payload);
+    event.waitUntil(self.registration.showNotification(built.title, built.options).catch(() => {}));
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Cache-first with Range 206 support for Adhan & Du'a MP3s so prayer audio plays with 0ms delay even offline
+  if (url.pathname.startsWith('/api/app/prayer-audio/')) {
+    event.respondWith(serveCachedOrFetchAudio(req, url));
+    return;
+  }
 
   // Never intercept .vcf/.apk downloads, dynamic /api/ requests, or WebSockets
   if (
@@ -577,10 +795,39 @@ export const PWA_INSTALL_CLIENT_JS = `
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function() {
         refreshInstallButtons();
-        // Register SW after initial render settles so it never competes with first-load mobile bandwidth
+        // Register SW promptly so Web Push & offline Adhan audio work reliably
         setTimeout(function() {
           navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
-        }, 2500);
+        }, 700);
+      });
+
+      // Fallback Adhan audio listener for secondary pages (/views, /portal, /join, /) if /app is not open
+      navigator.serviceWorker.addEventListener('message', function(ev) {
+        var msg = ev && ev.data;
+        if (!msg || typeof msg !== 'object') return;
+        if (window.__cardosoPrayerEngineActive) return;
+        if (msg.type === 'CARDOSO_STOP_ATHAN') {
+          if (window.__cardosoFallbackAthanAudio) {
+            try { window.__cardosoFallbackAthanAudio.pause(); } catch {}
+          }
+          return;
+        }
+        if (msg.type === 'CARDOSO_PRAYER_PUSH' && msg.payload) {
+          try {
+            var p = msg.payload;
+            var url = p.audioUrl || (p.isFajr ? '/api/app/prayer-audio/fajr.mp3' : '/api/app/prayer-audio/standard.mp3');
+            if (!window.__cardosoFallbackAthanAudio) {
+              window.__cardosoFallbackAthanAudio = new Audio();
+            }
+            var aud = window.__cardosoFallbackAthanAudio;
+            aud.src = url;
+            aud.currentTime = 0;
+            aud.play().catch(function() {});
+            if (typeof showToast === 'function') {
+              showToast('🕌 ' + (p.title || 'Waqtiga Salaadda waa la gaadhay!'));
+            }
+          } catch {}
+        }
       });
     } else {
       window.addEventListener('load', refreshInstallButtons);
