@@ -1987,9 +1987,15 @@ SHURUUCDA DUGSIIYA:
       }
 
       if (parsed.mode === 'stop') {
-        const finishRes = await pollQuiz.finishSession(message.chatId, awardScoreCb);
+        const finishRes = await pollQuiz.finishSession(message.chatId, awardScoreCb, transport);
         if (!finishRes.finished) {
-          await transport.sendMessage(message.chatId, 'ℹ️ Ma jiro tartan `!poll` ah oo hadda ka socda chat-kan.');
+          const lastReport = pollQuiz.getLastCompletedReport(message.chatId);
+          if (lastReport && /^(?:natiijo|results?)$/i.test(rawArgs.trim())) {
+            await transport.sendMessage(message.chatId, lastReport.reportText);
+            return { handled: true, reason: 'last poll quiz result re-displayed' };
+          }
+          const tip = lastReport ? '\n💡 Haddii aad rabto natiijadii tartankii u dambeeyay qor: `!poll result`' : '';
+          await transport.sendMessage(message.chatId, `ℹ️ Ma jiro tartan \`!poll\` ah oo hadda ka socda chat-kan.${tip}`);
         }
         return { handled: true, reason: 'poll quiz finished on demand' };
       }

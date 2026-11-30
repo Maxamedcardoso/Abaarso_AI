@@ -453,7 +453,345 @@ async function runPollQuizTests() {
     'Manual !poll continues to work cleanly'
   );
 
+  // 3g. Verify `!poll result` AFTER auto-completion re-displays the last finished result!
+  sentMessages.length = 0;
+  await router.handleIncomingMessage(
+    {
+      id: 'poll_result_recall_1',
+      senderId: BOT_JID,
+      chatId: GROUP_JID,
+      isGroup: true,
+      isFromMe: true,
+      content: '!poll result',
+      rawTimestamp: Date.now(),
+      isMentioned: true,
+    },
+    mockTransport
+  );
+  assert(
+    sentMessages.length === 1 && sentMessages[0].text.includes('XISAAB DEGDEG AH') && sentMessages[0].text.includes('Nimco'),
+    '!poll result re-displays last completed quiz result even after automatic timer finished'
+  );
+
+  // ── 4. Multi-Group Simultaneous Quizzes + Restart Recovery + Retry Delivery ─
+  const { PollQuizService } = await import('../src/services/poll-quiz.service.js');
+  const GROUP_1 = '120363111001@g.us';
+  const GROUP_2 = '120363111002@g.us';
+
+  // 4a. Two concurrent groups running simultaneously BOTH announce results automatically!
+  const multiAuthDir = path.join(tmpDir, 'multi-group-auth');
+  fs.mkdirSync(multiAuthDir, { recursive: true });
+  const multiSvc = new PollQuizService({ authDir: multiAuthDir, watchdogIntervalMs: 40 });
+  const multiSent: Array<{ chatId: string; text: string; options?: OutgoingMessageOptions }> = [];
+  const multiTransport: IMessagingTransport = {
+    ...mockTransport,
+    isConnected: true,
+    sendMessage: async (chatId: string, text: string, options?: OutgoingMessageOptions) => {
+      multiSent.push({ chatId, text, options });
+      return true;
+    },
+  };
+  let mpCounter = 0;
+  const makePollSender = () => async (_chatId: string, _title: string, _opts: string[]) => {
+    mpCounter++;
+    return { success: true, msgId: `MP_${mpCounter}`, messageSecret: crypto.randomBytes(32), message: 'ok' };
+  };
+
+  await multiSvc.startQuizSession({
+    groupJid: GROUP_1,
+    topic: 'Taariikh Group 1',
+    questionCount: 2,
+    durationMs: 110,
+    creatorJids: [BOT_JID],
+    transport: multiTransport,
+    ai: fakeAI,
+    sendPollFn: makePollSender(),
+    pollSendSpacingMs: 0,
+  });
+  await multiSvc.startQuizSession({
+    groupJid: GROUP_2,
+    topic: 'Juqraafi Group 2',
+    questionCount: 2,
+    durationMs: 130,
+    creatorJids: [BOT_JID],
+    transport: multiTransport,
+    ai: fakeAI,
+    sendPollFn: makePollSender(),
+    pollSendSpacingMs: 0,
+  });
+
+  multiSvc.recordDecryptedVote({
+    groupJid: GROUP_1,
+    questionIndex: 0,
+    voterJid: '252634800001@s.whatsapp.net',
+    voterPhone: '252634800001',
+    voterName: 'Faarax',
+    selectedIndices: [1],
+  });
+  multiSvc.recordDecryptedVote({
+    groupJid: GROUP_2,
+    questionIndex: 1,
+    voterJid: '252634800002@s.whatsapp.net',
+    voterPhone: '252634800002',
+    voterName: 'Sahra',
+    selectedIndices: [0],
+  });
+
+  await new Promise((r) => setTimeout(r, 260));
+  const resG1 = multiSent.find((m) => m.chatId === GROUP_1 && m.text.includes('WAQTIGII TARTANKU WUU DHAMMAADAY'));
+  const resG2 = multiSent.find((m) => m.chatId === GROUP_2 && m.text.includes('WAQTIGII TARTANKU WUU DHAMMAADAY'));
+  assert(Boolean(resG1 && resG1.text.includes('Faarax') && resG1.text.includes('TAARIIKH GROUP 1')), 'Concurrent Group 1 finishes and announces Faarax automatically');
+  assert(Boolean(resG2 && resG2.text.includes('Sahra') && resG2.text.includes('JUQRAAFI GROUP 2')), 'Concurrent Group 2 finishes and announces Sahra automatically');
+  multiSvc.disposeTimersOnly();
+
+  // 4b. Full Render Restart / Reboot Recovery across 2 groups (1 overdue while offline, 1 still running + decrypts new encrypted vote after reboot!)
+  const restartAuthDir = path.join(tmpDir, 'restart-auth');
+  fs.mkdirSync(restartAuthDir, { recursive: true });
+  const beforeRestartSvc = new PollQuizService({ authDir: restartAuthDir, watchdogIntervalMs: 50 });
+  const preSent: Array<{ chatId: string; text: string }> = [];
+  const preTransport: IMessagingTransport = {
+    ...mockTransport,
+    isConnected: true,
+    sendMessage: async (chatId: string, text: string) => {
+      preSent.push({ chatId, text });
+      return true;
+    },
+  };
+
+  const g2PollSecret = crypto.randomBytes(32);
+  let g2PollMsgId = '';
+
+  await beforeRestartSvc.startQuizSession({
+    groupJid: GROUP_1,
+    topic: 'Reboot Overdue G1',
+    questionCount: 1,
+    durationMs: 60, // Will expire while server is "restarting"
+    creatorJids: [BOT_JID],
+    transport: preTransport,
+    ai: fakeAI,
+    sendPollFn: async () => ({ success: true, msgId: 'RB_G1_Q1', messageSecret: crypto.randomBytes(32), message: 'ok' }),
+    pollSendSpacingMs: 0,
+  });
+  beforeRestartSvc.recordDecryptedVote({
+    groupJid: GROUP_1,
+    questionIndex: 0,
+    voterJid: '252634810001@s.whatsapp.net',
+    voterPhone: '252634810001',
+    voterName: 'Mustafe',
+    selectedIndices: [1],
+  });
+
+  await beforeRestartSvc.startQuizSession({
+    groupJid: GROUP_2,
+    topic: 'Reboot Active G2',
+    questionCount: 1,
+    durationMs: 260, // Still running after reboot!
+    creatorJids: [BOT_JID],
+    transport: preTransport,
+    ai: fakeAI,
+    sendPollFn: async () => {
+      g2PollMsgId = 'RB_G2_Q1';
+      return { success: true, msgId: g2PollMsgId, messageSecret: g2PollSecret, message: 'ok' };
+    },
+    pollSendSpacingMs: 0,
+  });
+
+  // Simulate abrupt server shutdown / Render deploy restart!
+  beforeRestartSvc.disposeTimersOnly();
+  await new Promise((r) => setTimeout(r, 90)); // Group 1's 60ms timer expired while server was down!
+
+  // Boot brand-new PollQuizService instance from persisted authDir!
+  const afterRestartSvc = new PollQuizService({ authDir: restartAuthDir, watchdogIntervalMs: 40 });
+  assert(
+    afterRestartSvc.getActiveSessionsCount() === 2,
+    `Restores BOTH active group quizzes from disk after server restart (got ${afterRestartSvc.getActiveSessionsCount()})`
+  );
+
+  // Decrypt a BRAND-NEW encrypted vote for Group 2 AFTER restart using the persisted pollEncKey!
+  const postRebootVoterJid = '252634820002@s.whatsapp.net';
+  const postRebootEncVote = encryptWhatsAppPollVote(['1972'], {
+    pollMsgId: g2PollMsgId,
+    pollCreatorJid: BOT_JID,
+    voterJid: postRebootVoterJid,
+    pollEncKey: g2PollSecret,
+  });
+  const postRebootDec = afterRestartSvc.handleEncryptedPollUpdate({
+    pollMsgId: g2PollMsgId,
+    vote: postRebootEncVote,
+    voterJids: [postRebootVoterJid],
+    voterPhone: '252634820002',
+    voterName: 'Xamdi',
+    timestampMs: Date.now(),
+  });
+  assert(
+    postRebootDec.recorded && postRebootDec.selectedIndices?.[0] === 1,
+    'Still decrypts real AES-256-GCM poll votes after server restart using persisted pollEncKey'
+  );
+
+  const postSent: Array<{ chatId: string; text: string }> = [];
+  const postTransport: IMessagingTransport = {
+    ...mockTransport,
+    isConnected: true,
+    sendMessage: async (chatId: string, text: string) => {
+      postSent.push({ chatId, text });
+      return true;
+    },
+  };
+  afterRestartSvc.attachRuntime({ transport: postTransport });
+
+  // Wait for overdue G1 flush + G2 timer expiry
+  await new Promise((r) => setTimeout(r, 280));
+  assert(
+    postSent.some((m) => m.chatId === GROUP_1 && m.text.includes('REBOOT OVERDUE G1') && m.text.includes('Mustafe')),
+    'Overdue Group 1 quiz that expired during Render restart delivers its results immediately on boot!'
+  );
+  assert(
+    postSent.some((m) => m.chatId === GROUP_2 && m.text.includes('REBOOT ACTIVE G2') && m.text.includes('Xamdi')),
+    'Restored Group 2 quiz finishes on schedule after restart and announces post-reboot voter Xamdi!'
+  );
+  afterRestartSvc.disposeTimersOnly();
+
+  // 4c. Silent sendMessage() === false / Disconnect Retry Guarantee!
+  const retryAuthDir = path.join(tmpDir, 'retry-auth');
+  fs.mkdirSync(retryAuthDir, { recursive: true });
+  const retrySvc = new PollQuizService({ authDir: retryAuthDir, watchdogIntervalMs: 40 });
+  let allowSend = false;
+  const retrySent: Array<{ chatId: string; text: string }> = [];
+  const flakyTransport: IMessagingTransport = {
+    ...mockTransport,
+    get isConnected() {
+      return allowSend;
+    },
+    sendMessage: async (chatId: string, text: string) => {
+      if (!allowSend) return false; // Simulates Baileys silent false on reconnect blink!
+      retrySent.push({ chatId, text });
+      return true;
+    },
+  };
+
+  // Announcement during start: temporarily connected
+  allowSend = true;
+  await retrySvc.startQuizSession({
+    groupJid: GROUP_1,
+    topic: 'Reconnect Retry Test',
+    questionCount: 1,
+    durationMs: 70,
+    creatorJids: [BOT_JID],
+    transport: flakyTransport,
+    ai: fakeAI,
+    sendPollFn: async () => ({ success: true, msgId: 'RETRY_Q1', messageSecret: crypto.randomBytes(32), message: 'ok' }),
+    pollSendSpacingMs: 0,
+  });
+  retrySvc.recordDecryptedVote({
+    groupJid: GROUP_1,
+    questionIndex: 0,
+    voterJid: '252634830001@s.whatsapp.net',
+    voterPhone: '252634830001',
+    voterName: 'Cabdi',
+    selectedIndices: [1],
+  });
+
+  // Drop WhatsApp connection right before timer expires!
+  allowSend = false;
+  await new Promise((r) => setTimeout(r, 140));
+  assert(
+    retrySvc.getPendingResultsCount() === 1 &&
+      !retrySent.some((m) => m.text.includes('WAQTIGII TARTANKU WUU DHAMMAADAY')),
+    'When WhatsApp is offline at expiry, result is queued on disk instead of silently dropped'
+  );
+
+  // Now WhatsApp reconnects!
+  allowSend = true;
+  retrySvc.onTransportConnected(flakyTransport);
+  await new Promise((r) => setTimeout(r, 80));
+  assert(
+    retrySvc.getPendingResultsCount() === 0 &&
+      retrySent.some((m) => m.chatId === GROUP_1 && m.text.includes('RECONNECT RETRY TEST') && m.text.includes('Cabdi')),
+    'Queued quiz result is automatically delivered the instant WhatsApp reconnects!'
+  );
+  retrySvc.disposeTimersOnly();
+
+  // 4d. Mentions rejection fallback: retries cleanly without mentions when sendMessage returns false with mentions
+  const fallbackSvc = new PollQuizService();
+  let mentionAttempts = 0;
+  let plainDelivered = false;
+  const mentionRejectTransport: IMessagingTransport = {
+    ...mockTransport,
+    isConnected: true,
+    sendMessage: async (_chatId: string, text: string, options?: OutgoingMessageOptions) => {
+      if (text.includes('WAQTIGII TARTANKU WUU DHAMMAADAY') && options?.mentions && options.mentions.length > 0) {
+        mentionAttempts++;
+        return false;
+      }
+      if (text.includes('WAQTIGII TARTANKU WUU DHAMMAADAY')) {
+        plainDelivered = true;
+      }
+      return true;
+    },
+  };
+  await fallbackSvc.startQuizSession({
+    groupJid: GROUP_2,
+    topic: 'Mentions Fallback',
+    questionCount: 1,
+    durationMs: 60_000,
+    creatorJids: [BOT_JID],
+    transport: mentionRejectTransport,
+    ai: fakeAI,
+    sendPollFn: async () => ({ success: true, msgId: 'MF_Q1', messageSecret: crypto.randomBytes(32), message: 'ok' }),
+    pollSendSpacingMs: 0,
+  });
+  fallbackSvc.recordDecryptedVote({
+    groupJid: GROUP_2,
+    questionIndex: 0,
+    voterJid: '252634840001@s.whatsapp.net',
+    voterPhone: '252634840001',
+    voterName: 'Nasteexo',
+    selectedIndices: [1],
+  });
+  const fbRes = await fallbackSvc.finishSession(GROUP_2);
+  assert(
+    fbRes.finished && fbRes.delivered && mentionAttempts === 1 && plainDelivered,
+    'Falls back cleanly to plain send without mentions when WhatsApp rejects mentions payload'
+  );
+  fallbackSvc.disposeTimersOnly();
+
+  // 4e. Early vote cast on Q#1 while Q#2 is still posting is NOT lost!
+  const earlySvc = new PollQuizService();
+  let earlyVoteRecorded = false;
+  let earlyPollCount = 0;
+  await earlySvc.startQuizSession({
+    groupJid: GROUP_1,
+    topic: 'Early Vote Capture',
+    questionCount: 2,
+    durationMs: 60_000,
+    creatorJids: [BOT_JID],
+    transport: mockTransport,
+    ai: fakeAI,
+    sendPollFn: async () => {
+      earlyPollCount++;
+      const msgId = `EARLY_Q${earlyPollCount}`;
+      const sec = crypto.randomBytes(32);
+      if (earlyPollCount === 2) {
+        // Voter clicks Q#1 while Q#2 is still being sent!
+        const rec = earlySvc.recordDecryptedVote({
+          groupJid: GROUP_1,
+          questionIndex: 0,
+          voterJid: '252634850001@s.whatsapp.net',
+          voterPhone: '252634850001',
+          voterName: 'Dahir',
+          selectedIndices: [1],
+        });
+        earlyVoteRecorded = rec.recorded;
+      }
+      return { success: true, msgId, messageSecret: sec, message: 'ok' };
+    },
+    pollSendSpacingMs: 0,
+  });
+  assert(earlyVoteRecorded, 'Early vote cast on Q#1 while Q#2 is still posting is captured instead of dropped');
+  earlySvc.disposeTimersOnly();
+
   // Cleanup
+  waManager.getPollQuiz().disposeTimersOnly();
   waManager.setSocket(null);
   memory.close();
   try {

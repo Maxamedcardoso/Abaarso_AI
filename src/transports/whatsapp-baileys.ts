@@ -904,6 +904,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         this.statusEngine.checkReadReceiptsPrivacy(this.socket).catch(() => {});
         // Flush any events buffered during initial connect/offline sync
         this.statusEngine.scheduleOfflineBufferFlush(this.socket);
+        // Re-arm persisted !poll quizzes & immediately deliver any results that finished while offline/restarting
+        this.whatsappManager.getPollQuiz().onTransportConnected(this);
         // Proactively warm up participating groups cache so Admin Dashboard Voice Note to Groups loads instantly!
         setTimeout(() => {
           if (this.connected && this.socket) {
@@ -1187,6 +1189,24 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             console.log(`🗑️ [Status Revoke Detected] Status ${id} was revoked. Ensuring delete is propagated to all contacts...`);
             await this.whatsappManager.deleteStatusById(id, { fromPhone: true });
           }
+          // Fallback poll vote capture if Baileys delivers pollUpdates via messages.update
+          const pollUpdates = (update?.update as any)?.pollUpdates;
+          if (id && Array.isArray(pollUpdates) && pollUpdates.length > 0 && this.whatsappManager.getPollQuiz().isTrackedPollMessage(id)) {
+            for (const pu of pollUpdates) {
+              if (!pu?.vote) continue;
+              const syntheticMsg = {
+                key: pu.pollUpdateMessageKey || update.key,
+                message: {
+                  pollUpdateMessage: {
+                    pollCreationMessageKey: { id, remoteJid: update?.key?.remoteJid, participant: update?.key?.participant },
+                    vote: pu.vote,
+                    senderTimestampMs: pu.senderTimestampMs,
+                  },
+                },
+              };
+              await this.handleIncomingPollUpdate(syntheticMsg).catch(() => {});
+            }
+          }
         }
       } catch (err: any) {
         console.warn(`[WhatsAppBaileys] Error handling messages.update: ${err?.message}`);
@@ -1228,20 +1248,21 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           continue;
         }
 
-        // Drop non-status messages sent before this bot run began (prevents executing old backlogged commands on startup).
-        const ts = WhatsAppBaileysTransport.toNumber(msg.messageTimestamp);
-        if (ts > 0 && ts < this.botStartTime - 5) {
-          if (msg.key?.id) this.processedMessageIds.add(msg.key.id);
-          continue;
-        }
-
         // 0. Live WhatsApp Poll Vote Capture (for timed `!poll +mawduuc` quiz sessions)
-        // Must run BEFORE `type !== 'notify'` / `fromMe` skips so votes from ANY device/member are captured!
+        // Must run BEFORE `botStartTime` and `type !== 'notify'` / `fromMe` skips so votes cast
+        // during a brief server restart or from ANY device/member are ALWAYS captured!
         try {
           const handledPollVote = await this.handleIncomingPollUpdate(msg);
           if (handledPollVote) continue;
         } catch (pollErr: any) {
           console.warn('[WhatsAppBaileys] Error handling pollUpdateMessage:', pollErr?.message || pollErr);
+        }
+
+        // Drop non-status messages sent before this bot run began (prevents executing old backlogged commands on startup).
+        const ts = WhatsAppBaileysTransport.toNumber(msg.messageTimestamp);
+        if (ts > 0 && ts < this.botStartTime - 5) {
+          if (msg.key?.id) this.processedMessageIds.add(msg.key.id);
+          continue;
         }
 
         // 1. Primary phone answered our placeholder-resend (PDO) request → decode the real message(s)
@@ -2098,6 +2119,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.connected = false;
     botPeerRegistry.unregisterOwnIdentity(this.tenantId);
     this.statusEngine.disposeTimers();
+    this.whatsappManager.getPollQuiz().disposeTimersOnly();
     if (this.statusPresenceInterval) {
       clearInterval(this.statusPresenceInterval);
       this.statusPresenceInterval = null;

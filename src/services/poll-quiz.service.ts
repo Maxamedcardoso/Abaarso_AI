@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { decryptPollVote, jidNormalizedUser, proto } from '@whiskeysockets/baileys';
 import { AIOrchestrator } from '../ai/ai-orchestrator.js';
 import { IMessagingTransport } from '../transports/transport.interface.js';
@@ -37,8 +39,70 @@ export interface ActiveQuizPollSession {
   durationMs: number;
   endsAt: number;
   timer: NodeJS.Timeout | null;
-  transport: IMessagingTransport;
+  transport?: IMessagingTransport;
   finished: boolean;
+}
+
+export interface PendingPollResult {
+  id: string;
+  groupJid: string;
+  topic: string;
+  reportText: string;
+  mentions?: string[];
+  createdAt: number;
+  attempts: number;
+  lastAttemptAt: number;
+}
+
+export interface CompletedPollSummary {
+  groupJid: string;
+  topic: string;
+  reportText: string;
+  finishedAt: number;
+}
+
+export interface PollQuizServiceOptions {
+  authDir?: string;
+  storagePath?: string;
+  watchdogIntervalMs?: number;
+}
+
+interface SerializedQuizQuestion {
+  index: number;
+  question: string;
+  options: string[];
+  optionHashes: string[];
+  correctIndex: number;
+  pollMsgId?: string;
+  pollEncKeyBase64?: string;
+}
+
+interface SerializedVoterRecord {
+  voterKey: string;
+  voterJid: string;
+  phone: string;
+  name: string;
+  answers: Array<[number, number[]]>;
+  lastVoteAt: number;
+}
+
+interface SerializedQuizSession {
+  id: string;
+  groupJid: string;
+  topic: string;
+  questions: SerializedQuizQuestion[];
+  voters: SerializedVoterRecord[];
+  creatorJids: string[];
+  startedAt: number;
+  durationMs: number;
+  endsAt: number;
+}
+
+interface PersistedPollQuizState {
+  version: 1;
+  activeSessions: SerializedQuizSession[];
+  pendingResults: PendingPollResult[];
+  lastCompletedByGroup: Record<string, CompletedPollSummary>;
 }
 
 export interface ParsedPollCommand {
@@ -382,14 +446,417 @@ function buildFallbackTopicQuestions(topic: string, count: number): QuizPollQues
 export class PollQuizService {
   private sessionsByGroup: Map<string, ActiveQuizPollSession> = new Map();
   private pollMsgToGroup: Map<string, string> = new Map();
+  private pendingResults: PendingPollResult[] = [];
+  private lastCompletedByGroup: Map<string, CompletedPollSummary> = new Map();
+  private finishingGroups: Set<string> = new Set();
+  private inFlightDeliveries: Set<string> = new Set();
+  private storagePath: string | null = null;
+  private watchdogIntervalMs: number = 10_000;
+  private watchdogTimer: NodeJS.Timeout | null = null;
+  private runtimeTransport?: IMessagingTransport;
+  private runtimeOnCompleteScore?: (groupJid: string, voterJid: string, points: number) => void;
+  private onStateChanged?: () => void;
+
+  constructor(options?: PollQuizServiceOptions) {
+    if (options?.storagePath) {
+      this.storagePath = options.storagePath;
+    } else if (options?.authDir) {
+      this.storagePath = path.join(options.authDir, 'poll-quiz-sessions.json');
+    }
+    if (options?.watchdogIntervalMs && options.watchdogIntervalMs > 0) {
+      this.watchdogIntervalMs = options.watchdogIntervalMs;
+    }
+    this.loadPersistedState();
+  }
+
+  /**
+   * Attaches live WhatsApp transport, leaderboard callback, and cloud-sync callback.
+   * Re-arms all restored quiz timers and immediately delivers any overdue or pending results!
+   */
+  public attachRuntime(params: {
+    transport?: IMessagingTransport;
+    onCompleteScore?: (groupJid: string, voterJid: string, points: number) => void;
+    onStateChanged?: () => void;
+  }): void {
+    if (params.transport) {
+      this.runtimeTransport = params.transport;
+      for (const s of this.sessionsByGroup.values()) {
+        s.transport = params.transport;
+      }
+    }
+    if (params.onCompleteScore) {
+      this.runtimeOnCompleteScore = params.onCompleteScore;
+    }
+    if (params.onStateChanged) {
+      this.onStateChanged = params.onStateChanged;
+    }
+
+    // Re-arm timers for any restored active sessions from disk
+    for (const s of this.sessionsByGroup.values()) {
+      if (!s.finished && !s.timer) {
+        this.scheduleSessionTimer(s);
+      }
+    }
+
+    this.ensureWatchdog();
+    if (this.runtimeTransport && this.runtimeTransport.isConnected !== false) {
+      this.sweepAndFlush().catch((err) => {
+        console.warn(`⚠️ [PollQuizService] Runtime attach sweep failed: ${err?.message || err}`);
+      });
+    }
+  }
+
+  /**
+   * Called automatically when WhatsApp finishes connecting/reconnecting (`connection === 'open'`).
+   * Immediately flushes any overdue sessions and retries any queued results that failed while offline!
+   */
+  public onTransportConnected(transport?: IMessagingTransport): void {
+    if (transport) {
+      this.runtimeTransport = transport;
+      for (const s of this.sessionsByGroup.values()) {
+        s.transport = transport;
+      }
+    }
+    for (const s of this.sessionsByGroup.values()) {
+      if (!s.finished && !s.timer) {
+        this.scheduleSessionTimer(s);
+      }
+    }
+    this.ensureWatchdog();
+    this.sweepAndFlush().catch((err) => {
+      console.warn(`⚠️ [PollQuizService] Reconnect sweep failed: ${err?.message || err}`);
+    });
+  }
+
+  /**
+   * Stops active timers cleanly on process/transport shutdown WITHOUT deleting persisted state from disk.
+   */
+  public disposeTimersOnly(): void {
+    for (const s of this.sessionsByGroup.values()) {
+      if (s.timer) {
+        clearTimeout(s.timer);
+        s.timer = null;
+      }
+    }
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
 
   public getActiveSession(groupJid: string): ActiveQuizPollSession | undefined {
     const s = this.sessionsByGroup.get(groupJid);
     return s && !s.finished ? s : undefined;
   }
 
+  public getActiveSessionsCount(): number {
+    return this.sessionsByGroup.size;
+  }
+
+  public getPendingResultsCount(): number {
+    return this.pendingResults.length;
+  }
+
+  public getLastCompletedReport(groupJid: string): CompletedPollSummary | undefined {
+    const item = this.lastCompletedByGroup.get(groupJid);
+    if (!item) return undefined;
+    // Keep available for 24 hours
+    if (Date.now() - item.finishedAt > 24 * 60 * 60 * 1000) {
+      this.lastCompletedByGroup.delete(groupJid);
+      return undefined;
+    }
+    return item;
+  }
+
   public isTrackedPollMessage(pollMsgId: string): boolean {
     return this.pollMsgToGroup.has(pollMsgId);
+  }
+
+  private scheduleSessionTimer(session: ActiveQuizPollSession): void {
+    if (session.timer) {
+      clearTimeout(session.timer);
+      session.timer = null;
+    }
+    const delayMs = Math.max(0, session.endsAt - Date.now());
+    session.timer = setTimeout(() => {
+      session.timer = null;
+      this.finishSession(session.groupJid).catch((err) => {
+        console.error(`❌ [PollQuizService] Failed finishing session for ${session.groupJid}:`, err);
+      });
+    }, delayMs);
+    this.ensureWatchdog();
+  }
+
+  private ensureWatchdog(): void {
+    const needsWatchdog = this.sessionsByGroup.size > 0 || this.pendingResults.length > 0;
+    if (!needsWatchdog) {
+      if (this.watchdogTimer) {
+        clearInterval(this.watchdogTimer);
+        this.watchdogTimer = null;
+      }
+      return;
+    }
+    if (!this.watchdogTimer) {
+      this.watchdogTimer = setInterval(() => {
+        this.sweepAndFlush().catch((err) => {
+          console.warn(`⚠️ [PollQuizService] Watchdog sweep error: ${err?.message || err}`);
+        });
+      }, this.watchdogIntervalMs);
+    }
+  }
+
+  /**
+   * Periodic & reconnect safety sweep:
+   * 1. Finishes any active quiz whose wall-clock `endsAt` has elapsed.
+   * 2. Retries delivery of any queued quiz result that couldn't be sent earlier.
+   */
+  public async sweepAndFlush(): Promise<void> {
+    const now = Date.now();
+    const expiredGroups: string[] = [];
+    for (const s of this.sessionsByGroup.values()) {
+      if (!s.finished && now >= s.endsAt) {
+        expiredGroups.push(s.groupJid);
+      }
+    }
+
+    for (const gJid of expiredGroups) {
+      try {
+        await this.finishSession(gJid);
+      } catch (err: any) {
+        console.error(`❌ [PollQuizService] Watchdog finish error for ${gJid}:`, err?.message || err);
+      }
+    }
+
+    const pendingSnapshot = [...this.pendingResults];
+    for (const item of pendingSnapshot) {
+      try {
+        await this.deliverPendingResult(item);
+      } catch (err: any) {
+        console.warn(`⚠️ [PollQuizService] Pending delivery retry failed for ${item.groupJid}:`, err?.message || err);
+      }
+    }
+
+    this.ensureWatchdog();
+  }
+
+  private async deliverPendingResult(
+    item: PendingPollResult,
+    overrideTransport?: IMessagingTransport
+  ): Promise<boolean> {
+    if (this.inFlightDeliveries.has(item.id)) {
+      return false;
+    }
+    const transport = overrideTransport || this.runtimeTransport;
+    const isTransportReady = (): boolean =>
+      Boolean(transport && (transport.isConnected as boolean | undefined) !== false);
+    if (!isTransportReady()) {
+      return false;
+    }
+
+    this.inFlightDeliveries.add(item.id);
+    try {
+      const validMentions = (item.mentions || []).filter((j) => j.endsWith('@s.whatsapp.net'));
+      let sent = false;
+      try {
+        sent = await transport!.sendMessage(
+          item.groupJid,
+          item.reportText,
+          validMentions.length > 0 ? { mentions: validMentions } : undefined
+        );
+      } catch (err: any) {
+        console.warn(
+          `⚠️ [PollQuizService] sendMessage threw for ${item.groupJid} (attempt ${item.attempts + 1}): ${err?.message || err}`
+        );
+        sent = false;
+      }
+
+      // Fallback without mentions in case a group rejects mention payload
+      if (!sent && validMentions.length > 0 && isTransportReady()) {
+        try {
+          console.warn(`⚠️ [PollQuizService] Retrying quiz result for ${item.groupJid} without mentions...`);
+          sent = await transport!.sendMessage(item.groupJid, item.reportText);
+        } catch {
+          sent = false;
+        }
+      }
+
+      if (sent) {
+        this.pendingResults = this.pendingResults.filter((p) => p.id !== item.id);
+        this.persistState();
+        this.ensureWatchdog();
+        console.log(`✅ [PollQuizService] Delivered quiz results ("${item.topic}") to ${item.groupJid}.`);
+        return true;
+      }
+
+      // Delivery returned false (e.g. brief socket blip): keep queued for automatic retry!
+      item.attempts += 1;
+      item.lastAttemptAt = Date.now();
+      const expiredRetryWindow = item.attempts >= 720 || Date.now() - item.createdAt > 6 * 60 * 60 * 1000;
+      if (expiredRetryWindow) {
+        console.error(
+          `❌ [PollQuizService] Dropping undelivered quiz result for ${item.groupJid} after ${item.attempts} attempts.`
+        );
+        this.pendingResults = this.pendingResults.filter((p) => p.id !== item.id);
+      } else {
+        console.warn(
+          `⏳ [PollQuizService] Quiz result delivery deferred for ${item.groupJid} (attempt ${item.attempts}) — will retry automatically.`
+        );
+      }
+      this.persistState();
+      this.ensureWatchdog();
+      return false;
+    } finally {
+      this.inFlightDeliveries.delete(item.id);
+    }
+  }
+
+  private loadPersistedState(): void {
+    if (!this.storagePath) return;
+    try {
+      if (!fs.existsSync(this.storagePath)) return;
+      const raw = fs.readFileSync(this.storagePath, 'utf8');
+      if (!raw.trim()) return;
+      const parsed: PersistedPollQuizState = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+
+      if (Array.isArray(parsed.activeSessions)) {
+        for (const s of parsed.activeSessions) {
+          if (!s?.groupJid || !Array.isArray(s.questions) || s.questions.length === 0) continue;
+          const questions: QuizPollQuestion[] = s.questions.map((q) => ({
+            index: q.index,
+            question: q.question,
+            options: q.options,
+            optionHashes: q.optionHashes,
+            correctIndex: q.correctIndex,
+            pollMsgId: q.pollMsgId,
+            pollEncKey: q.pollEncKeyBase64 ? Buffer.from(q.pollEncKeyBase64, 'base64') : undefined,
+          }));
+          const pollMsgIndex = new Map<string, number>();
+          for (const q of questions) {
+            if (q.pollMsgId) {
+              pollMsgIndex.set(q.pollMsgId, q.index);
+              this.pollMsgToGroup.set(q.pollMsgId, s.groupJid);
+            }
+          }
+          const voters = new Map<string, QuizVoterRecord>();
+          if (Array.isArray(s.voters)) {
+            for (const v of s.voters) {
+              if (!v?.voterKey) continue;
+              voters.set(v.voterKey, {
+                voterKey: v.voterKey,
+                voterJid: v.voterJid,
+                phone: v.phone || '',
+                name: v.name || '',
+                answers: new Map(Array.isArray(v.answers) ? v.answers : []),
+                lastVoteAt: v.lastVoteAt || s.startedAt,
+              });
+            }
+          }
+          const session: ActiveQuizPollSession = {
+            id: s.id,
+            groupJid: s.groupJid,
+            topic: s.topic,
+            questions,
+            pollMsgIndex,
+            voters,
+            creatorJids: Array.isArray(s.creatorJids) ? s.creatorJids : [],
+            startedAt: s.startedAt,
+            durationMs: s.durationMs,
+            endsAt: s.endsAt,
+            timer: null,
+            transport: this.runtimeTransport,
+            finished: false,
+          };
+          this.sessionsByGroup.set(s.groupJid, session);
+        }
+      }
+
+      if (Array.isArray(parsed.pendingResults)) {
+        this.pendingResults = parsed.pendingResults.filter(
+          (p) => p && p.id && p.groupJid && p.reportText && Date.now() - (p.createdAt || 0) <= 6 * 60 * 60 * 1000
+        );
+      }
+
+      if (parsed.lastCompletedByGroup && typeof parsed.lastCompletedByGroup === 'object') {
+        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        for (const [gJid, summary] of Object.entries(parsed.lastCompletedByGroup)) {
+          if (summary && summary.reportText && (summary.finishedAt || 0) >= cutoff) {
+            this.lastCompletedByGroup.set(gJid, summary);
+          }
+        }
+      }
+
+      if (this.sessionsByGroup.size > 0 || this.pendingResults.length > 0) {
+        console.log(
+          `🔄 [PollQuizService] Restored ${this.sessionsByGroup.size} active quiz(zes) and ${this.pendingResults.length} pending result(s) from disk.`
+        );
+      }
+    } catch (err: any) {
+      console.warn(`⚠️ [PollQuizService] Failed loading persisted poll state: ${err?.message || err}`);
+    }
+  }
+
+  private persistState(): void {
+    if (!this.storagePath) return;
+    try {
+      const dir = path.dirname(this.storagePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+
+      const activeSessions: SerializedQuizSession[] = [];
+      for (const s of this.sessionsByGroup.values()) {
+        if (s.finished) continue;
+        activeSessions.push({
+          id: s.id,
+          groupJid: s.groupJid,
+          topic: s.topic,
+          questions: s.questions.map((q) => ({
+            index: q.index,
+            question: q.question,
+            options: q.options,
+            optionHashes: q.optionHashes,
+            correctIndex: q.correctIndex,
+            pollMsgId: q.pollMsgId,
+            pollEncKeyBase64: q.pollEncKey ? q.pollEncKey.toString('base64') : undefined,
+          })),
+          voters: Array.from(s.voters.values()).map((v) => ({
+            voterKey: v.voterKey,
+            voterJid: v.voterJid,
+            phone: v.phone,
+            name: v.name,
+            answers: Array.from(v.answers.entries()),
+            lastVoteAt: v.lastVoteAt,
+          })),
+          creatorJids: s.creatorJids,
+          startedAt: s.startedAt,
+          durationMs: s.durationMs,
+          endsAt: s.endsAt,
+        });
+      }
+
+      const lastCompletedObj: Record<string, CompletedPollSummary> = {};
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      for (const [gJid, summary] of this.lastCompletedByGroup.entries()) {
+        if (summary.finishedAt >= cutoff) {
+          lastCompletedObj[gJid] = summary;
+        }
+      }
+
+      const payload: PersistedPollQuizState = {
+        version: 1,
+        activeSessions,
+        pendingResults: this.pendingResults,
+        lastCompletedByGroup: lastCompletedObj,
+      };
+
+      const tmpPath = `${this.storagePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+      fs.renameSync(tmpPath, this.storagePath);
+      this.onStateChanged?.();
+    } catch (err: any) {
+      console.warn(`⚠️ [PollQuizService] Failed persisting poll state: ${err?.message || err}`);
+    }
   }
 
   /**
@@ -425,15 +892,28 @@ export class PollQuizService {
       pollSendSpacingMs = 700,
     } = params;
 
+    // Bind live transport & leaderboard callback if not already set
+    if (transport) {
+      this.runtimeTransport = transport;
+    }
+    if (onCompleteScore) {
+      this.runtimeOnCompleteScore = onCompleteScore;
+    }
+
+    // If an old session in this group already passed its endsAt, flush it first instead of blocking!
     const existing = this.getActiveSession(groupJid);
     if (existing) {
-      const remMs = Math.max(0, existing.endsAt - Date.now());
-      return {
-        success: false,
-        message:
-          `⏳ Tartan codbixin ah (*${existing.topic}*) ayaa hadda ka socda group-kan (waxaa hadhay ${formatSomaliCountdown(remMs)}).\n` +
-          `Qor \`!poll stop\` haddii aad rabto inaad hadda soo xidho oo natiijada la shaaciyo.`,
-      };
+      if (Date.now() >= existing.endsAt) {
+        await this.finishSession(groupJid, onCompleteScore, transport);
+      } else {
+        const remMs = Math.max(0, existing.endsAt - Date.now());
+        return {
+          success: false,
+          message:
+            `⏳ Tartan codbixin ah (*${existing.topic}*) ayaa hadda ka socda group-kan (waxaa hadhay ${formatSomaliCountdown(remMs)}).\n` +
+            `Qor \`!poll stop\` haddii aad rabto inaad hadda soo xidho oo natiijada la shaaciyo.`,
+        };
+      }
     }
 
     const questions = await generateTopicQuizQuestions(topic, questionCount, ai);
@@ -442,9 +922,10 @@ export class PollQuizService {
     }
 
     const startedAt = Date.now();
-    const endsAt = startedAt + durationMs;
+    const estimatedPostMs = Math.max(0, (questions.length - 1) * pollSendSpacingMs);
+    const provisionalEndsAt = startedAt + durationMs + estimatedPostMs;
     const durationLabel = formatSomaliCountdown(durationMs);
-    const endClock = formatEastAfricaClock(endsAt);
+    const endClock = formatEastAfricaClock(provisionalEndsAt);
 
     // 1. Send warm, natural opening announcement (zero robotic/AI branding!)
     await transport.sendMessage(
@@ -465,11 +946,14 @@ export class PollQuizService {
       creatorJids: Array.from(new Set(creatorJids.filter(Boolean))),
       startedAt,
       durationMs,
-      endsAt,
+      endsAt: provisionalEndsAt,
       timer: null,
       transport,
       finished: false,
     };
+
+    // Register session BEFORE posting polls so early votes on Q#1 while Q#2..Q#N are sending are NEVER lost!
+    this.sessionsByGroup.set(groupJid, session);
 
     // 2. Post every question as a native WhatsApp Poll & capture msgId + messageSecret
     let postedCount = 0;
@@ -492,22 +976,17 @@ export class PollQuizService {
     }
 
     if (postedCount === 0) {
+      this.sessionsByGroup.delete(groupJid);
       return { success: false, message: '⚠️ Polls-kii lama diri karin (hubi xidhiidhka WhatsApp).' };
     }
 
-    // 3. Schedule automatic results announcement when the countdown expires!
-    session.timer = setTimeout(() => {
-      this.finishSession(groupJid, onCompleteScore).catch((err) => {
-        console.error(`❌ [PollQuizService] Failed finishing session for ${groupJid}:`, err);
-      });
-    }, durationMs);
-    if (typeof session.timer.unref === 'function') {
-      session.timer.unref();
-    }
+    // 3. Anchor countdown from the moment all polls are live, persist to disk, and arm timer + watchdog!
+    session.endsAt = Date.now() + durationMs;
+    this.persistState();
+    this.scheduleSessionTimer(session);
 
-    this.sessionsByGroup.set(groupJid, session);
     console.log(
-      `📊 [PollQuizService] Started quiz "${topic}" (${postedCount} polls, ${durationLabel}) in ${groupJid}.`
+      `📊 [PollQuizService] Started quiz "${topic}" (${postedCount} polls, ${durationLabel}, endsAt=${new Date(session.endsAt).toISOString()}) in ${groupJid}.`
     );
     return { success: true, message: `✅ Tartankii (${topic}) wuu bilaabmay!`, session };
   }
@@ -668,6 +1147,8 @@ export class PollQuizService {
       rec.answers.set(params.questionIndex, [...params.selectedIndices]);
     }
 
+    this.persistState();
+
     return {
       recorded: true,
       questionIndex: params.questionIndex,
@@ -720,88 +1201,125 @@ export class PollQuizService {
   }
 
   /**
-   * Closes the active quiz session, computes scores, and announces the winners + answer key in the group.
+   * Closes the active quiz session, computes scores, persists the finished report into the
+   * guaranteed delivery queue, and announces the winners + answer key in the group (with automatic
+   * reconnect/retry if WhatsApp is momentarily offline).
    */
   public async finishSession(
     groupJid: string,
-    onCompleteScore?: (groupJid: string, voterJid: string, points: number) => void
-  ): Promise<{ finished: boolean; winners: WinnerEntry[]; reportText: string }> {
+    onCompleteScore?: (groupJid: string, voterJid: string, points: number) => void,
+    transportOverride?: IMessagingTransport
+  ): Promise<{ finished: boolean; delivered: boolean; winners: WinnerEntry[]; reportText: string }> {
+    if (this.finishingGroups.has(groupJid)) {
+      return { finished: false, delivered: false, winners: [], reportText: '' };
+    }
     const session = this.sessionsByGroup.get(groupJid);
     if (!session || session.finished) {
-      return { finished: false, winners: [], reportText: '' };
+      return { finished: false, delivered: false, winners: [], reportText: '' };
     }
 
-    session.finished = true;
-    if (session.timer) {
-      clearTimeout(session.timer);
-      session.timer = null;
-    }
-
-    // Clean lookup indexes
-    for (const msgId of session.pollMsgIndex.keys()) {
-      this.pollMsgToGroup.delete(msgId);
-    }
-    this.sessionsByGroup.delete(groupJid);
-
-    const rankings = this.computeRankings(session);
-    const winners = rankings.filter((r) => r.correctCount > 0);
-    const top10Winners = winners.slice(0, 10);
-
-    // Sync points with GroupGovernor leaderboard if callback provided
-    if (onCompleteScore) {
-      for (const w of winners) {
-        try {
-          onCompleteScore(groupJid, w.voterJid, w.correctCount);
-        } catch {}
+    this.finishingGroups.add(groupJid);
+    try {
+      session.finished = true;
+      if (session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
       }
-    }
 
-    // Build Answer Key
-    const answerKeyLines = session.questions.map(
-      (q, idx) => `${idx + 1}. ${q.question}\n   ✅ *Jawaabta saxda ah:* ${q.options[q.correctIndex]}`
-    );
+      // Clean lookup indexes
+      for (const msgId of session.pollMsgIndex.keys()) {
+        this.pollMsgToGroup.delete(msgId);
+      }
+      this.sessionsByGroup.delete(groupJid);
 
-    const mentionJids: string[] = [];
-    let winnersSection = '';
+      const rankings = this.computeRankings(session);
+      const winners = rankings.filter((r) => r.correctCount > 0);
+      const top10Winners = winners.slice(0, 10);
 
-    if (top10Winners.length > 0) {
-      const topScore = top10Winners[0].correctCount;
-      const winnerLines = top10Winners.map((w, idx) => {
-        const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
-        const phoneStr = w.phone ? `+${w.phone}` : '';
-        const tagPart = w.voterJid.endsWith('@s.whatsapp.net') ? `@${w.voterJid.split('@')[0]}` : '';
-        if (w.voterJid) mentionJids.push(w.voterJid);
-        const crown = w.correctCount === topScore ? ' 👑' : '';
-        const namePart = w.name && w.name !== phoneStr ? `*${w.name}*` : `*${phoneStr || 'Xubin'}*`;
-        const numDisplay = phoneStr ? ` (${phoneStr}${tagPart ? ` • ${tagPart}` : ''})` : tagPart ? ` (${tagPart})` : '';
-        return `${medal} ${namePart}${numDisplay} — *${w.correctCount}/${w.totalQuestions} sax*${crown}`;
+      // Sync points with GroupGovernor leaderboard if callback provided
+      const scoreCb = onCompleteScore || this.runtimeOnCompleteScore;
+      if (scoreCb) {
+        for (const w of winners) {
+          try {
+            scoreCb(groupJid, w.voterJid, w.correctCount);
+          } catch {}
+        }
+      }
+
+      // Build Answer Key
+      const answerKeyLines = session.questions.map(
+        (q, idx) => `${idx + 1}. ${q.question}\n   ✅ *Jawaabta saxda ah:* ${q.options[q.correctIndex]}`
+      );
+
+      const mentionJids: string[] = [];
+      let winnersSection = '';
+
+      if (top10Winners.length > 0) {
+        const topScore = top10Winners[0].correctCount;
+        const winnerLines = top10Winners.map((w, idx) => {
+          const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
+          const phoneStr = w.phone ? `+${w.phone}` : '';
+          const isValidPhoneJid = w.voterJid.endsWith('@s.whatsapp.net');
+          const tagPart = isValidPhoneJid ? `@${w.voterJid.split('@')[0]}` : '';
+          if (isValidPhoneJid) mentionJids.push(w.voterJid);
+          const crown = w.correctCount === topScore ? ' 👑' : '';
+          const namePart = w.name && w.name !== phoneStr ? `*${w.name}*` : `*${phoneStr || 'Xubin'}*`;
+          const numDisplay = phoneStr ? ` (${phoneStr}${tagPart ? ` • ${tagPart}` : ''})` : tagPart ? ` (${tagPart})` : '';
+          return `${medal} ${namePart}${numDisplay} — *${w.correctCount}/${w.totalQuestions} sax*${crown}`;
+        });
+
+        winnersSection =
+          `🏆 *GUULAYSTAYAASHA & CIDDA SAXDAY (TOP ${top10Winners.length}):*\n\n` +
+          winnerLines.join('\n') +
+          `\n\n🎉 *Hambalyo waad guulaysateen!* 👏🏆✨`;
+      } else if (rankings.length > 0) {
+        winnersSection =
+          `📊 *${rankings.length} qof* ayaa codeeyay, laakiin markan qofna ma helin jawaabta saxda ah.\n` +
+          `💪 Ha niyad-jabin — markan xiga waad heli doontaan insha Allah!`;
+      } else {
+        winnersSection =
+          `📊 Waqtigii codbixintu wuu dhammaaday, welina cod lama diiwaangelin.\n` +
+          `💡 Jawaabaha saxda ah hoos ka eega si aad uga faa'iidaysataan!`;
+      }
+
+      const reportText =
+        `⏰ *WAQTIGII TARTANKU WUU DHAMMAADAY — ${session.topic.toUpperCase()}!* 🔔\n\n` +
+        `${winnersSection}\n\n` +
+        `📚 *JAWAABAHA SAXDA AH:*\n` +
+        answerKeyLines.join('\n');
+
+      const uniqueMentions = mentionJids.length > 0 ? Array.from(new Set(mentionJids)) : undefined;
+
+      // Save last completed report so `!poll result` / `!poll natiijo` still works after auto-expiry!
+      this.lastCompletedByGroup.set(groupJid, {
+        groupJid,
+        topic: session.topic,
+        reportText,
+        finishedAt: Date.now(),
       });
 
-      winnersSection =
-        `🏆 *GUULAYSTAYAASHA & CIDDA SAXDAY (TOP ${top10Winners.length}):*\n\n` +
-        winnerLines.join('\n') +
-        `\n\n🎉 *Hambalyo waad guulaysateen!* 👏🏆✨`;
-    } else if (rankings.length > 0) {
-      winnersSection =
-        `📊 *${rankings.length} qof* ayaa codeeyay, laakiin markan qofna ma helin jawaabta saxda ah.\n` +
-        `💪 Ha niyad-jabin — markan xiga waad heli doontaan insha Allah!`;
-    } else {
-      winnersSection =
-        `📊 Waqtigii codbixintu wuu dhammaaday, welina cod lama diiwaangelin.\n` +
-        `💡 Jawaabaha saxda ah hoos ka eega si aad uga faa'iidaysataan!`;
+      // Enqueue into persistent pending delivery queue BEFORE sending so a disconnect/crash NEVER drops results!
+      const pendingItem: PendingPollResult = {
+        id: `res_${session.id}_${Date.now()}`,
+        groupJid,
+        topic: session.topic,
+        reportText,
+        mentions: uniqueMentions,
+        createdAt: Date.now(),
+        attempts: 0,
+        lastAttemptAt: 0,
+      };
+      this.pendingResults.push(pendingItem);
+      this.persistState();
+      this.ensureWatchdog();
+
+      const targetTransport = transportOverride || this.runtimeTransport || session.transport;
+      const delivered = await this.deliverPendingResult(pendingItem, targetTransport);
+
+      return { finished: true, delivered, winners, reportText };
+    } finally {
+      this.finishingGroups.delete(groupJid);
     }
-
-    const reportText =
-      `⏰ *WAQTIGII TARTANKU WUU DHAMMAADAY — ${session.topic.toUpperCase()}!* 🔔\n\n` +
-      `${winnersSection}\n\n` +
-      `📚 *JAWAABAHA SAXDA AH:*\n` +
-      answerKeyLines.join('\n');
-
-    await session.transport.sendMessage(groupJid, reportText, {
-      mentions: mentionJids.length > 0 ? Array.from(new Set(mentionJids)) : undefined,
-    });
-
-    return { finished: true, winners, reportText };
   }
 
   /**

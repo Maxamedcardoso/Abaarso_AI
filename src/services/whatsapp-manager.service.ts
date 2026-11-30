@@ -138,7 +138,7 @@ export class WhatsAppManagerService {
   private readonly governor: GroupGovernorService = groupGovernorService;
   private readonly prayerTimes: PrayerTimesService = prayerTimesService;
   private readonly groupDmBroadcast: GroupDmBroadcastService;
-  private readonly pollQuiz: PollQuizService = new PollQuizService();
+  private readonly pollQuiz: PollQuizService;
   private autonomousLoopTimer?: NodeJS.Timeout;
   private recentGroupMessages: Map<string, { id: string; sender: string; text: string; timestamp: number }[]> = new Map();
   private revokedGroupMessages: Map<string, RevokedGroupMessage[]> = new Map();
@@ -155,6 +155,7 @@ export class WhatsAppManagerService {
     this.broadcastListsStoragePath = path.join(this.authDir, 'broadcast-lists-cache.json');
     this.broadcast = options?.broadcast || broadcastService;
     this.groupDmBroadcast = new GroupDmBroadcastService({ authDir: this.authDir });
+    this.pollQuiz = new PollQuizService({ authDir: this.authDir });
     if (options?.adminPhones) {
       this.configuredAdminPhones = options.adminPhones;
     }

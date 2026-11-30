@@ -446,6 +446,18 @@ export class TenantManager {
     });
     reminderService.start();
 
+    // Attach live runtime & cloud-sync hook to PollQuizService so active quizzes survive Render restarts!
+    whatsappManager.getPollQuiz().attachRuntime({
+      transport,
+      onCompleteScore: (gJid, voterJid, pts) => {
+        const name = whatsappManager.getContactName(voterJid);
+        whatsappManager.getGovernor().addQuizPoints(gJid, voterJid, pts, name);
+      },
+      onStateChanged: () => {
+        this.markTenantDirty(tenant.id, ['auth'], false);
+      },
+    });
+
     const ctx: TenantContext = {
       tenantId: tenant.id,
       tenant,
