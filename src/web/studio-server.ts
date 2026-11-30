@@ -22,6 +22,13 @@ import { MediaUrlDownloaderService } from '../services/media-url-downloader.serv
 import { PrayerKey, PrayerTimesService } from '../services/prayer-times.service.js';
 import { ALL_PRAYER_KEYS, PrayerPushPayload, PrayerPushService } from '../services/prayer-push.service.js';
 import { ViewsHubError, ViewsHubService } from '../services/views-hub.service.js';
+import {
+  COMMAND_CATEGORIES,
+  PLATFORM_RULES,
+  getCommandsCatalogSummary,
+} from '../services/commands-catalog.js';
+import { generateMasterRulesAndCommandsPdfBuffer } from '../services/user-guide-pdf.service.js';
+import { renderRulesStandalonePageHTML } from './views/rules-section.js';
 import { AppConfig } from '../config/env.js';
 import { BotCategory, PlanTier } from '../tenants/plan-catalog.js';
 import { TenantManager } from '../tenants/tenant-manager.js';
@@ -1204,6 +1211,56 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   app.get('/admin-login', (req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(renderAdminLoginHTML());
+  });
+
+  // ─── Official Rules & All Commands Web Page + Live PDF Download ──────────
+  app.get('/rules', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(renderRulesStandalonePageHTML());
+  });
+
+  app.get('/api/rules/catalog', (_req: Request, res: Response) => {
+    res.json({
+      status: 'ok',
+      summary: getCommandsCatalogSummary(),
+      rules: PLATFORM_RULES,
+      categories: COMMAND_CATEGORIES,
+    });
+  });
+
+  app.get('/api/rules/pdf', (req: Request, res: Response) => {
+    try {
+      const tenantParam = String(req.query.tenant || '').trim();
+      const tokenParam = String(req.query.token || '').trim();
+      let subscriberName = 'CARDOSO AI — Mulkiilaha & Macmiisha';
+      let phone = config.security.adminPhoneNumbers[0] || '';
+      let category: BotCategory = 'personal';
+      let portalUrl = '/rules';
+
+      if (tenantManager && tenantParam && tokenParam) {
+        const tenant = tenantManager.registry.getTenant(tenantParam);
+        if (tenant && tenant.accessToken === tokenParam) {
+          subscriberName = tenant.name || subscriberName;
+          phone = normalizeSubscriptionPhone(tenant.allowedPhone || phone);
+          category = tenant.category;
+          portalUrl = tenantManager.getTenantPortalUrl(tenant);
+        }
+      }
+
+      const pdfBuffer = generateMasterRulesAndCommandsPdfBuffer({
+        subscriberName,
+        phone,
+        category,
+        portalUrl,
+      });
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="CARDOSO_AI_Rules_iyo_Amarrada.pdf"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(pdfBuffer);
+    } catch (err: any) {
+      res.status(500).json({ status: 'error', message: err?.message || 'PDF lama samayn karin' });
+    }
   });
 
   app.post('/api/public/portal-login', (req: Request, res: Response) => {

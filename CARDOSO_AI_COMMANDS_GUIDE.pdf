@@ -3,7 +3,7 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R] /Count 7 >>
+<< /Type /Pages /Kids [7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R 21 0 R 23 0 R 25 0 R 27 0 R] /Count 11 >>
 endobj
 3 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
@@ -15,1250 +15,2554 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>
 endobj
 6 0 obj
-<< /Length 3957 >>
+<< /Length 6752 >>
 stream
 0.059 0.090 0.165 rg
-36.00 781.89 523.28 24.00 re f
+34.00 785.89 527.28 22.00 re f
 0.024 0.714 0.831 rg
-36.00 779.89 523.28 2.00 re f
+34.00 783.89 527.28 2.00 re f
 1.000 1.000 1.000 rg
-BT /F2 9 Tf 46.00 789.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 266.00 789.89 Td (BUUG-TILMAAMEEDKA AMARRADA \(OFFICIAL COMMAND GUIDE\)) Tj ET
-0.886 0.910 0.941 RG
-1 w
-36.00 52.00 523.28 1.00 re S
-0.392 0.455 0.545 rg
-BT /F1 8 Tf 36.00 40.00 Td (CARDOSO AI v1.0.0  Barasho, Dhiirigelin, iyo Horumar | Waxaa diyaariyay Maxamed Daahir) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 8 Tf 499.28 40.00 Td (Bogga 1 ee 7) Tj ET
-0.118 0.161 0.231 RG
-1 w
-0.039 0.098 0.184 rg
-36.00 655.89 523.28 95.00 re B
-0.024 0.714 0.831 rg
-36.00 653.89 523.28 2.00 re f
-1.000 1.000 1.000 rg
-BT /F2 15 Tf 52.00 726.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
 0.220 0.741 0.973 rg
-BT /F2 13 Tf 52.00 706.89 Td (BUUG-TILMAAMEEDKA RASMIGA AH EE AMARRADA) Tj ET
-0.796 0.835 0.882 rg
-BT /F1 9.5 Tf 52.00 688.89 Td (Hagaha Dhammaystiran ee Kala Saaridda Amarrada Admin-ka & Kuwa Dadweynaha Guud) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 52.00 668.89 Td (Taariikhda: November 2026 | Nooca: v1.0.0 Pro | Mulkiilaha: Maxamed Daahir | Xeerka: 100% Amni Xidhan) Tj ET
-0.024 0.714 0.831 rg
-36.00 606.89 4.00 18.00 re f
-0.059 0.090 0.165 rg
-BT /F2 13 Tf 48.00 610.89 Td (1. Nidaamka Amniga & Kala Saaridda Awoodaha \(Security & Permissions\)) Tj ET
-0.392 0.455 0.545 rg
-BT /F1 9 Tf 48.00 596.89 Td (Sidee ayuu bot-ku u kala saaraa cida amarka bixin karta iyo cida loo diidayo?) Tj ET
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 1 / 11) Tj ET
 0.796 0.835 0.882 RG
 1 w
-0.945 0.961 0.976 rg
-36.00 476.89 523.28 110.00 re B
-0.863 0.149 0.149 rg
-BT /F2 9 Tf 48.00 570.89 Td (AWOODDA MAAMULKA \(ADMIN ONLY\):) Tj ET
-0.059 0.090 0.165 rg
-BT /F1 8.5 Tf 48.00 556.89 Td (1. Taleefanka WhatsApp-ka ku xidhan \(Host / Owner\): Marka aad taleefankaaga bot-ka ku xidhan wax ka qorto) Tj ET
-0.059 0.090 0.165 rg
-BT /F1 8.5 Tf 48.00 544.89 Td (   ama amarka ka bixiso \(isFromMe=true\), bot-ku 100% wuxuu u aqoonsanayaa Mulkiilaha rasmiga ah.) Tj ET
-0.059 0.090 0.165 rg
-BT /F1 8.5 Tf 48.00 530.89 Td (2. Lambarada ku jira ADMIN_PHONE_NUMBERS: Lambarkaaga gaarka ah \(sida 252634949642 ee ku qoran .env\)) Tj ET
-0.059 0.090 0.165 rg
-BT /F1 8.5 Tf 48.00 518.89 Td (   xataa haddii aad WhatsApp kale ama taleefan kale ka soo qorto, wuxuu leeyahay awood buuxda.) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 9 Tf 48.00 502.89 Td (AMNIGA DADKA CAADIGA AH \(NON-ADMIN BLOCK\):) Tj ET
-0.278 0.333 0.412 rg
-BT /F1 8.5 Tf 48.00 490.89 Td (Qof kasta oo kale oo qora amarrada maamulka \(sida !status, !kick, !mute, !tagall, !block, !delete\), bot-ku) Tj ET
-0.278 0.333 0.412 rg
-BT /F1 8.5 Tf 48.00 478.89 Td (isla markiiba wuu xannibayaa mana fulinayo, isagoo ku celinaya digniin ah in amarkan uu Admin-ka u xidhan yahay.) Tj ET
-0.024 0.714 0.831 rg
-36.00 432.89 4.00 18.00 re f
-0.059 0.090 0.165 rg
-BT /F2 13 Tf 48.00 436.89 Td (2. Dulmar Guud: Qaybaha Amarrada Bot-ka) Tj ET
+34.00 48.00 527.28 0.80 re S
 0.392 0.455 0.545 rg
-BT /F1 9 Tf 48.00 422.89 Td (Amarrada bot-ka waxay u kala baxaan laba qaybood oo aad u kala fog:) Tj ET
-0.988 0.647 0.647 RG
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.118 0.161 0.231 RG
 1 w
-0.996 0.949 0.949 rg
-36.00 347.89 255.64 65.00 re B
-0.725 0.110 0.110 rg
-BT /F2 9 Tf 46.00 396.89 Td (=4 AMARRADA ADMIN-KA \(OWNER ONLY\)) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 8 Tf 46.00 382.89 Td (" WhatsApp Status \(Stories\) & Auto-View) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 8 Tf 46.00 370.89 Td (" Maamulka Groups-ka \(Kick, Mute, Tagall\)) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 8 Tf 46.00 358.89 Td (" Direct Reply & Cod toos ah) Tj ET
-0.431 0.906 0.718 RG
-1 w
-0.925 0.992 0.961 rg
-303.64 347.89 255.64 65.00 re B
-0.016 0.471 0.341 rg
-BT /F2 9 Tf 313.64 396.89 Td (=â AMARRADA DADWEYNAHA \(EVERYONE\)) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 8 Tf 313.64 382.89 Td (" Barashada & Caawinta Casharrada AI) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 8 Tf 313.64 370.89 Td (" Codadka Voice Notes & Sawirrada) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 8 Tf 313.64 358.89 Td (" Diidmada Fariimaha \(jooji\) & Tirtiridda \(tirtir\)) Tj ET
+0.059 0.090 0.165 rg
+34.00 679.89 527.28 84.00 re B
+0.024 0.714 0.831 rg
+34.00 677.89 527.28 2.00 re f
+1.000 1.000 1.000 rg
+BT /F2 13.5 Tf 48.00 739.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 10 Tf 48.00 720.89 Td (Soo Dhawoow: CARDOSO AI - Mulkiilaha & Macmiisha | Nooca: Qof Caadi ah \(Personal Assistant\)) Tj ET
+0.796 0.835 0.882 rg
+BT /F1 7.8 Tf 48.00 698.89 Td (Lambar: +-- | 68 Amar \(8 Qaybood\) | 6 Xeer | 2026-11-30) Tj ET
+0.063 0.725 0.506 rg
+34.00 645.89 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 649.89 Td (1. SIDA WHATSAPP-KA LOOGU XIDHO \(8-LAMBAR PAIRING CODE\)) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 640.89 Td (Raac 4-tan tallaabo si aad bot-kaaga WhatsApp ugu shiddo daqiiqad gudaheed:) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 550.89 527.28 79.50 re B
+0.063 0.725 0.506 rg
+34.00 550.89 4.00 79.50 re f
+0.059 0.090 0.165 rg
+BT /F2 9.2 Tf 46.00 617.39 Td (Tallaabooyinka Ku Xidhista WhatsApp & Web Dashboard:) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 604.39 Td (1\) Fur WhatsApp-ka taleefankaaga -> Saddexda dhibcood \(ama Settings\) -> Linked Devices.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 592.89 Td (2\) Taabo "Link a Device" kadibna hoosta ka dooro "Link with phone number instead".) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 581.39 Td (3\) Geli koodhka 8-da lambar ah ee laguugu soo diray fariinta \(ama WhatsApp qor !pair si) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 569.89 Td (aad mid cusub u hesho\).) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 558.39 Td (4\) Dashboard-ka & Qaybta Rules-ka: /rules \(Halkaas ka arag dhammaan amarrada & xeerarka!\).) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 475.89 527.28 68.00 re B
+0.545 0.361 0.965 rg
+34.00 475.89 4.00 68.00 re f
+0.059 0.090 0.165 rg
+BT /F2 9.2 Tf 46.00 530.89 Td (2. Waxqabadka Gaarka ah ee Qaybtaada \(Qof Caadi ah \(Personal Assistant\)\):) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 517.89 Td (* 100% Human WhatsApp Persona: Hadallo gaagaaban oo dabiici ah, stickers aamusan & Group) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 506.39 Td (Stealth \(@all aamusnaan\).) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 494.89 Td (* Away Mode & People Memory: Magaca & qofka uu yahay qofku wuu xasuusanayaa sheekadiisuna) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 483.39 Td (way xidhnaanaysaa.) Tj ET
+0.863 0.149 0.149 rg
+34.00 446.89 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 450.89 Td (3. XEERARKA RASMIGA AH, AMNIGA & ANTI-BAN \(OFFICIAL RULES\)) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 441.89 Td (Xeerarkan waxay ilaalinayaan amniga akoonkaaga, qarsoodigaaga & badbaadada lambarkaaga WhatsApp.) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 317.39 527.28 114.00 re B
+0.863 0.149 0.149 rg
+34.00 317.39 4.00 114.00 re f
+0.059 0.090 0.165 rg
+BT /F2 9.2 Tf 46.00 418.39 Td ([AMNI 100%] Kala Saaridda Awoodaha \(Admin vs Dadweyne\)) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 405.39 Td (Amarrada maamulka waxaa fulin kara oo keliya mulkiilaha taleefanka iyo Staff Admins-ka) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 393.89 Td (diiwaangashan.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 382.39 Td (* Taleefanka WhatsApp-ku ku xidhan yahay \(Host / isFromMe\) iyo ADMIN_PHONE_NUMBERS ayaa) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 370.89 Td (leh awoodda buuxda.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 359.39 Td (* Qof kasta oo kale oo isku daya amarro maamul \(sida !status, !kick, !dir-group, !off) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 347.89 Td (group\) isla markiiba waa la xannibayaa.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 336.39 Td (* Xogta wada-hadalka qof kasta \(Memory\) waa mid gooni u xidhan oo aysan dad kale arki) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 324.89 Td (karin.) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 196.39 527.28 114.00 re B
+0.024 0.714 0.831 rg
+34.00 196.39 4.00 114.00 re f
+0.059 0.090 0.165 rg
+BT /F2 9.2 Tf 46.00 297.39 Td ([HUMAN STEALTH] Xeerarka Group-yada & Jawaabta Bani-aadamka) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 284.39 Td (Group-ka dhexdiisa bot-ku wuxuu u dhaqmaa sidii qof caadi ah oo hadallo gaagaaban ku) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 272.89 Td (jawaaba.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 261.39 Td (* Marka laguu @tag gareeyo ama lambarkaaga la xuso \(PN, LID, 063..., 252...\), wuxuu ku) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 249.89 Td (jawaabaa hadal gaaban oo dabiici ah.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 238.39 Td (* Marka @all, @everyone, @dhammaan, ama 4+ qof hal mar la wada tag gareeyo - 100% wuu) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 226.89 Td (aamusayaa \(xitaa "Typing..." ma muujinayo\).) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 215.39 Td (* Qor !off group gudaha group-ka si group-kaas kaliya loo damiyo, ama DM-kaaga si dhammaan) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 203.89 Td (group-yada loo damiyo \(!on group dib u fur\).) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 86.89 527.28 102.50 re B
+0.063 0.725 0.506 rg
+34.00 86.89 4.00 102.50 re f
+0.059 0.090 0.165 rg
+BT /F2 9.2 Tf 46.00 176.39 Td ([ANTI-BAN SHIELD] Xeerarka Fariin-Wadareedka Badbaadada Leh \(!dir-group & !fariin\)) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 163.39 Td (Ilaalinta lambarkaaga WhatsApp si aan loogu xayirin spam ama diris degdeg ah.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 151.89 Td (* !dir-group wuxuu diraa 20 qof dufcaddiiba iyadoo hakad 12-22s ah iyo nasasho qofka) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 140.39 Td (10-aad u dhaxayso.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 128.89 Td (* 20-ka fariin mid walba xaga hore iyo xaga dambe qoraal is-bedbeddelaya ayuu yeeshaa,) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 117.39 Td (qofna mar labaad looma celiyo.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 105.89 Td (* Haddii 3 fariin oo isxiga ay fashilmaan, Emergency Auto-Stop ayaa joojinaya. Wakhti) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 94.39 Td (kasta ku jooji !jooji-group ama 1jooji-group.) Tj ET
 endstream
 endobj
 7 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 6 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 8 0 obj
-<< /Length 7633 >>
+<< /Length 3593 >>
 stream
 0.059 0.090 0.165 rg
-36.00 781.89 523.28 24.00 re f
+34.00 785.89 527.28 22.00 re f
 0.024 0.714 0.831 rg
-36.00 779.89 523.28 2.00 re f
+34.00 783.89 527.28 2.00 re f
 1.000 1.000 1.000 rg
-BT /F2 9 Tf 46.00 789.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 266.00 789.89 Td (BUUG-TILMAAMEEDKA AMARRADA \(OFFICIAL COMMAND GUIDE\)) Tj ET
-0.886 0.910 0.941 RG
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 2 / 11) Tj ET
+0.796 0.835 0.882 RG
 1 w
-36.00 52.00 523.28 1.00 re S
+34.00 48.00 527.28 0.80 re S
 0.392 0.455 0.545 rg
-BT /F1 8 Tf 36.00 40.00 Td (CARDOSO AI v1.0.0  Barasho, Dhiirigelin, iyo Horumar | Waxaa diyaariyay Maxamed Daahir) Tj ET
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 661.39 527.28 102.50 re B
+0.545 0.361 0.965 rg
+34.00 661.39 4.00 102.50 re f
 0.059 0.090 0.165 rg
-BT /F2 8 Tf 499.28 40.00 Td (Bogga 2 ee 7) Tj ET
+BT /F2 9.2 Tf 46.00 750.89 Td ([ZERO BOT LOOP] Edebta Wada-hadalka & Bot-to-Bot Shield) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 737.89 Td (Sheeko dabiici ah oo aan dhammaanayn, stickers aamusan, iyo joojinta laba bot oo) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 726.39 Td (is-weydaarsada.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 714.89 Td (* Stickers iyo reaction emojis \(, , \) qoraal looguma jawaabo \(100% aamusnaan\).) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 703.39 Td (* Fariimaha xidhitaanka \("waan fiicanahay", "alx", "ok", "haye"\) su'aal la'aan waa la) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 691.89 Td (dejiyaa si aysan sheekadu u jiitamin.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 680.39 Td (* Laba bot oo CARDOSO ah ama bot dibadda ah marnaba iskuma jawaabaan \(4-Layer Bot-to-Bot) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 668.89 Td (Loop Shield\).) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 551.89 527.28 102.50 re B
+0.961 0.620 0.043 rg
+34.00 551.89 4.00 102.50 re f
+0.059 0.090 0.165 rg
+BT /F2 9.2 Tf 46.00 641.39 Td ([PRIVACY & OPT-OUT] Xuquuqda Qofka, Opt-Out & Ka-Hortagga Tuugada) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 628.39 Td (Ixtiraamka rabitaanka macmiilka iyo hubinta rasiidhada lacag-bixinta.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 616.89 Td (* Qofkii qora "jooji" ama "stop" toos ayaa looga saarayaa dhammaan liisaska broadcast-ka) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 605.39 Td (\(!fariin & !dir-group\).) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 593.89 Td (* Qofkii qora "!tirtir" ama "!clear" dhammaan taariikhda sheekadiisa waa laga masaxayaa) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 582.39 Td (database-ka.) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 570.89 Td (* Rasiidhada Zaad/eDahab waxaa lagu hubiyaa SLSH vs USD, magaca meheradda, iyo Tix-ka si) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8.2 Tf 46.00 559.39 Td (hal rasiid aan 2 jeer loo marin.) Tj ET
+0.796 0.835 0.882 RG
+0.8 w
+0.973 0.980 0.988 rg
+34.00 453.89 527.28 91.00 re B
 0.024 0.714 0.831 rg
-36.00 731.89 4.00 18.00 re f
+34.00 453.89 4.00 91.00 re f
 0.059 0.090 0.165 rg
-BT /F2 13 Tf 48.00 735.89 Td (QAYBTA 1: AMARRADA ADMIN-KA & MULKIILAHA \(ADMIN ONLY\)) Tj ET
-0.392 0.455 0.545 rg
-BT /F1 9 Tf 48.00 721.89 Td (Amarradan waxaa isticmaali kara oo kaliya taleefanka bot-ku ku xidhan yahay ama lambarada Admin-ka.) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 10.5 Tf 36.00 707.89 Td (=ñ 1.1 WHATSAPP STATUS \(STORIES\) MANAGEMENT:) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 633.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 677.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 681.89 Td (!status <fariin>) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 677.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 681.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 9.2 Tf 46.00 531.89 Td ([LIVE PDF & WEB] Helidda Xeerarka & Buugga Amarrada \(WhatsApp & Web\)) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 663.89 Td (Waxay toos WhatsApp Status ugu soo dhigaysaa qoraal midabbo qurxoon leh oo ay dadka oo dhami arkaan.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 651.89 Td (Tusaale: !status Barasho wacan dhammaan ardayda Soomaaliyeed! =€) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 639.89 Td (Xog: Midabka waxaa loo xushaa si automatic ah ama waxaad raacin kartaa hex code sida #0f5132.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 563.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 607.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 611.89 Td (!status \(Sawir / Cod / Video\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 607.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 611.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F1 8.2 Tf 46.00 518.89 Td (Mar kasta oo amar cusub lagu daro koodhka, PDF-ka iyo Dashboard-ku isku mar ayay) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 593.89 Td (Soo dir sawir, cod \(Voice status\), ama muuqaal adigoo qoraal ahaan ku soo raacinaya !status.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 581.89 Td (Tusaale: Soo dir sawirkaaga adoo caption ku qoraya "!status Maalin wacan") Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 569.89 Td (Xog: Codadka waxaa toos loogu soo dhigaa WhatsApp Audio Status oo leh background color.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 493.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 537.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 541.89 Td (!status-ai [mawduuc]) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 537.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 541.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F1 8.2 Tf 46.00 507.39 Td (is-cusboonaysiiyaan.) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 523.89 Td (AI-da ayaa si dabiici ah u curinaysa fariin dhiirigelin, guul ama xikmad ah oo toos u soo dhigaysa Status.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 511.89 Td (Tusaale: !status-ai dhiirigelin   ama   !status-ai waxbarasho) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 499.89 Td (Xog: Waxay soo saaraysaa 1-2 weedhood oo aad u qoto dheer oo ay ku jiraan emojis qurux badan.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 423.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 467.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 471.89 Td (!view on / off   \(ama view on / off\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 467.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 471.89 Td ([ADMIN KALIYA  ALL-IN-ONE]) Tj ET
+BT /F1 8.2 Tf 46.00 495.89 Td (* WhatsApp-kaaga \(Self-Chat/DM\) ku qor !rules ama !pdf si bot-ku isla markiiba kuugu soo) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 453.89 Td (P HAL AMAR OO WADA JIRA: Daawashada \(Seen\) + Falcelinta \(React\) + Faallada AI \(Comment\) hal mar wada shid ama wada dami!) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 441.89 Td (Tusaale: view on   ama   view off) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 429.89 Td (Xog: Marka aad qorto "view on", bot-ku wuxuu qof kasta u daawanayaa status-ka, wuxuuna kaga bixinayaa emoji iyo faallo Soomaali ah!) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 353.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 397.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 401.89 Td (!autoview on / off) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 397.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 401.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F1 8.2 Tf 46.00 484.39 Td (diro Buugga PDF-ka oo dhammaystiran.) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 383.89 Td (Shid ama dami in bot-ku si toos ah u daawado dhammaan status-yada cusub ee ay dadku soo dhigaan \(Auto Seen\).) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 371.89 Td (Tusaale: !autoview on   ama   !autoview off) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 359.89 Td (Xog: Marka ay furan tahay, bot-ku wuxuu qofka u muujinayaa inuu status-kiisa arkay \(Seen 24/7\).) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 283.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 327.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 331.89 Td (!statusreact on / off) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 327.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 331.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F1 8.2 Tf 46.00 472.89 Td (* Web Dashboard-ka \(/admin, /client, ama /rules\) ka baadh amar kasta, hal gujis ku koobi,) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 313.89 Td (Shid ama dami falcelinta tooska ah ee emoji-ga \(d, =, =O, =%, >2\) marka bot-ku daawado status-ka qofka.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 301.89 Td (Tusaale: !statusreact on   ama   !statusreact off) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 289.89 Td (Xog: Bot-ku wuxuu fahmayaa dareenka status-ka \(hambalyo, aroos, qosol, ganacsi, jimce\) wuxuuna ku dhufanayaa emoji ku habboon.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 213.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 257.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 261.89 Td (!statuscomment on / off) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 257.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 261.89 Td ([ADMIN KALIYA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 243.89 Td (Shid ama dami faallada tooska ah ee AI \(Human Status Comment\) oo qofka loogu reply-gareynayo status-kiisa.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 231.89 Td (Tusaale: !statuscomment on   ama   !statuscomment off) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 219.89 Td (Xog: Bot-ku wuxuu qofka u dirayaa faallo kooban oo Soomaali diirran ah isagoo quote ku samaynaya status-kiisa.) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 10.5 Tf 36.00 191.89 Td (=¬ 1.2 U JAWAABIDDA QOFKA & FARIIMAHA TOOSKA AH \(REPLY & DIRECT MESSAGING\):) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 117.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 161.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 165.89 Td (!reply <lambar> <fariin>) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 161.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 165.89 Td ([ADMIN KALIYA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 147.89 Td (Qof kasta oo WhatsApp haysta fariin toos ah ugu dir adoo magaca bot-ka u adeegsanaya \(waxaa la socon kara sawir/cod\).) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 135.89 Td (Tusaale: !reply 252615000000 Salaan walaal, dalabkaagii waa diyaar!) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 123.89 Td (Xog: Haddii aad sawir soo raaciso, sawirka iyo qoraalkaba wuxuu u dirayaa lambarkaas.) Tj ET
+BT /F1 8.2 Tf 46.00 461.39 Td (ama PDF ka soo degso.) Tj ET
 endstream
 endobj
 9 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 8 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 10 0 obj
-<< /Length 2996 >>
+<< /Length 8770 >>
 stream
 0.059 0.090 0.165 rg
-36.00 781.89 523.28 24.00 re f
+34.00 785.89 527.28 22.00 re f
 0.024 0.714 0.831 rg
-36.00 779.89 523.28 2.00 re f
+34.00 783.89 527.28 2.00 re f
 1.000 1.000 1.000 rg
-BT /F2 9 Tf 46.00 789.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 266.00 789.89 Td (BUUG-TILMAAMEEDKA AMARRADA \(OFFICIAL COMMAND GUIDE\)) Tj ET
-0.886 0.910 0.941 RG
-1 w
-36.00 52.00 523.28 1.00 re S
-0.392 0.455 0.545 rg
-BT /F1 8 Tf 36.00 40.00 Td (CARDOSO AI v1.0.0  Barasho, Dhiirigelin, iyo Horumar | Waxaa diyaariyay Maxamed Daahir) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 8 Tf 499.28 40.00 Td (Bogga 3 ee 7) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 698.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 742.89 140.00 14.00 re f
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 746.89 Td (!reply <fariin> \(Quote\)) Tj ET
-0.063 0.725 0.506 RG
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 3 / 11) Tj ET
+0.796 0.835 0.882 RG
 1 w
-0.925 0.992 0.961 rg
-481.28 742.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 746.89 Td ([ADMIN KALIYA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 728.89 Td (Qof fariintiisa quote ku qabo \(swipe reply\), bot-kuna toos buu qofkaas fariinta ugu celinayaa.) Tj ET
+34.00 48.00 527.28 0.80 re S
 0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 716.89 Td (Tusaale: \(Quote fariinta qofka\) !reply Waan helnay fariintaada, mahadsanid.) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 704.89 Td (Xog: Waxay si toos ah u beegsanaysaa qofka fariintiisa la quote-gareeyay.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 628.89 523.28 62.00 re B
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.024 0.714 0.831 rg
+34.00 741.89 4.00 16.00 re f
 0.059 0.090 0.165 rg
-44.00 672.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 676.89 Td (!cod <lambar> <fariin>) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 672.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 676.89 Td ([ADMIN KALIYA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 658.89 Td (Bot-ka ayaa qoraalkaaga u rogaya Cod Soomaali dabiici ah \(Voice Note\) oo toos ugu diraya lambarkaas.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 646.89 Td (Tusaale: !cod 252615000000 Asc walaal, sidee tahay maanta? Shaqadu sidee tahay?) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 634.89 Td (Xog: Qofku wuxuu helayaa Voice Note la maqli karo oo leh waveform dhab ah.) Tj ET
+BT /F2 11 Tf 44.00 745.89 Td (QAYBTA 1: KANTAROOLKA AI, GROUP TAG & XEERARKA \(HUMAN AI CONTROLS\)) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 736.89 Td (Xakamee goorta uu bot-ku hadlayo, qofka uu ka aamusayo, group-yada, caafimaadka bot-ka & buugga) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 726.39 Td (PDF-ka.) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 558.89 523.28 62.00 re B
+34.00 641.89 527.28 74.00 re B
 0.059 0.090 0.165 rg
-44.00 602.89 140.00 14.00 re f
+42.00 699.89 133.20 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 606.89 Td (!autoreply add <key> | <ans>) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 602.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 606.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 703.39 Td (!rules / !pdf / !amarada) Tj ET
+0.024 0.714 0.831 rg
+180.20 699.89 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 184.20 703.39 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 699.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 703.39 Td ([QOF KASTA / ADMIN) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 588.89 Td (Sameyso ereyo gaar ah oo bot-ku isla markiiba ugu jawaabo macaamiisha adoon AI isticmaalin \(0ms latency\).) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 576.89 Td (Tusaale: !autoreply add goobta | Xafiiskeenu wuxuu ku yaallaa Suuqa Hoose.) Tj ET
+BT /F1 8 Tf 44.00 688.89 Td (Soo dir Buugga Rasmiga ah ee Xeerarka & Dhammaan Amarrada \(PDF dhammaystiran oo toos loogu) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 678.39 Td (soo diro WhatsApp\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 666.89 Td (Tusaale: !rules ama !pdf ama !buug) Tj ET
 0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 564.89 Td (Xog: Eeg dhammaan kuwa kaydsan adoo qoraya: !autoreply list ama tirtir adoo qoraya: !autoreply delete goobta) Tj ET
+BT /F1 7.2 Tf 44.00 657.89 Td (Fiiro: Group-yada !maamul shidan yahay waxay dadka u tustaa xeerarka kooxda; DM/Self-Chat ama) Tj ET
+0.706 0.325 0.035 rg
+BT /F1 7.2 Tf 44.00 648.39 Td ("!rules pdf" waxay soo dirtaa PDF-ka buuxa.) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 572.39 527.28 64.50 re B
+0.059 0.090 0.165 rg
+42.00 620.89 123.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 624.39 Td (!off group / !on group) Tj ET
+0.024 0.714 0.831 rg
+170.60 620.89 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 174.60 624.39 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 620.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 624.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 609.89 Td (Ka dami ama dib u fur jawaabta group-ka. Gudaha group = group-kaas kaliya \(xaqiijintu) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 599.39 Td (DM-kaaga ayay kuu timaaddaa\); DM/Self-Chat = dhammaan group-yada.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 587.89 Td (Tusaale: !off group ama !on group) Tj ET
+0.706 0.325 0.035 rg
+BT /F1 7.2 Tf 44.00 578.89 Td (Fiiro: Wuxuu ku kaydsamaa disk-ga - xitaa haddii bot-ku restart noqdo wuu xasuusanayaa.) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 522.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 551.39 229.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 554.89 Td (!off groups / !on groups / !off group status) Tj ET
+0.024 0.714 0.831 rg
+276.20 551.39 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 280.20 554.89 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 551.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 554.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 540.39 Td (Hal mar ka dami ama dib u fur dhammaan group-yada, ama eeg liiska group-yada xidhan.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 528.89 Td (Tusaale: !off groups / !on groups / !off group status) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 462.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 501.89 210.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 505.39 Td (@Tag / Lambarka Group-ka \(Human Stealth\)) Tj ET
+0.024 0.714 0.831 rg
+257.00 501.89 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 261.00 505.39 Td (CUSUB) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 501.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 505.39 Td ([AUTO HUMAN AI]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 490.89 Td (Marka group lagaa soo @tag gareeyo \(PN/LID\) ama lambarkaaga la qoro \(063.../252...\), wuxuu) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 480.39 Td (ugu jawaabaa hadal gaaban oo bani-aadam u eg. @all/@everyone/@dhammaan wuu ka aamusaa!) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 468.89 Td (Tusaale: @252634xxxxxx xagee joogtaa? ama 0634xxxxxx ii waran) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 413.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 441.89 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 445.39 Td (!on / !off) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 441.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 445.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 430.89 Td (Shid ama dami AI Chatbot-ka guud ahaan \(Master AI Switch\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 419.39 Td (Tusaale: !off \(aamusnaan guud\) / !on \(shid AI\)) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 353.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 392.39 152.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 395.89 Td (!off <lambar> / !on <lambar>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 392.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 395.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 381.39 Td (Qof gaar ah ka dami ama dib ugu fur AI-ga, jawaabta status-ka, iyo call-reject-ga \(Chat) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 370.89 Td (aamusan\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 359.39 Td (Tusaale: !off 252634xxxxxx ama quote fariintooda + !off) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 303.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 332.39 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 335.89 Td (!off list) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 332.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 335.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 321.39 Td (Soo bandhig liiska dhammaan lambarrada AI-gu hadda ka xidhan yahay.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 309.89 Td (Tusaale: !off list) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 243.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 282.89 181.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 286.39 Td (!info / !info errors / !info clear) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 282.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 286.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 271.89 Td (Eeg xaaladda bot-ka \(WhatsApp, RAM, Uptime, Group AI, Auto-View\) iyo dhammaan khaladaadka oo) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 261.39 Td (wata faylka & line-ka.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 249.89 Td (Tusaale: !info / !info errors / !info clear) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 194.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 222.89 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 226.39 Td (!maamul / !bot-help) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 222.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 226.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 211.89 Td (Soo bandhig liiska degdegga ah ee amarrada maamulka gudaha WhatsApp.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 200.39 Td (Tusaale: !maamul) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 144.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 173.39 138.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 176.89 Td (!cardoso on / off / stats) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 173.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 176.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 162.39 Td (Shid/dami bot-ka guud ahaan ama group-kan oo keliya, ama eeg stats-ka.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 150.89 Td (Tusaale: !cardoso off / !cardoso on / !cardoso stats) Tj ET
+0.063 0.725 0.506 rg
+34.00 117.89 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 121.89 Td (QAYBTA 2: DIRISTA PRIVATE DM GROUP \(!DIR-GROUP\) & SMART BROADCAST) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 112.89 Td (U dir fariimo shakhsiyeed xubnaha group-yada \(20 qof dufcaddiiba\) ama contacts-kaaga iyadoo) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 102.39 Td (Anti-Ban ilaalinayso.) Tj ET
 endstream
 endobj
 11 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 10 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 12 0 obj
-<< /Length 7635 >>
+<< /Length 9095 >>
 stream
 0.059 0.090 0.165 rg
-36.00 781.89 523.28 24.00 re f
+34.00 785.89 527.28 22.00 re f
 0.024 0.714 0.831 rg
-36.00 779.89 523.28 2.00 re f
+34.00 783.89 527.28 2.00 re f
 1.000 1.000 1.000 rg
-BT /F2 9 Tf 46.00 789.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 266.00 789.89 Td (BUUG-TILMAAMEEDKA AMARRADA \(OFFICIAL COMMAND GUIDE\)) Tj ET
-0.886 0.910 0.941 RG
-1 w
-36.00 52.00 523.28 1.00 re S
-0.392 0.455 0.545 rg
-BT /F1 8 Tf 36.00 40.00 Td (CARDOSO AI v1.0.0  Barasho, Dhiirigelin, iyo Horumar | Waxaa diyaariyay Maxamed Daahir) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 8 Tf 499.28 40.00 Td (Bogga 4 ee 7) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 10.5 Tf 36.00 756.89 Td (=e 1.3 MAAMULKA KOOXAHA \(GROUP MANAGEMENT 100% CONTROL\):) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 682.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 726.89 140.00 14.00 re f
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 730.89 Td (!tagall [fariin] / !dhammaan) Tj ET
-0.063 0.725 0.506 RG
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 4 / 11) Tj ET
+0.796 0.835 0.882 RG
 1 w
-0.925 0.992 0.961 rg
-481.28 726.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 730.89 Td ([ADMIN KALIYA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 712.89 Td (Dhammaan xubnaha kooxda hal mar tag ku wada dhufo si qof kasta fariinta ogeysiiska ah u gaarto.) Tj ET
+34.00 48.00 527.28 0.80 re S
 0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 700.89 Td (Tusaale: !tagall Shir degdeg ah ayaa bilaabmaya 8:00 Habeenimo!) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 688.89 Td (Xog: Bot-ku wuxuu soo saarayaa liiska xubnaha oo dhan isagoo mid kasta @tag ku dhufanaya.) Tj ET
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 612.89 523.28 62.00 re B
+34.00 699.39 527.28 64.50 re B
 0.059 0.090 0.165 rg
-44.00 656.89 140.00 14.00 re f
+42.00 747.89 214.80 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 660.89 Td (!kick @user / !kick <lambar>) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 656.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 660.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 751.39 Td (!dir-group <Magaca Group-ka> | <Fariinta>) Tj ET
+0.024 0.714 0.831 rg
+261.80 747.89 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 265.80 751.39 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 747.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 751.39 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 642.89 Td (Xubin ka saar kooxda WhatsApp-ka. Wuxuu u qorayaa: =K Macasalaama [Magaca/Number]!) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 630.89 Td (Tusaale: !kick @252615123456   ama   !kick 252615123456   ama   quote fariintooda) Tj ET
+BT /F1 8 Tf 44.00 736.89 Td (U dir Private DM 20 qof dufcaddiiba oo group-kaas ku jira \(Self-Chat-kaaga ka dir\). Qof) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 726.39 Td (walba xaga hore & dambe qoraal is-bedbeddelaya ayuu helaa, mar labaadna looma diro!) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 714.89 Td (Tusaale: !dir-group Ardayda Tech | Berri 8:00 kulan baa jira \(ama + halkii |\)) Tj ET
 0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 618.89 Td (Xog: Bot-ku wuxuu si xushmad leh u sagootinayaa qofka isagoo magaciisa ama lambarkiisa ugu yeedhaya.) Tj ET
+BT /F1 7.2 Tf 44.00 705.89 Td (Fiiro: Anti-Ban: Hakad 12-22s qofkiiba + nasasho 30-45s qofka 10-aad + Emergency Stop.) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 542.89 523.28 62.00 re B
+34.00 639.39 527.28 55.00 re B
 0.059 0.090 0.165 rg
-44.00 586.89 140.00 14.00 re f
+42.00 678.39 224.40 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 590.89 Td (!add <lambar> / !add @user) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 586.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 590.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 681.89 Td (!dir-group list / !dir-group 1 | <Fariinta>) Tj ET
+0.024 0.714 0.831 rg
+271.40 678.39 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 275.40 681.89 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 678.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 681.89 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 572.89 Td (Xubin cusub ku dar kooxda adigoo isticmaalaya lambarkiisa taleefanka ama @mention, wuxuuna u dirayaa fariinta rasmiga ah ee soo dhawaynta.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 560.89 Td (Tusaale: !add 252615123456   ama   !add @252615123456) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 548.89 Td (Xog: Fariinta soo dhawaynta: "Soo dhawoow walaal [Magaca]! Ku soo dhawow group...") Tj ET
+BT /F1 8 Tf 44.00 667.39 Td (Soo saar liiska group-yadaada oo lambarsan iyo tirada dadka hore loogu diray, kadibna) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 656.89 Td (lambarka liiska wax ku dir.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 645.39 Td (Tusaale: !dir-group list kadib !dir-group 1 | Fariintaada) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 472.89 523.28 62.00 re B
+34.00 579.39 527.28 55.00 re B
 0.059 0.090 0.165 rg
-44.00 516.89 140.00 14.00 re f
+42.00 618.39 147.60 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 520.89 Td (!promote @user / !dalacsii) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 516.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 520.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 621.89 Td (!jooji-group / 1jooji-group) Tj ET
+0.024 0.714 0.831 rg
+194.60 618.39 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 198.60 621.89 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 618.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 621.89 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 502.89 Td (Xubin caadi ah ka dhig Admin kooxda dhexdeeda.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 490.89 Td (Tusaale: !promote @252615123456) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 478.89 Td (Xog: Qofka wuxuu markiiba noqonayaa Group Admin.) Tj ET
+BT /F1 8 Tf 44.00 607.39 Td (Isla markiiba jooji dirista !dir-group ee socota \(intii baxday way kaydsan yihiin mana lagu) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 596.89 Td (celinayo\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 585.39 Td (Tusaale: !jooji-group ama 1jooji-group) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 402.89 523.28 62.00 re B
+34.00 519.39 527.28 55.00 re B
 0.059 0.090 0.165 rg
-44.00 446.89 140.00 14.00 re f
+42.00 558.39 181.20 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 450.89 Td (!demote @user / !hoos-u-dhig) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 446.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 450.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 561.89 Td (!dir-group reset <Magaca Group-ka>) Tj ET
+0.024 0.714 0.831 rg
+228.20 558.39 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 232.20 561.89 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 558.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 561.89 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 432.89 Td (Maamulnimada ka qaad Admin kooxda ku jira oo xubin caadi ah ka dhig.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 420.89 Td (Tusaale: !demote @252615123456) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 408.89 Td (Xog: Awooddii maamulnimo ayaa laga qaadayaa.) Tj ET
+BT /F1 8 Tf 44.00 547.39 Td (Nadiifi liiska dadkii hore fariinta loogu diray ee group-kaas marka aad fariin cusub oo kale) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 536.89 Td (bilaabayso.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 525.39 Td (Tusaale: !dir-group reset Ardayda Tech) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 332.89 523.28 62.00 re B
+34.00 469.89 527.28 44.50 re B
 0.059 0.090 0.165 rg
-44.00 376.89 140.00 14.00 re f
+42.00 498.39 200.40 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 380.89 Td (!mute / !xidh   &   !unmute / !fur) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 376.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 380.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 501.89 Td (!fariin <qoraal> / !broadcast <qoraal>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 498.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 501.89 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 362.89 Td (!mute waxay kooxda ka dhigaysaa mid Admins oo kaliya hadli karaan; !unmute waxay u furaysaa dhammaan xubnaha.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 350.89 Td (Tusaale: !mute   \(Kooxda waa la xidhay\)   /   !unmute   \(Kooxda waa la furay\)) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 338.89 Td (Xog: Aad bay u faa'iido badan tahay marka casharro ama ogeysiisyo socdaan.) Tj ET
+BT /F1 8 Tf 44.00 487.39 Td (U dir fariin shakhsiyeed \(Personalized\) ilaa 50 qof oo cusub oo contacts-kaaga ah.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 475.89 Td (Tusaale: !fariin Salaan {name}, waxaan haynaa ogeysiis cusub!) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 262.89 523.28 62.00 re B
+34.00 409.89 527.28 55.00 re B
 0.059 0.090 0.165 rg
-44.00 306.89 140.00 14.00 re f
+42.00 448.89 120.00 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 310.89 Td (!grouplink / !link) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 306.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 310.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 452.39 Td (!barasho [Magacaaga]) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 448.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 452.39 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 292.89 Td (Soo qaad link-ga tooska ah ee kooxda lagu soo galo \(WhatsApp Invite Link\).) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 280.89 Td (Tusaale: !grouplink   ama   !link) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 268.89 Td (Xog: Wuxuu soo saarayaa link-ga sida: https://chat.whatsapp.com/...) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 10.5 Tf 36.00 240.89 Td (™ 1.4 PROFILE-KA BOT-KA, FARIIMAHA & BROADCAST:) Tj ET
+BT /F1 8 Tf 44.00 437.89 Td (Olole barasho Soomaali ah oo kala saara contacts-ka magacoodu kaydsan yahay iyo kuwa aan) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 427.39 Td (magac lahayn.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 415.89 Td (Tusaale: !barasho Maxamed) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 166.89 523.28 62.00 re B
+34.00 360.39 527.28 44.50 re B
 0.059 0.090 0.165 rg
-44.00 210.89 140.00 14.00 re f
+42.00 388.89 120.00 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 214.89 Td (!setname <magac> / !setbio <bio>) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 210.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 214.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 392.39 Td (!jooji) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 388.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 392.39 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 196.89 Td (Beddel magaca rasmiga ah ee bot-ka WhatsApp-ka ama qoraalka About/Bio-ga.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 184.89 Td (Tusaale: !setname CARDOSO AI PRO   /   !setbio Barasho, Dhiirigelin, iyo Horumar) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 172.89 Td (Xog: Magaca iyo Bio-ga WhatsApp profile-ka ayaa isla markiiba is beddelaya.) Tj ET
+BT /F1 8 Tf 44.00 377.89 Td (Isla markiiba jooji fariin-wadareedka \(!fariin, !barasho, ama !dir-group\) ee hadda socota.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 366.39 Td (Tusaale: !jooji) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 96.89 523.28 62.00 re B
+34.00 300.39 527.28 55.00 re B
 0.059 0.090 0.165 rg
-44.00 140.89 140.00 14.00 re f
+42.00 339.39 214.80 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 144.89 Td (!setpp \(Sawir la socdo\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 140.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 144.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 342.89 Td (!contacts / !fariin stats / !fariin reset) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 339.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 342.89 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 126.89 Td (Beddel sawirka Profile Picture-ka ee bot-ka adigoo sawir cusub soo diraya.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 114.89 Td (Tusaale: Sawirkaaga soo dir adoo qoraal ku soo raacinaya: !setpp) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 102.89 Td (Xog: Profile-ka bot-ka ayaa isla markiiba sawirkaas qaadanaya.) Tj ET
+BT /F1 8 Tf 44.00 328.39 Td (Eeg wadarta contacts-ka, inta fariinta gaadhay & inta hadhay, ama dib u bilow liiska) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 317.89 Td (broadcast-ka.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 306.39 Td (Tusaale: !contacts / !fariin stats / !fariin reset) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 250.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 279.39 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 282.89 Td (!fariin-test <qoraal>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 279.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 282.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 268.39 Td (Tijaabi sida fariintaadu qofka ugu muuqanayso \(Preview\) ka hor inta aadan dadka u dirin.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 256.89 Td (Tusaale: !fariin-test Salaan dhammaan, qiime dhimis baa jirta!) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 190.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 229.89 181.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 233.39 Td (!dar <lambarro> / !shub \(ama .vcf\)) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 229.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 233.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 218.89 Td (Gacanta ku dar lambarro cusub, ka soo gali faylasha kaydsan \(!shub\), ama toos u soo dir fayl) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 208.39 Td (contacts .vcf/.csv.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 196.89 Td (Tusaale: !dar 252634111111, 252634222222 / !shub) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 130.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 169.89 166.80 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 173.39 Td (!bclist / !bc cod / !bc podcast) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 169.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 173.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 158.89 Td (Maamul WhatsApp Broadcast Lists \(list/add/sync\) una dir Cod Voice Note ama Podcast toos ah) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 148.39 Td (liiskaas.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 136.89 Td (Tusaale: !bclist / !bc cod 1 Salaan dhammaan / !bc podcast 1 Mawduuc) Tj ET
+0.545 0.361 0.965 rg
+34.00 103.89 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 107.89 Td (QAYBTA 3: WHATSAPP STATUS \(STORIES\), AUTO-VIEW & LINK CAMPAIGN) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 98.89 Td (Soo dhig status qoraal/sawir/video/cod, daawo status-yada dadka 24/7, kuna maamul is-dhaafsiga) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 88.39 Td (link-yada.) Tj ET
 endstream
 endobj
 13 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 12 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 14 0 obj
-<< /Length 2222 >>
+<< /Length 8598 >>
 stream
 0.059 0.090 0.165 rg
-36.00 781.89 523.28 24.00 re f
+34.00 785.89 527.28 22.00 re f
 0.024 0.714 0.831 rg
-36.00 779.89 523.28 2.00 re f
+34.00 783.89 527.28 2.00 re f
 1.000 1.000 1.000 rg
-BT /F2 9 Tf 46.00 789.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 266.00 789.89 Td (BUUG-TILMAAMEEDKA AMARRADA \(OFFICIAL COMMAND GUIDE\)) Tj ET
-0.886 0.910 0.941 RG
-1 w
-36.00 52.00 523.28 1.00 re S
-0.392 0.455 0.545 rg
-BT /F1 8 Tf 36.00 40.00 Td (CARDOSO AI v1.0.0  Barasho, Dhiirigelin, iyo Horumar | Waxaa diyaariyay Maxamed Daahir) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 8 Tf 499.28 40.00 Td (Bogga 5 ee 7) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 698.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 742.89 140.00 14.00 re f
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 746.89 Td (!delete / !tirtir   &   !react <emoji>) Tj ET
-0.063 0.725 0.506 RG
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 5 / 11) Tj ET
+0.796 0.835 0.882 RG
 1 w
-0.925 0.992 0.961 rg
-481.28 742.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 746.89 Td ([ADMIN KALIYA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 728.89 Td (!delete waxay fariinta u tirtiraysaa dhammaan dadka \(Delete for Everyone\); !react waxay ku dhufanaysaa emoji.) Tj ET
+34.00 48.00 527.28 0.80 re S
 0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 716.89 Td (Tusaale: \(Quote fariinta\) !delete   ama   \(Quote fariinta\) !react d) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 704.89 Td (Xog: Kaliya quote ku qabo fariinta aad rabto inaad tirtirto ama emoji ku dhufato.) Tj ET
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
 0.886 0.910 0.941 RG
-1 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 628.89 523.28 62.00 re B
+34.00 708.89 527.28 55.00 re B
 0.059 0.090 0.165 rg
-44.00 672.89 140.00 14.00 re f
+42.00 747.89 120.00 13.00 re f
 0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 676.89 Td (!fariin <qoraal>   &   !contacts) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 672.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 676.89 Td ([ADMIN KALIYA]) Tj ET
+BT /F2 7.5 Tf 47.00 751.39 Td (!view on / !view off) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 747.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 751.39 Td ([ADMIN ONLY]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 658.89 Td (!fariin waxay 50 qof oo cusub u diraysaa fariin shakhsiyeed; !contacts waxay soo bandhigaysaa xogta dadka kaydsan.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 646.89 Td (Tusaale: !fariin Salaan dhammaan, waxaan haynaa ogeysiis cusub.   /   !contacts) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 634.89 Td (Xog: Smart Broadcast wuxuu fariinta ugu yeerayaa magaca qof kasta \(Personalized\).) Tj ET
+BT /F1 8 Tf 44.00 736.89 Td (HAL AMAR OO WADA JIRA: Daawashada Status-ka \(Seen\) + Emoji Reaction + Faallada AI hal mar) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 726.39 Td (wada shid ama dami.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 714.89 Td (Tusaale: !view on ama view off) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 648.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 687.89 133.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 691.39 Td (!status <qoraal / media>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 687.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 691.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 676.89 Td (WhatsApp Status cusub soo dhig: qoraal midabbo leh, ama sawir/video/cod wata caption) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 666.39 Td (!status.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 654.89 Td (Tusaale: !status Maalin wanaagsan dhammaan asxaabta!) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 588.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 627.89 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 631.39 Td (!status-ai [mawduuc]) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 627.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 631.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 616.89 Td (AI ayaa si dabiici ah u curinaysa status xikmad, dhiirigelin, ama ganacsi ah kadibna toos u) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 606.39 Td (dhigaysa.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 594.89 Td (Tusaale: !status-ai dhiirigelin ama !status-ai ganacsi) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 539.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 567.89 157.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 571.39 Td (!statusviews / !daawadeyaasha) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 567.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 571.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 556.89 Td (Soo saar liiska dadka daawatay status-kaaga \(magaca, lambarka & waqtiga\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 545.39 Td (Tusaale: !statusviews ama !daawadeyaasha) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 479.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 518.39 133.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 521.89 Td (!deletestatus [id / all]) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 518.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 521.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 507.39 Td (Tirtir status-kii ugu dambeeyay, mid gaar ah, ama dhammaan status-yada \(Delete for) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 496.89 Td (everyone\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 485.39 Td (Tusaale: !deletestatus / !deletestatus all) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 419.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 458.39 248.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 461.89 Td (!autoview / !statusreact / !statuscomment on|off) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 458.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 461.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 447.39 Td (Si kala gaar ah u shid/dami Auto-Seen, Emoji Reactions, ama Faallada AI ee status-yada) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 436.89 Td (dadka.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 425.39 Td (Tusaale: !autoview on / !statusreact on / !statuscomment off) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 359.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 398.39 224.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 401.89 Td (!statusmode / !statuscooldown / !statusinfo) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 398.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 401.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 387.39 Td (Dooro nooca falcelinta \(reaction/comment/both\), deji saacadaha cooldown, ama eeg warbixinta) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 376.89 Td (Status AI.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 365.39 Td (Tusaale: !statusmode both / !statuscooldown 4 / !statusinfo) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 299.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 338.39 171.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 341.89 Td (!link on / !link off / !link set) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 338.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 341.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 327.39 Td (Status Link Campaign Mode: Deji flyer + WhatsApp link si dadka link soo dira status loogu) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 316.89 Td (dhigo looguna celiyo kaaga.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 305.39 Td (Tusaale: !link set https://wa.me/252634xxxxxx / !link on / !link off) Tj ET
+0.961 0.620 0.043 rg
+34.00 272.39 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 276.39 Td (QAYBTA 4: MAAMULKA KOOXAHA & AUTONOMOUS AI GOVERNOR \(GROUPS 100%\)) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 267.39 Td (Xakamee groups-kaaga oo dhan: Anti-Link, 3-Strike Profanity, Polls, Curfew, Ghost Vault &) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 256.89 Td (Auto-Add.) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 191.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 230.39 176.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 233.89 Td (!maamul on [magaca] / !maamul off) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 230.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 233.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 219.39 Td (Autonomous Takeover: Bot-ku 24/7 ha ilaaliyo kooxda \(Anti-Link Auto-Kick, Anti-Cay) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 208.89 Td (3-Strikes, Auto-Welcome\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 197.39 Td (Tusaale: !maamul on ama !maamul on Jaamacadda) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 131.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 170.39 210.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 173.89 Td (!maamul enhance / topic / rules / status) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 170.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 173.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 159.39 Td (AI Logo & Description u samee kooxda, soo dhig doodda maalinta, xeerarka kooxda, ama eeg) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 148.89 Td (liiska groups-ka la maamulo.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 137.39 Td (Tusaale: !maamul enhance / !maamul topic / !maamul rules / !maamul status) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 71.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 110.39 238.80 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 113.89 Td (!maamul lock / unlock / strikes / clearstrikes) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 110.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 113.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 99.39 Td (Xidh/fur beddelista xogta kooxda, eeg xubnaha qaba digniinaha \(Strikes 1-3\), ama ka tirtir) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 88.89 Td (digniinaha qof gaar ah.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 77.39 Td (Tusaale: !maamul strikes / !maamul clearstrikes @user) Tj ET
 endstream
 endobj
 15 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 14 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 16 0 obj
-<< /Length 6956 >>
+<< /Length 8596 >>
 stream
 0.059 0.090 0.165 rg
-36.00 781.89 523.28 24.00 re f
+34.00 785.89 527.28 22.00 re f
 0.024 0.714 0.831 rg
-36.00 779.89 523.28 2.00 re f
+34.00 783.89 527.28 2.00 re f
 1.000 1.000 1.000 rg
-BT /F2 9 Tf 46.00 789.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 266.00 789.89 Td (BUUG-TILMAAMEEDKA AMARRADA \(OFFICIAL COMMAND GUIDE\)) Tj ET
-0.886 0.910 0.941 RG
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 6 / 11) Tj ET
+0.796 0.835 0.882 RG
 1 w
-36.00 52.00 523.28 1.00 re S
+34.00 48.00 527.28 0.80 re S
 0.392 0.455 0.545 rg
-BT /F1 8 Tf 36.00 40.00 Td (CARDOSO AI v1.0.0  Barasho, Dhiirigelin, iyo Horumar | Waxaa diyaariyay Maxamed Daahir) Tj ET
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 719.39 527.28 44.50 re B
 0.059 0.090 0.165 rg
-BT /F2 8 Tf 499.28 40.00 Td (Bogga 6 ee 7) Tj ET
+42.00 747.89 152.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 751.39 Td (!tagall [fariin] / !dhammaan) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 747.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 751.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 736.89 Td (Dhammaan xubnaha kooxda hal mar @tag ku wada dhufo ogeysiis muhiim ah.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 725.39 Td (Tusaale: !tagall Shir degdeg ah caawa 8:00 PM!) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 669.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 698.39 147.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 701.89 Td (!add <lambar> / !kick @user) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 698.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 701.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 687.39 Td (Xubin cusub ku dar kooxda \(+ soo dhawayn\) ama qof ka saar kooxda \(+ sagootin\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 675.89 Td (Tusaale: !add 252634xxxxxx / !kick @user) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 620.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 648.89 162.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 652.39 Td (!promote @user / !demote @user) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 648.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 652.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 637.89 Td (Xubin ka dhig Group Admin \(!dalacsii\) ama ka qaad maamulnimada \(!hoos-u-dhig\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 626.39 Td (Tusaale: !promote @user / !demote @user) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 570.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 599.39 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 602.89 Td (!mute / !unmute) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 599.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 602.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 588.39 Td (Xidh kooxda \(Admins oo kaliya ayaa qori kara\) ama dib u fur dhammaan xubnaha.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 576.89 Td (Tusaale: !mute \(ama !xidh\) / !unmute \(ama !fur\)) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 521.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 549.89 128.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 553.39 Td (!grouplink / !groupinfo) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 549.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 553.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 538.89 Td (Soo qaad WhatsApp Invite Link-ga kooxda ama xogta xubnaha & admins-ka kooxda.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 527.39 Td (Tusaale: !grouplink / !groupinfo) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 471.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 500.39 171.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 503.89 Td (!poll <su'aal> | <opt1> | <opt2>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 500.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 503.89 Td ([GROUP ADMIN]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 489.39 Td (Samee codbixin WhatsApp Poll ah oo toos ah gudaha group-ka.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 477.89 Td (Tusaale: !poll Goormaynu kulannaa? | Caawa 8PM | Berri 4PM) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 422.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 450.89 128.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 454.39 Td (!curfew on/off / !hurdo) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 450.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 454.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 439.89 Td (Smart Night Curfew: Group-ka habeenkii saacad cayiman si toos ah u xidh, subaxdiina u fur.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 428.39 Td (Tusaale: !curfew on 23 6 / !curfew off) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 372.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 401.39 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 404.89 Td (!ghost / !deleted) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 401.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 404.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 390.39 Td (Ghost Vault: Soo saar fariimihii la tirtiray \(Delete for everyone\) ee kooxda dhexdeeda.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 378.89 Td (Tusaale: !ghost) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 323.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 351.89 142.80 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 355.39 Td (!autoadd on/off/run/status) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 351.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 355.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 340.89 Td (Maalin walba xubno cusub oo contacts-kaaga ah si toos ah ugu dar group-ka \(Auto-Growth\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 329.39 Td (Tusaale: !autoadd on 5 / !autoadd run / !autoadd status) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 273.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 302.39 210.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 305.89 Td (!schedule HH:MM <fariin> / list / cancel) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 302.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 305.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 291.39 Td (Deji xayeysiis ama ogeysiis waqti go'an si toos ah loogu diro group-ka.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 279.89 Td (Tusaale: !schedule 20:00 Casharkii wuu bilaabmayaa! / !schedule list) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 213.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 252.89 166.80 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 256.39 Td (!leaderboard / !inactive [days]) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 252.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 256.39 Td ([ADMIN / GROUP]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 241.89 Td (Eeg xididdada quiz-ka kooxda \(!leaderboard\) ama soo saar xubnaha aamusan ee aan wax qorin) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 231.39 Td (\(!inactive 7\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 219.89 Td (Tusaale: !leaderboard / !inactive 14) Tj ET
+0.545 0.361 0.965 rg
+34.00 186.89 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 190.89 Td (QAYBTA 5: PODCAST STUDIO, CODKA SOOMAALIGA, SAWIRRADA & CODE) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 181.89 Td (Soo saar Podcast 2-qof ah, codad dabiici ah, sawirro AI ah, qoraal u beddelista codka &) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 171.39 Td (JavaScript runner.) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 105.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 144.89 162.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 148.39 Td (!podcast [mawduuc / daqiiqado]) Tj ET
 0.024 0.714 0.831 rg
-36.00 731.89 4.00 18.00 re f
-0.059 0.090 0.165 rg
-BT /F2 13 Tf 48.00 735.89 Td (QAYBTA 2: AMARRADA DADWEYNAHA GUUD & ARDAYDA \(PUBLIC COMMANDS\)) Tj ET
-0.392 0.455 0.545 rg
-BT /F1 9 Tf 48.00 721.89 Td (Amarradan iyo adeegyadan waxaa si xor ah u isticmaali kara qof kasta, macmiil kasta, ama arday kasta.) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 10.5 Tf 36.00 707.89 Td (<“ 2.1 WADA-HADALKA AI-DA & CAAWINTA CASHARRADA \(STUDENT ADVISING\):) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 633.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 677.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 681.89 Td (Qor Su'aashaada \(Chat toos ah\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 677.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 681.89 Td ([QOF KASTA]) Tj ET
+209.00 144.89 32.00 13.00 re f
+1.000 1.000 1.000 rg
+BT /F2 6.5 Tf 213.00 148.39 Td (CUSUB) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 144.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 148.39 Td ([ADMIN / CREATOR]) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 663.89 Td (Chat-ka gaarka ah \(1-on-1\): Qofku wuxuu qori karaa su'aal kasta oo cashar, xisaab, programming, ama nolosha ah.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 651.89 Td (Tusaale: Asc walaal, sideen Python ugu qoraa For Loop? I sharax.) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 639.89 Td (Xog: Bot-ku wuxuu ku jawaabayaa Af-Soomaali dabiici ah oo asluub leh, sharaxaad dhammaystiran leh.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 563.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 607.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 611.89 Td (@cardoso <su'aal> \(Kooxaha dhexdeeda\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 607.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 611.89 Td ([QOF KASTA]) Tj ET
+BT /F1 8 Tf 44.00 133.89 Td (NotebookLM-style Somali Podcast Studio: Samee barnaamij cod ah oo Safa & Maxamed kaga) Tj ET
 0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 593.89 Td (Kooxaha \(Groups-ka\) dhexdeeda, qofku marka uu rabo inuu bot-ka la hadlo wuxuu ku xusayaa @cardoso ama !cardoso.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 581.89 Td (Tusaale: @cardoso waa maxay farqiga u dhexeeya Variable iyo Function?) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 569.89 Td (Xog: Xeerka Muhiimka ah: Marka @cardoso la qoro, bot-ku MARNARBA cod kuma jawaabayo, wuxuu ku jawaabayaa qoraal.) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 10.5 Tf 36.00 541.89 Td (<™ 2.2 CODADKA \(VOICE NOTES\) & SAWIRRADA \(IMAGES\):) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 467.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 511.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 515.89 Td (Soo Duub Cod \(Voice Note\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 511.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 515.89 Td ([QOF KASTA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 497.89 Td (Qofku cod kasta hadduu soo duubo, bot-ku si toos ah ayuu u dhagaysanayaa, wuxuuna ugu jawaabayaa Cod ama Qoraal.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 485.89 Td (Tusaale: Qofku wuxuu soo duubayaa: "Walaal waxaan rabaa inaad xisaabtan iga caawiso...") Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 473.89 Td (Xog: Xataa haddii codka la soo diro isagoo View-Once \(1ã\) ah, bot-ku wuu furayaa oo dhagaysanayaa.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 397.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 441.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 445.89 Td (@cod / !cod \(Cod Dalbo\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 441.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 445.89 Td ([QOF KASTA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 427.89 Td (Marka qofku rabo in bot-ku uu cod Soomaali ah ugu soo jawaabo, wuxuu su'aashiisa ku darayaa @cod ama !cod.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 415.89 Td (Tusaale: @cod iiga warran muhiimadda waxbarashada jaamacadda) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 403.89 Td (Xog: Bot-ku isla markiiba wuxuu soo duubayaa Voice Note Soomaali ah oo cod dabiici ah ku hadlaya.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 327.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 371.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 375.89 Td (@sawir / !sawir \(Sawir Samee\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 371.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 375.89 Td ([QOF KASTA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 357.89 Td (Bot-ka ayaa qoraalkaaga u rogaya sawir farshaxan ah oo qurux badan oo AI ku samaysay.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 345.89 Td (Tusaale: @sawir arday Soomaaliyeed oo buug akhrisanaya galabtii) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 333.89 Td (Xog: Bot-ku wuxuu soo celinayaa sawir tayo sare leh oo ku salaysan sharaxaaddaada.) Tj ET
-0.059 0.090 0.165 rg
-BT /F2 10.5 Tf 36.00 305.89 Td (= 2.3 AMNIGA SHAKHSIGA AH, DIIDMADA & XAYEYSIISKA:) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 231.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 275.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 279.89 Td (jooji / stop / unsubscribe) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 275.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 279.89 Td ([QOF KASTA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 261.89 Td (Haddii macmiilku uusan rabin in fariimo broadcast ah loo soo diro, wuxuu qorayaa "jooji", dib dambena looma dhibayo.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 249.89 Td (Tusaale: jooji   ama   ha ii soo dirin fariimaha) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 237.89 Td (Xog: Bot-ku wuxuu xaqiijinayaa in fariin dambe aan loo diri doonin, liiska fariimahana waa laga saarayaa.) Tj ET
-0.886 0.910 0.941 RG
-1 w
-0.973 0.980 0.988 rg
-36.00 161.89 523.28 62.00 re B
-0.059 0.090 0.165 rg
-44.00 205.89 140.00 14.00 re f
-0.220 0.741 0.973 rg
-BT /F2 8.5 Tf 50.00 209.89 Td (!tirtir / !clear \(Right-to-be-Forgotten\)) Tj ET
-0.063 0.725 0.506 RG
-1 w
-0.925 0.992 0.961 rg
-481.28 205.89 70.00 14.00 re B
-0.063 0.725 0.506 rg
-BT /F2 7.5 Tf 487.28 209.89 Td ([QOF KASTA]) Tj ET
-0.118 0.161 0.231 rg
-BT /F1 8.5 Tf 48.00 191.89 Td (Qofku wuxuu xaq u leeyahay inuu tirtiro dhammaan wixii wada-sheekaysi ama xog ah ee bot-ku ka hayay.) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 8 Tf 48.00 179.89 Td (Tusaale: !tirtir   ama   !clear) Tj ET
-0.706 0.325 0.035 rg
-BT /F1 7.5 Tf 48.00 167.89 Td (Xog: Database-ka SQLite ayaa isla markiiba laga masaxayaa dhammaan xogta iyo taariikhda qofkaas.) Tj ET
+BT /F1 8 Tf 44.00 123.39 Td (doodaan mawduuc, PDF, Sawir, Link, ama fariin aad quote ku qabatay!) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 111.89 Td (Tusaale: !podcast 2m Mustaqbalka AI ee Soomaaliya \(ama Reply PDF + !podcast\)) Tj ET
 endstream
 endobj
 17 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 16 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
 18 0 obj
-<< /Length 13330 >>
+<< /Length 8581 >>
 stream
 0.059 0.090 0.165 rg
-36.00 781.89 523.28 24.00 re f
+34.00 785.89 527.28 22.00 re f
 0.024 0.714 0.831 rg
-36.00 779.89 523.28 2.00 re f
+34.00 783.89 527.28 2.00 re f
 1.000 1.000 1.000 rg
-BT /F2 9 Tf 46.00 789.89 Td (CARDOSO AI  WHATSAPP BOT PLATFORM) Tj ET
-0.580 0.639 0.722 rg
-BT /F1 8 Tf 266.00 789.89 Td (BUUG-TILMAAMEEDKA AMARRADA \(OFFICIAL COMMAND GUIDE\)) Tj ET
-0.886 0.910 0.941 RG
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 7 / 11) Tj ET
+0.796 0.835 0.882 RG
 1 w
-36.00 52.00 523.28 1.00 re S
+34.00 48.00 527.28 0.80 re S
 0.392 0.455 0.545 rg
-BT /F1 8 Tf 36.00 40.00 Td (CARDOSO AI v1.0.0  Barasho, Dhiirigelin, iyo Horumar | Waxaa diyaariyay Maxamed Daahir) Tj ET
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 708.89 527.28 55.00 re B
 0.059 0.090 0.165 rg
-BT /F2 8 Tf 499.28 40.00 Td (Bogga 7 ee 7) Tj ET
+42.00 747.89 123.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 751.39 Td (!cod <lambar> <fariin>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 747.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 751.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 736.89 Td (Qoraalkaaga u rog Cod Soomaali dabiici ah \(WhatsApp PTT Voice Note\) oo toos ugu dir) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 726.39 Td (lambarkaas.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 714.89 Td (Tusaale: !cod 252634xxxxxx Asc walaal, dalabkaagii waa diyaar!) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 648.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 687.89 152.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 691.39 Td (@cod <su'aal> / Soo Duub Cod) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 687.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 691.39 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 676.89 Td (Cod soo duub \(xitaa View-Once 1\) ama qor @cod si bot-ku cod Soomaali dabiici ah kuugu soo) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 666.39 Td (jawaabo.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 654.89 Td (Tusaale: @cod ii sharax sida ganacsi online ah loo bilaabo) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 599.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 627.89 147.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 631.39 Td (@sawir <sharaxaad> / !sawir) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 627.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 631.39 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 616.89 Td (U sheeg AI-ga sawirka aad rabto - isla markiiba wuu kuu sawirayaa tayo sare leh.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 605.39 Td (Tusaale: @sawir dukaanka casriga ah ee Hargeysa) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 549.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 578.39 128.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 581.89 Td (!transcribe / !rogcodka) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 578.39 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 581.89 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 567.39 Td (Voice Note quote ku qabo oo qor !transcribe si codka loogu beddelo qoraal nadiif ah.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 555.89 Td (Tusaale: \(Quote Voice Note\) !transcribe) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 489.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 528.89 128.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 532.39 Td (!code js <koodh> / !run) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 528.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 532.39 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 517.89 Td (Sandboxed Live Code Runner: Ku dhex fuli JavaScript toos ah gudaha WhatsApp oo hel) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 507.39 Td (natiijada.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 495.89 Td (Tusaale: !code js console.log\(15 * 24\)) Tj ET
 0.024 0.714 0.831 rg
-36.00 731.89 4.00 18.00 re f
+34.00 462.89 4.00 16.00 re f
 0.059 0.090 0.165 rg
-BT /F2 13 Tf 48.00 735.89 Td (SHAXDA GUUD EE DHAMMAAN AMARRADA \(MASTER REFERENCE TABLE\)) Tj ET
-0.392 0.455 0.545 rg
-BT /F1 9 Tf 48.00 721.89 Td (Shax kooban oo muujinaysa amar kasta, cida isticmaalaysa, iyo shaqada uu qabanayo.) Tj ET
-0.059 0.090 0.165 rg
-36.00 695.89 523.28 16.00 re f
-1.000 1.000 1.000 rg
-BT /F2 8 Tf 42.00 700.89 Td (AMARKA \(COMMAND\)) Tj ET
-1.000 1.000 1.000 rg
-BT /F2 8 Tf 152.00 700.89 Td (CIDA LEH \(AUTH\)) Tj ET
-1.000 1.000 1.000 rg
-BT /F2 8 Tf 252.00 700.89 Td (SHAQADA UU QABANAYO) Tj ET
-1.000 1.000 1.000 rg
-BT /F2 8 Tf 422.00 700.89 Td (TUSAALE) Tj ET
+BT /F2 11 Tf 44.00 466.89 Td (QAYBTA 6: FARIIMO TOOS AH, AUTO-REPLY, PROFILE & WICITAANNADA \(CALLS\)) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 457.89 Td (Maamul profile-kaaga WhatsApp, jawaabaha degdegga ah, contacts-ka & xidhidda wicitaannada.) Tj ET
 0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 681.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 685.89 Td (!status <fariin>) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 685.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 685.89 Td (WhatsApp Status qoraal ah soo dhig) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 685.89 Td (!status Maalin wacan) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 667.89 523.28 14.00 re B
+34.00 392.39 527.28 55.00 re B
 0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 671.89 Td (!status \(Media\)) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 671.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 671.89 Td (Sawir/Cod/Video Status ka dhig) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 671.89 Td (Sawir + caption !status) Tj ET
+42.00 431.39 181.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 434.89 Td (!reply <lambar> <fariin> / \(Quote\)) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 431.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 434.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 420.39 Td (Fariin toos ah u dir qof kasta \(qoraal ama sawir\), ama fariin quote ku qabo oo qor !reply) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 409.89 Td (<jawaab>.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 398.39 Td (Tusaale: !reply 252634xxxxxx Waan helnay fariintaada!) Tj ET
 0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 653.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 657.89 Td (!status-ai) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 657.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 657.89 Td (AI Status dhiirigelin ah curi) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 657.89 Td (!status-ai waxbarasho) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 639.89 523.28 14.00 re B
+34.00 342.89 527.28 44.50 re B
 0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 643.89 Td (!view on/off) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 643.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 643.89 Td (All-in-One: Seen + React + Comment) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 643.89 Td (view on / view off) Tj ET
+42.00 371.39 171.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 374.89 Td (!autoreply add <erey> | <jawaab>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 371.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 374.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 360.39 Td (Samee jawaab degdeg ah oo AI la'aan ah \(0ms\) mar kasta oo ereygaas la soo qoro.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 348.89 Td (Tusaale: !autoreply add zaad | Zaad: 0634xxxxxx \(Magaca: ...\)) Tj ET
 0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 625.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 629.89 Td (!autoview on/off) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 629.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 629.89 Td (Daawashada tooska ah ee status-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 629.89 Td (!autoview on) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 611.89 523.28 14.00 re B
+34.00 293.39 527.28 44.50 re B
 0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 615.89 Td (!statusreact on/off) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 615.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 615.89 Td (Falcelinta emoji-ga ee status-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 615.89 Td (!statusreact on) Tj ET
+42.00 321.89 219.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 325.39 Td (!autoreply list / !autoreply delete <erey>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 321.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 325.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 310.89 Td (Eeg dhammaan auto-replies-ka kaydsan ama mid gaar ah tirtir.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 299.39 Td (Tusaale: !autoreply list / !autoreply delete zaad) Tj ET
 0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 597.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 601.89 Td (!statuscomment on/off) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 601.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 601.89 Td (Faallada tooska ah ee status-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 601.89 Td (!statuscomment on) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 583.89 523.28 14.00 re B
+34.00 233.39 527.28 55.00 re B
 0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 587.89 Td (!reply <num> <msg>) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 587.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 587.89 Td (Fariin toos ah u dir qof kasta) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 587.89 Td (!reply 252615... Asc) Tj ET
+42.00 272.39 147.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 275.89 Td (!reject all / !unreject all) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 272.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 275.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 261.39 Td (Xidh dhammaan wicitaannada WhatsApp ee soo dhaca \(Auto-Reject ON + Voice Note\) ama dib u fur) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 250.89 Td (dhammaan.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 239.39 Td (Tusaale: !reject all / !unreject all) Tj ET
 0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 569.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 573.89 Td (!reply \(Quote\)) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 573.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 573.89 Td (Fariin qof quote ugu celi toos) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 573.89 Td (!reply Waan helnay) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 555.89 523.28 14.00 re B
+34.00 183.89 527.28 44.50 re B
 0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 559.89 Td (!cod <num> <msg>) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 559.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 559.89 Td (Cod Soomaali ah u dir qofka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 559.89 Td (!cod 252615... Asc) Tj ET
+42.00 212.39 195.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 215.89 Td (!reject <lambar> / !unreject <lambar>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 212.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 215.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 201.39 Td (Wicitaannada ka xidh ama dib ugu fur lambar gaar ah.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 189.89 Td (Tusaale: !reject 252634xxxxxx / !unreject 252634xxxxxx) Tj ET
 0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 541.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 545.89 Td (!autoreply add) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 545.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 545.89 Td (Sameyso jawaab toos ah oo degdeg ah) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 545.89 Td (!autoreply add goobta | ...) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 527.89 523.28 14.00 re B
+34.00 134.39 527.28 44.50 re B
 0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 531.89 Td (!tagall / !dhammaan) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 531.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 531.89 Td (Kooxda oo dhan hal mar tag garee) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 531.89 Td (!tagall Shir degdeg ah) Tj ET
+42.00 162.89 147.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 166.39 Td (!setname / !setbio / !setpp) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 162.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 166.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 151.89 Td (Beddel magaca WhatsApp-ka, Bio/About-ka, ama sawirka profile-ka \(sawir wata caption !setpp\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 140.39 Td (Tusaale: !setname CARDOSO PRO / !setbio Adeeg 24/7) Tj ET
 0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 513.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 517.89 Td (!kick / !ka-saar) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 517.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 517.89 Td (Xubin ka saar kooxda) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 517.89 Td (!kick @25261...) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
+0.75 w
 0.973 0.980 0.988 rg
-36.00 499.89 523.28 14.00 re B
+34.00 84.89 527.28 44.50 re B
 0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 503.89 Td (!add / !soo-geli) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 503.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 503.89 Td (Xubin ku dar kooxda) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 503.89 Td (!add 25261...) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 485.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 489.89 Td (!promote / !demote) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 489.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 489.89 Td (Admin ka dhig ama ka qaad xubin) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 489.89 Td (!promote @user) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 471.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 475.89 Td (!mute / !unmute) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 475.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 475.89 Td (Kooxda xidh ama fur dhammaan) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 475.89 Td (!mute / !unmute) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 457.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 461.89 Td (!link / !grouplink) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 461.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 461.89 Td (Soo saar WhatsApp invite link) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 461.89 Td (!link) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 443.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 447.89 Td (!setname / !setbio) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 447.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 447.89 Td (Beddel magaca ama bio-ga bot-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 447.89 Td (!setname CARDOSO) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 429.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 433.89 Td (!setpp \(Image\)) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 433.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 433.89 Td (Beddel sawirka profile picture-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 433.89 Td (Sawir + !setpp) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 415.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 419.89 Td (!block / !unblock) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 419.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 419.89 Td (Block garee ama unblock ka qaad) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 419.89 Td (!block 25261...) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 401.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 405.89 Td (!delete \(Quote\)) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 405.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 405.89 Td (Delete for everyone ku tirtir fariin) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 405.89 Td (!delete \(fariin quote\)) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 387.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 391.89 Td (!react <emoji>) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 391.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 391.89 Td (Emoji ku dhufo fariinta quote-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 391.89 Td (!react d) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 373.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 377.89 Td (!fariin / !contacts) Tj ET
-0.863 0.149 0.149 rg
-BT /F2 7 Tf 150.00 377.89 Td (Admin Only) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 377.89 Td (50 qof fariin wadareed u dir) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 377.89 Td (!fariin Salaan dhammaan) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 359.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 363.89 Td (Chat Caadi ah) Tj ET
-0.063 0.725 0.506 rg
-BT /F2 7 Tf 150.00 363.89 Td (Qof Kasta) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 363.89 Td (Su'aalo weydii bot-ka 1-on-1) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 363.89 Td (Python loop ii sharax) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 345.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 349.89 Td (@cardoso <su'aal>) Tj ET
-0.063 0.725 0.506 rg
-BT /F2 7 Tf 150.00 349.89 Td (Qof Kasta) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 349.89 Td (Kooxaha dhexdeeda bot-ka kula hadal) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 349.89 Td (@cardoso xisaabtan xalli) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 331.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 335.89 Td (Cod Soo Duub) Tj ET
-0.063 0.725 0.506 rg
-BT /F2 7 Tf 150.00 335.89 Td (Qof Kasta) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 335.89 Td (Cod u soo dir, bot-kuna cod buu kuugu celin) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 335.89 Td (Soo duub voice note) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 317.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 321.89 Td (@cod / !cod) Tj ET
-0.063 0.725 0.506 rg
-BT /F2 7 Tf 150.00 321.89 Td (Qof Kasta) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 321.89 Td (Cod dabiici ah kaga dalbo bot-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 321.89 Td (@cod i dhiiri-geli) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 303.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 307.89 Td (@sawir / !sawir) Tj ET
-0.063 0.725 0.506 rg
-BT /F2 7 Tf 150.00 307.89 Td (Qof Kasta) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 307.89 Td (Sawir AI ah ka codso bot-ka) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 307.89 Td (@sawir arday dugsi jooga) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-1.000 1.000 1.000 rg
-36.00 289.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 293.89 Td (jooji / stop) Tj ET
-0.063 0.725 0.506 rg
-BT /F2 7 Tf 150.00 293.89 Td (Qof Kasta) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 293.89 Td (Ka bax fariin-wadareedka \(Opt-out\)) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 293.89 Td (jooji) Tj ET
-0.886 0.910 0.941 RG
-0.5 w
-0.973 0.980 0.988 rg
-36.00 275.89 523.28 14.00 re B
-0.059 0.090 0.165 rg
-BT /F2 7 Tf 40.00 279.89 Td (!tirtir / !clear) Tj ET
-0.063 0.725 0.506 rg
-BT /F2 7 Tf 150.00 279.89 Td (Qof Kasta) Tj ET
-0.200 0.255 0.333 rg
-BT /F1 7 Tf 250.00 279.89 Td (Xogtaada oo dhan tirtir \(Privacy\)) Tj ET
-0.392 0.455 0.545 rg
-BT /F3 6.8 Tf 420.00 279.89 Td (!tirtir) Tj ET
-0.369 0.918 0.831 RG
-1 w
-0.941 0.992 0.980 rg
-36.00 234.89 523.28 26.00 re B
-0.051 0.580 0.533 rg
-BT /F2 7.5 Tf 46.00 250.89 Td (= SIDA LOO CUSBOONAYSIIN KARO PDF-KAN MAR KASTA OO AMAR CUSUB LA SOO DARO:) Tj ET
-0.059 0.090 0.165 rg
-BT /F1 7 Tf 46.00 240.89 Td (Kaliya terminal-ka ka dhex qor: "npm run generate-pdf" ama "node scripts/generate-commands-pdf.js". Isla markiiba PDF-ka dib buu u dhisayaa.) Tj ET
+42.00 113.39 123.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 116.89 Td (!save <lambar> <magac>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 113.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 116.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 102.39 Td (Qofka toos ugu kaydi WhatsApp Contacts-ka taleefankaaga.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 90.89 Td (Tusaale: !save 252634xxxxxx Nimco Cali) Tj ET
 endstream
 endobj
 19 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 18 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
 endobj
+20 0 obj
+<< /Length 8261 >>
+stream
+0.059 0.090 0.165 rg
+34.00 785.89 527.28 22.00 re f
+0.024 0.714 0.831 rg
+34.00 783.89 527.28 2.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 8 / 11) Tj ET
+0.796 0.835 0.882 RG
+1 w
+34.00 48.00 527.28 0.80 re S
+0.392 0.455 0.545 rg
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 719.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 747.89 186.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 751.39 Td (!block <lambar> / !unblock <lambar>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 747.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 751.39 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 736.89 Td (Block saar ama ka qaad lambar dhib badan.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 725.39 Td (Tusaale: !block 252634xxxxxx / !unblock 252634xxxxxx) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 659.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 698.39 205.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 701.89 Td (!delete / !react <emoji> / !pin \(Quote\)) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 698.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 701.89 Td ([ADMIN ONLY]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 687.39 Td (Fariin quote ku qabo si aad u tirtirto \(Delete for everyone\), emoji ugu dhufato, ama u pin) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 676.89 Td (garayso.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 665.39 Td (Tusaale: \(Quote\) !delete / \(Quote\) !react / \(Quote\) !pin) Tj ET
+0.063 0.725 0.506 rg
+34.00 632.39 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 636.39 Td (QAYBTA 7: SALAADDA & EEDANKA, VIEWS HUB \(.VCF\) & SAAS ONBOARDING) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 627.39 Td (Waqtiyada salaadda Somaliland, kordhinta status views-ka \(.vcf\), iyo diiwaangelinta macmiisha) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 616.89 Td (cusub.) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 561.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 590.39 142.80 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 593.89 Td (!salaad / !eedan / !prayer) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 590.39 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 593.89 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 579.39 Td (Eeg waqtiyada salaadda ee maanta, maqal Eedanka codka ah & Ducada Eedanka.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 567.89 Td (Tusaale: !salaad ama !eedan) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 501.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 540.89 152.40 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 544.39 Td (!views / !vcf / !views-group) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 540.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 544.39 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 529.89 Td (Ku biir CARDOSO Views Hub oo hel fayl .vcf ah oo contacts diyaar ah si status views-kaagu u) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 519.39 Td (bato \(Zero-Ban\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 507.89 Td (Tusaale: !views / !vcf / !views-group on) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 452.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 480.89 123.60 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 484.39 Td (!join / !isdiiwaangeli) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 480.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 484.39 Td ([MACMIIL CUSUB]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 469.89 Td (Bilow is-diiwaangelinta WhatsApp-ka si aad u hesho bot-kaaga gaarka ah & bisha bilaashka ah.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 458.39 Td (Tusaale: !join) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 402.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 431.39 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 434.89 Td (!pair) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 431.39 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 434.89 Td ([MACMIIL / ADMIN]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 420.39 Td (Soo saar 8-lambar WhatsApp Pairing Code cusub oo hal taleefan lagu xidho.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 408.89 Td (Tusaale: !pair) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 342.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 381.89 205.20 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 385.39 Td (!pending / !approve <id> / !reject <id>) Tj ET
+0.725 0.110 0.110 RG
+0.7 w
+0.996 0.949 0.949 rg
+463.28 381.89 90.00 13.00 re B
+0.725 0.110 0.110 rg
+BT /F2 6.8 Tf 468.28 385.39 Td ([OWNER ADMIN]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 370.89 Td (Eeg codsiyada cusub ee sugaya, ogolow \(!approve -> toos ugu dir 8-lambar & PDF\), ama diid) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 360.39 Td (\(!reject\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 348.89 Td (Tusaale: !pending / !approve 252634xxxxxx) Tj ET
+0.024 0.714 0.831 rg
+34.00 315.89 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 319.89 Td (QAYBTA 8: ADEEGYADA & AMARRADA DADWEYNAHA \(PUBLIC & STUDENTS\)) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 310.89 Td (Wax kasta oo qof caadi ah, arday, ama macmiil u isticmaali karo si xor ah 24/7.) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 245.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 284.39 138.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 287.89 Td (Chat Caadi ah \(1-on-1 DM\)) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 284.39 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 287.89 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 273.39 Td (Weydii su'aal kasta \(casharro, xisaab, koodh, ganacsi, talo\) - wuu akhriyaa sawirro, PDF,) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 262.89 Td (video, cod, iyo View-Once 1.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 251.39 Td (Tusaale: Asc walaal, ii sharax sida Python For Loop u shaqeeyo.) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 185.39 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 224.39 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 227.89 Td (@cardoso <su'aal>) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 224.39 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 227.89 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 213.39 Td (Groups-ka dhexdeeda kula hadal bot-ka adigoo ku bilaabaya @cardoso \(mar walba qoraal ayuu ku) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 202.89 Td (jawaabaa\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 191.39 Td (Tusaale: @cardoso qiimaha koorsada waa imisa?) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 135.89 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 164.39 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 167.89 Td (Xasuusin \(Reminder\)) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 164.39 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 167.89 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 153.39 Td (Ku dheh bot-ka inuu waqti gaar ah ku xasuusiyo hawl ama ballan muhiim ah.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 141.89 Td (Tusaale: 30 daqiiqo kadib igu xasuusi inaan casharka akhriyo) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 86.39 527.28 44.50 re B
+0.059 0.090 0.165 rg
+42.00 114.89 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 118.39 Td (jooji / stop) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 114.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 118.39 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 103.89 Td (Ka bax fariimaha broadcast-ka \(Opt-out\) - dib dambena fariin wadareed laguma soo dirayo.) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 92.39 Td (Tusaale: jooji ama stop) Tj ET
+endstream
+endobj
+21 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 20 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
+endobj
+22 0 obj
+<< /Length 1151 >>
+stream
+0.059 0.090 0.165 rg
+34.00 785.89 527.28 22.00 re f
+0.024 0.714 0.831 rg
+34.00 783.89 527.28 2.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 9 / 11) Tj ET
+0.796 0.835 0.882 RG
+1 w
+34.00 48.00 527.28 0.80 re S
+0.392 0.455 0.545 rg
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.886 0.910 0.941 RG
+0.75 w
+0.973 0.980 0.988 rg
+34.00 708.89 527.28 55.00 re B
+0.059 0.090 0.165 rg
+42.00 747.89 120.00 13.00 re f
+0.220 0.741 0.973 rg
+BT /F2 7.5 Tf 47.00 751.39 Td (!tirtir / !clear) Tj ET
+0.020 0.588 0.412 RG
+0.7 w
+0.925 0.992 0.961 rg
+463.28 747.89 90.00 13.00 re B
+0.020 0.588 0.412 rg
+BT /F2 6.8 Tf 468.28 751.39 Td ([QOF KASTA]) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 736.89 Td (Tirtir dhammaan taariikhda wada-hadalkaaga ee ku jirta database-ka \(Right-to-be-Forgotten) Tj ET
+0.118 0.161 0.231 rg
+BT /F1 8 Tf 44.00 726.39 Td (Privacy\).) Tj ET
+0.278 0.333 0.412 rg
+BT /F3 7.2 Tf 44.00 714.89 Td (Tusaale: !tirtir ama !clear) Tj ET
+endstream
+endobj
+23 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 22 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
+endobj
+24 0 obj
+<< /Length 18304 >>
+stream
+0.059 0.090 0.165 rg
+34.00 785.89 527.28 22.00 re f
+0.024 0.714 0.831 rg
+34.00 783.89 527.28 2.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 10 / 11) Tj ET
+0.796 0.835 0.882 RG
+1 w
+34.00 48.00 527.28 0.80 re S
+0.392 0.455 0.545 rg
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.024 0.714 0.831 rg
+34.00 741.89 4.00 16.00 re f
+0.059 0.090 0.165 rg
+BT /F2 11 Tf 44.00 745.89 Td (SHAXDA KOOBAN EE DHAMMAAN AMARRADA \(MASTER QUICK REFERENCE\)) Tj ET
+0.278 0.333 0.412 rg
+BT /F1 8.2 Tf 44.00 736.89 Td (Wadarta: 68 amar \(54 Admin | 14 Qof Kasta\) - Dhammaan waa firfircoon yihiin.) Tj ET
+0.059 0.090 0.165 rg
+34.00 710.39 527.28 16.00 re f
+1.000 1.000 1.000 rg
+BT /F2 7.5 Tf 39.00 715.39 Td (AMARKA \(COMMAND\)) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 7.5 Tf 194.00 715.39 Td (CIDA LEH) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 7.5 Tf 272.00 715.39 Td (SHAQADA UU QABANAYO) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 696.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 700.89 Td (!rules / !pdf / !amarada) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 700.89 Td (QOF KASTA / ADM) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 700.89 Td (Soo dir Buugga Rasmiga ah ee Xeerarka & Dhammaan Amarrada \(PDF dhamm) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 683.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 687.39 Td (!off group / !on group) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 687.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 687.39 Td (Ka dami ama dib u fur jawaabta group-ka. Gudaha group = group-kaas k) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 669.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 673.89 Td (!off groups / !on groups / !off) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 673.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 673.89 Td (Hal mar ka dami ama dib u fur dhammaan group-yada, ama eeg liiska gr) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 656.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 660.39 Td (@Tag / Lambarka Group-ka \(Human) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 660.39 Td (AUTO HUMAN AI) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 660.39 Td (Marka group lagaa soo @tag gareeyo \(PN/LID\) ama lambarkaaga la qoro) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 642.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 646.89 Td (!on / !off) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 646.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 646.89 Td (Shid ama dami AI Chatbot-ka guud ahaan \(Master AI Switch\).) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 629.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 633.39 Td (!off <lambar> / !on <lambar>) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 633.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 633.39 Td (Qof gaar ah ka dami ama dib ugu fur AI-ga, jawaabta status-ka, iyo c) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 615.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 619.89 Td (!off list) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 619.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 619.89 Td (Soo bandhig liiska dhammaan lambarrada AI-gu hadda ka xidhan yahay.) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 602.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 606.39 Td (!info / !info errors / !info cle) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 606.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 606.39 Td (Eeg xaaladda bot-ka \(WhatsApp, RAM, Uptime, Group AI, Auto-View\) iyo) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 588.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 592.89 Td (!maamul / !bot-help) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 592.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 592.89 Td (Soo bandhig liiska degdegga ah ee amarrada maamulka gudaha WhatsApp.) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 575.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 579.39 Td (!cardoso on / off / stats) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 579.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 579.39 Td (Shid/dami bot-ka guud ahaan ama group-kan oo keliya, ama eeg stats-k) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 561.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 565.89 Td (!dir-group <Magaca Group-ka> | <) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 565.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 565.89 Td (U dir Private DM 20 qof dufcaddiiba oo group-kaas ku jira \(Self-Chat) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 548.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 552.39 Td (!dir-group list / !dir-group 1 |) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 552.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 552.39 Td (Soo saar liiska group-yadaada oo lambarsan iyo tirada dadka hore loo) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 534.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 538.89 Td (!jooji-group / 1jooji-group) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 538.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 538.89 Td (Isla markiiba jooji dirista !dir-group ee socota \(intii baxday way k) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 521.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 525.39 Td (!dir-group reset <Magaca Group-k) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 525.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 525.39 Td (Nadiifi liiska dadkii hore fariinta loogu diray ee group-kaas marka) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 507.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 511.89 Td (!fariin <qoraal> / !broadcast <q) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 511.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 511.89 Td (U dir fariin shakhsiyeed \(Personalized\) ilaa 50 qof oo cusub oo cont) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 494.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 498.39 Td (!barasho [Magacaaga]) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 498.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 498.39 Td (Olole barasho Soomaali ah oo kala saara contacts-ka magacoodu kaydsa) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 480.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 484.89 Td (!jooji) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 484.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 484.89 Td (Isla markiiba jooji fariin-wadareedka \(!fariin, !barasho, ama !dir-g) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 467.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 471.39 Td (!contacts / !fariin stats / !far) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 471.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 471.39 Td (Eeg wadarta contacts-ka, inta fariinta gaadhay & inta hadhay, ama di) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 453.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 457.89 Td (!fariin-test <qoraal>) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 457.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 457.89 Td (Tijaabi sida fariintaadu qofka ugu muuqanayso \(Preview\) ka hor inta) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 440.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 444.39 Td (!dar <lambarro> / !shub \(ama .vc) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 444.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 444.39 Td (Gacanta ku dar lambarro cusub, ka soo gali faylasha kaydsan \(!shub\),) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 426.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 430.89 Td (!bclist / !bc cod / !bc podcast) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 430.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 430.89 Td (Maamul WhatsApp Broadcast Lists \(list/add/sync\) una dir Cod Voice No) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 413.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 417.39 Td (!view on / !view off) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 417.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 417.39 Td (HAL AMAR OO WADA JIRA: Daawashada Status-ka \(Seen\) + Emoji Reaction) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 399.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 403.89 Td (!status <qoraal / media>) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 403.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 403.89 Td (WhatsApp Status cusub soo dhig: qoraal midabbo leh, ama sawir/video/) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 386.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 390.39 Td (!status-ai [mawduuc]) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 390.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 390.39 Td (AI ayaa si dabiici ah u curinaysa status xikmad, dhiirigelin, ama ga) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 372.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 376.89 Td (!statusviews / !daawadeyaasha) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 376.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 376.89 Td (Soo saar liiska dadka daawatay status-kaaga \(magaca, lambarka & waqt) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 359.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 363.39 Td (!deletestatus [id / all]) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 363.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 363.39 Td (Tirtir status-kii ugu dambeeyay, mid gaar ah, ama dhammaan status-ya) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 345.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 349.89 Td (!autoview / !statusreact / !stat) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 349.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 349.89 Td (Si kala gaar ah u shid/dami Auto-Seen, Emoji Reactions, ama Faallada) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 332.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 336.39 Td (!statusmode / !statuscooldown /) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 336.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 336.39 Td (Dooro nooca falcelinta \(reaction/comment/both\), deji saacadaha coold) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 318.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 322.89 Td (!link on / !link off / !link set) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 322.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 322.89 Td (Status Link Campaign Mode: Deji flyer + WhatsApp link si dadka link) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 305.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 309.39 Td (!maamul on [magaca] / !maamul of) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 309.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 309.39 Td (Autonomous Takeover: Bot-ku 24/7 ha ilaaliyo kooxda \(Anti-Link Auto-) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 291.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 295.89 Td (!maamul enhance / topic / rules) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 295.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 295.89 Td (AI Logo & Description u samee kooxda, soo dhig doodda maalinta, xeer) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 278.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 282.39 Td (!maamul lock / unlock / strikes) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 282.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 282.39 Td (Xidh/fur beddelista xogta kooxda, eeg xubnaha qaba digniinaha \(Strik) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 264.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 268.89 Td (!tagall [fariin] / !dhammaan) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 268.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 268.89 Td (Dhammaan xubnaha kooxda hal mar @tag ku wada dhufo ogeysiis muhiim a) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 251.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 255.39 Td (!add <lambar> / !kick @user) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 255.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 255.39 Td (Xubin cusub ku dar kooxda \(+ soo dhawayn\) ama qof ka saar kooxda \(+) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 237.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 241.89 Td (!promote @user / !demote @user) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 241.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 241.89 Td (Xubin ka dhig Group Admin \(!dalacsii\) ama ka qaad maamulnimada \(!hoo) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 224.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 228.39 Td (!mute / !unmute) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 228.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 228.39 Td (Xidh kooxda \(Admins oo kaliya ayaa qori kara\) ama dib u fur dhammaan) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 210.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 214.89 Td (!grouplink / !groupinfo) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 214.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 214.89 Td (Soo qaad WhatsApp Invite Link-ga kooxda ama xogta xubnaha & admins-k) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 197.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 201.39 Td (!poll <su'aal> | <opt1> | <opt2>) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 201.39 Td (GROUP ADMIN) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 201.39 Td (Samee codbixin WhatsApp Poll ah oo toos ah gudaha group-ka.) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 183.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 187.89 Td (!curfew on/off / !hurdo) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 187.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 187.89 Td (Smart Night Curfew: Group-ka habeenkii saacad cayiman si toos ah u x) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 170.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 174.39 Td (!ghost / !deleted) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 174.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 174.39 Td (Ghost Vault: Soo saar fariimihii la tirtiray \(Delete for everyone\) e) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 156.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 160.89 Td (!autoadd on/off/run/status) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 160.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 160.89 Td (Maalin walba xubno cusub oo contacts-kaaga ah si toos ah ugu dar gro) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 143.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 147.39 Td (!schedule HH:MM <fariin> / list) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 147.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 147.39 Td (Deji xayeysiis ama ogeysiis waqti go'an si toos ah loogu diro group-) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 129.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 133.89 Td (!leaderboard / !inactive [days]) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 133.89 Td (ADMIN / GROUP) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 133.89 Td (Eeg xididdada quiz-ka kooxda \(!leaderboard\) ama soo saar xubnaha aam) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 116.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 120.39 Td (!podcast [mawduuc / daqiiqado]) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 120.39 Td (ADMIN / CREATOR) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 120.39 Td (NotebookLM-style Somali Podcast Studio: Samee barnaamij cod ah oo Sa) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 102.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 106.89 Td (!cod <lambar> <fariin>) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 106.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 106.89 Td (Qoraalkaaga u rog Cod Soomaali dabiici ah \(WhatsApp PTT Voice Note\)) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 89.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 93.39 Td (@cod <su'aal> / Soo Duub Cod) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 93.39 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 93.39 Td (Cod soo duub \(xitaa View-Once 1\) ama qor @cod si bot-ku cod Soomaali) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 75.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 79.89 Td (@sawir <sharaxaad> / !sawir) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 79.89 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 79.89 Td (U sheeg AI-ga sawirka aad rabto - isla markiiba wuu kuu sawirayaa ta) Tj ET
+endstream
+endobj
+25 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 24 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
+endobj
+26 0 obj
+<< /Length 8098 >>
+stream
+0.059 0.090 0.165 rg
+34.00 785.89 527.28 22.00 re f
+0.024 0.714 0.831 rg
+34.00 783.89 527.28 2.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 44.00 792.89 Td (CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA \(!RULES\)) Tj ET
+0.220 0.741 0.973 rg
+BT /F2 8 Tf 503.28 792.89 Td (Bogga 11 / 11) Tj ET
+0.796 0.835 0.882 RG
+1 w
+34.00 48.00 527.28 0.80 re S
+0.392 0.455 0.545 rg
+BT /F1 7.3 Tf 34.00 38.00 Td (CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 750.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 754.39 Td (!transcribe / !rogcodka) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 754.39 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 754.39 Td (Voice Note quote ku qabo oo qor !transcribe si codka loogu beddelo q) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 736.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 740.89 Td (!code js <koodh> / !run) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 740.89 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 740.89 Td (Sandboxed Live Code Runner: Ku dhex fuli JavaScript toos ah gudaha W) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 723.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 727.39 Td (!reply <lambar> <fariin> / \(Quot) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 727.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 727.39 Td (Fariin toos ah u dir qof kasta \(qoraal ama sawir\), ama fariin quote) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 709.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 713.89 Td (!autoreply add <erey> | <jawaab>) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 713.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 713.89 Td (Samee jawaab degdeg ah oo AI la'aan ah \(0ms\) mar kasta oo ereygaas l) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 696.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 700.39 Td (!autoreply list / !autoreply del) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 700.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 700.39 Td (Eeg dhammaan auto-replies-ka kaydsan ama mid gaar ah tirtir.) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 682.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 686.89 Td (!reject all / !unreject all) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 686.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 686.89 Td (Xidh dhammaan wicitaannada WhatsApp ee soo dhaca \(Auto-Reject ON + V) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 669.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 673.39 Td (!reject <lambar> / !unreject <la) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 673.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 673.39 Td (Wicitaannada ka xidh ama dib ugu fur lambar gaar ah.) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 655.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 659.89 Td (!setname / !setbio / !setpp) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 659.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 659.89 Td (Beddel magaca WhatsApp-ka, Bio/About-ka, ama sawirka profile-ka \(saw) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 642.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 646.39 Td (!save <lambar> <magac>) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 646.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 646.39 Td (Qofka toos ugu kaydi WhatsApp Contacts-ka taleefankaaga.) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 628.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 632.89 Td (!block <lambar> / !unblock <lamb) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 632.89 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 632.89 Td (Block saar ama ka qaad lambar dhib badan.) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 615.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 619.39 Td (!delete / !react <emoji> / !pin) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 619.39 Td (ADMIN ONLY) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 619.39 Td (Fariin quote ku qabo si aad u tirtirto \(Delete for everyone\), emoji) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 601.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 605.89 Td (!salaad / !eedan / !prayer) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 605.89 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 605.89 Td (Eeg waqtiyada salaadda ee maanta, maqal Eedanka codka ah & Ducada Ee) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 588.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 592.39 Td (!views / !vcf / !views-group) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 592.39 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 592.39 Td (Ku biir CARDOSO Views Hub oo hel fayl .vcf ah oo contacts diyaar ah) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 574.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 578.89 Td (!join / !isdiiwaangeli) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 578.89 Td (MACMIIL CUSUB) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 578.89 Td (Bilow is-diiwaangelinta WhatsApp-ka si aad u hesho bot-kaaga gaarka) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 561.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 565.39 Td (!pair) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 565.39 Td (MACMIIL / ADMIN) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 565.39 Td (Soo saar 8-lambar WhatsApp Pairing Code cusub oo hal taleefan lagu x) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 547.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 551.89 Td (!pending / !approve <id> / !reje) Tj ET
+0.725 0.110 0.110 rg
+BT /F2 6.6 Tf 193.00 551.89 Td (OWNER ADMIN) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 551.89 Td (Eeg codsiyada cusub ee sugaya, ogolow \(!approve -> toos ugu dir 8-la) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 534.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 538.39 Td (Chat Caadi ah \(1-on-1 DM\)) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 538.39 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 538.39 Td (Weydii su'aal kasta \(casharro, xisaab, koodh, ganacsi, talo\) - wuu a) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 520.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 524.89 Td (@cardoso <su'aal>) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 524.89 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 524.89 Td (Groups-ka dhexdeeda kula hadal bot-ka adigoo ku bilaabaya @cardoso \() Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 507.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 511.39 Td (Xasuusin \(Reminder\)) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 511.39 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 511.39 Td (Ku dheh bot-ka inuu waqti gaar ah ku xasuusiyo hawl ama ballan muhii) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+1.000 1.000 1.000 rg
+34.00 493.89 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 497.89 Td (jooji / stop) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 497.89 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 497.89 Td (Ka bax fariimaha broadcast-ka \(Opt-out\) - dib dambena fariin wadaree) Tj ET
+0.886 0.910 0.941 RG
+0.45 w
+0.973 0.980 0.988 rg
+34.00 480.39 527.28 13.50 re B
+0.059 0.090 0.165 rg
+BT /F2 6.7 Tf 38.00 484.39 Td (!tirtir / !clear) Tj ET
+0.020 0.588 0.412 rg
+BT /F2 6.6 Tf 193.00 484.39 Td (QOF KASTA) Tj ET
+0.200 0.255 0.333 rg
+BT /F1 6.8 Tf 271.00 484.39 Td (Tirtir dhammaan taariikhda wada-hadalkaaga ee ku jirta database-ka \() Tj ET
+endstream
+endobj
+27 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 26 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>
+endobj
 xref
-0 20
+0 28
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
-0000000156 00000 n 
-0000000226 00000 n 
-0000000301 00000 n 
-0000000374 00000 n 
-0000004405 00000 n 
-0000004557 00000 n 
-0000012268 00000 n 
-0000012420 00000 n 
-0000015473 00000 n 
-0000015627 00000 n 
-0000023327 00000 n 
-0000023481 00000 n 
-0000025764 00000 n 
-0000025918 00000 n 
-0000032943 00000 n 
-0000033097 00000 n 
-0000046491 00000 n 
+0000000185 00000 n 
+0000000255 00000 n 
+0000000330 00000 n 
+0000000403 00000 n 
+0000007207 00000 n 
+0000007359 00000 n 
+0000011004 00000 n 
+0000011156 00000 n 
+0000019979 00000 n 
+0000020133 00000 n 
+0000029281 00000 n 
+0000029435 00000 n 
+0000038086 00000 n 
+0000038240 00000 n 
+0000046889 00000 n 
+0000047043 00000 n 
+0000055677 00000 n 
+0000055831 00000 n 
+0000064145 00000 n 
+0000064299 00000 n 
+0000065503 00000 n 
+0000065657 00000 n 
+0000084015 00000 n 
+0000084169 00000 n 
+0000092320 00000 n 
 trailer
-<< /Size 20 /Root 1 0 R >>
+<< /Size 28 /Root 1 0 R >>
 startxref
-46645
+92474
 %%EOF

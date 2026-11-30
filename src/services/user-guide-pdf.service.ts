@@ -1,4 +1,10 @@
 import { BotCategory } from '../tenants/plan-catalog.js';
+import {
+  COMMAND_CATEGORIES,
+  PLATFORM_RULES,
+  getAllCommandsFlat,
+  getCommandsCatalogSummary,
+} from './commands-catalog.js';
 
 export interface SubscriberGuidePdfInput {
   subscriberName: string;
@@ -50,13 +56,28 @@ function wrapLine(text: string, maxChars: number): string[] {
   return lines;
 }
 
+function accentToRgb(accent: 'cyan' | 'emerald' | 'amber' | 'violet' | 'red'): [number, number, number] {
+  switch (accent) {
+    case 'emerald':
+      return [16, 185, 129];
+    case 'amber':
+      return [245, 158, 11];
+    case 'violet':
+      return [139, 92, 246];
+    case 'red':
+      return [220, 38, 38];
+    default:
+      return [6, 182, 212];
+  }
+}
+
 class CleanPdfDoc {
   private readonly pageWidth = 595.28;
   private readonly pageHeight = 841.89;
-  private readonly margin = 36;
+  private readonly margin = 34;
   private pages: string[] = [];
   private ops: string[] = [];
-  private currentY = 841.89 - 36 - 44;
+  private currentY = 841.89 - 34 - 44;
 
   public startNewPage(): void {
     if (this.ops.length > 0) {
@@ -67,7 +88,7 @@ class CleanPdfDoc {
   }
 
   public ensureSpace(needed: number): void {
-    if (this.currentY - needed < this.margin + 32) {
+    if (this.currentY - needed < this.margin + 28) {
       this.startNewPage();
     }
   }
@@ -110,91 +131,165 @@ class CleanPdfDoc {
     this.ops.push(`BT ${font} ${size} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td (${escaped}) Tj ET`);
   }
 
-  public addSectionHeader(title: string, subtitle?: string): void {
-    this.ensureSpace(46);
-    this.currentY -= 10;
-    this.drawRect(this.margin, this.currentY - 14, 4, 16, [6, 182, 212]);
-    this.drawText(title, this.margin + 10, this.currentY - 10, { bold: true, size: 11.5, color: [15, 23, 42] });
-    this.currentY -= 18;
+  public addSectionHeader(
+    title: string,
+    subtitle?: string,
+    accent: [number, number, number] = [6, 182, 212]
+  ): void {
+    this.ensureSpace(44);
+    this.currentY -= 8;
+    this.drawRect(this.margin, this.currentY - 14, 4, 16, accent);
+    this.drawText(title, this.margin + 10, this.currentY - 10, { bold: true, size: 11, color: [15, 23, 42] });
+    this.currentY -= 17;
     if (subtitle) {
-      this.drawText(subtitle, this.margin + 10, this.currentY - 3, { size: 8.5, color: [71, 85, 105] });
-      this.currentY -= 12;
+      const subLines = wrapLine(subtitle, 96).slice(0, 2);
+      for (const sl of subLines) {
+        this.drawText(sl, this.margin + 10, this.currentY - 2, { size: 8.2, color: [71, 85, 105] });
+        this.currentY -= 10.5;
+      }
     }
+    this.currentY -= 2;
   }
 
   public addInfoBox(title: string, bodyLines: string[], accent: [number, number, number] = [6, 182, 212]): void {
     const wrapped: string[] = [];
     for (const raw of bodyLines) {
-      wrapped.push(...wrapLine(raw, 88));
+      wrapped.push(...wrapLine(raw, 90));
     }
-    const h = 24 + wrapped.length * 12;
+    const h = 22 + wrapped.length * 11.5;
     this.ensureSpace(h + 8);
     const w = this.pageWidth - this.margin * 2;
     const y = this.currentY - h;
     this.drawRect(this.margin, y, w, h, [248, 250, 252], [203, 213, 225], 0.8);
     this.drawRect(this.margin, y, 4, h, accent);
-    this.drawText(title, this.margin + 12, this.currentY - 14, { bold: true, size: 9.5, color: [15, 23, 42] });
-    let lineY = this.currentY - 28;
+    this.drawText(title, this.margin + 12, this.currentY - 13, { bold: true, size: 9.2, color: [15, 23, 42] });
+    let lineY = this.currentY - 26;
     for (const line of wrapped) {
-      this.drawText(line, this.margin + 12, lineY, { size: 8.5, color: [30, 41, 59] });
-      lineY -= 12;
+      this.drawText(line, this.margin + 12, lineY, { size: 8.2, color: [30, 41, 59] });
+      lineY -= 11.5;
     }
-    this.currentY = y - 8;
+    this.currentY = y - 7;
   }
 
-  public addCommandCard(cmd: string, who: string, desc: string, example: string): void {
-    const descLines = wrapLine(desc, 86).slice(0, 2);
-    const cardH = 38 + descLines.length * 11;
-    this.ensureSpace(cardH + 6);
+  public addCommandCard(
+    cmd: string,
+    who: string,
+    desc: string,
+    example: string,
+    note?: string,
+    isNew?: boolean
+  ): void {
+    const descLines = wrapLine(desc, 92).slice(0, 3);
+    const noteLines = note ? wrapLine(`Fiiro: ${note}`, 96).slice(0, 2) : [];
+    const exText = toPdfSafeText(`Tusaale: ${example}`).slice(0, 96);
+    const cardH = 34 + descLines.length * 10.5 + noteLines.length * 9.5;
+    this.ensureSpace(cardH + 5);
+
     const w = this.pageWidth - this.margin * 2;
     const cardY = this.currentY - cardH;
 
-    this.drawRect(this.margin, cardY, w, cardH, [248, 250, 252], [226, 232, 240], 0.8);
-    this.drawRect(this.margin + 8, cardY + cardH - 17, 170, 13, [15, 23, 42]);
-    this.drawText(cmd, this.margin + 13, cardY + cardH - 13.5, { bold: true, mono: true, size: 8, color: [56, 189, 248] });
+    this.drawRect(this.margin, cardY, w, cardH, [248, 250, 252], [226, 232, 240], 0.75);
 
-    const isAdmin = /ADMIN/i.test(who);
+    // Dynamic width command pill (clamped so it never collides with role badge)
+    const safeCmd = toPdfSafeText(cmd).slice(0, 52);
+    const cmdPillW = Math.min(w - 150, Math.max(120, safeCmd.length * 4.8 + 18));
+    this.drawRect(this.margin + 8, cardY + cardH - 16, cmdPillW, 13, [15, 23, 42]);
+    this.drawText(safeCmd, this.margin + 13, cardY + cardH - 12.5, {
+      bold: true,
+      mono: true,
+      size: 7.5,
+      color: [56, 189, 248],
+    });
+
+    // Optional NEW pill
+    if (isNew) {
+      const newX = this.margin + 8 + cmdPillW + 5;
+      if (newX + 34 < this.margin + w - 98) {
+        this.drawRect(newX, cardY + cardH - 16, 32, 13, [6, 182, 212]);
+        this.drawText('CUSUB', newX + 4, cardY + cardH - 12.5, { bold: true, size: 6.5, color: [255, 255, 255] });
+      }
+    }
+
+    // Role Badge
+    const isAdmin = /ADMIN|OWNER/i.test(who);
     const badgeColor: [number, number, number] = isAdmin ? [185, 28, 28] : [5, 150, 105];
     const badgeBg: [number, number, number] = isAdmin ? [254, 242, 242] : [236, 253, 245];
-    this.drawRect(this.margin + w - 92, cardY + cardH - 17, 84, 13, badgeBg, badgeColor, 0.7);
-    this.drawText(who, this.margin + w - 86, cardY + cardH - 13.5, { bold: true, size: 7, color: badgeColor });
+    const badgeW = 90;
+    this.drawRect(this.margin + w - badgeW - 8, cardY + cardH - 16, badgeW, 13, badgeBg, badgeColor, 0.7);
+    this.drawText(toPdfSafeText(who).slice(0, 18), this.margin + w - badgeW - 3, cardY + cardH - 12.5, {
+      bold: true,
+      size: 6.8,
+      color: badgeColor,
+    });
 
-    let dy = cardY + cardH - 29;
+    // Description
+    let dy = cardY + cardH - 27;
     for (const dl of descLines) {
-      this.drawText(dl, this.margin + 10, dy, { size: 8.2, color: [30, 41, 59] });
-      dy -= 11;
+      this.drawText(dl, this.margin + 10, dy, { size: 8, color: [30, 41, 59] });
+      dy -= 10.5;
     }
-    this.drawText(`Tusaale: ${example}`, this.margin + 10, cardY + 6, { mono: true, size: 7.5, color: [100, 116, 139] });
 
-    this.currentY = cardY - 6;
+    // Example line
+    this.drawText(exText, this.margin + 10, dy - 1, { mono: true, size: 7.2, color: [71, 85, 105] });
+    dy -= 10;
+
+    // Optional note
+    for (const nl of noteLines) {
+      this.drawText(nl, this.margin + 10, dy, { size: 7.2, color: [180, 83, 9] });
+      dy -= 9.5;
+    }
+
+    this.currentY = cardY - 5;
+  }
+
+  public addQuickTableRow(
+    cmd: string,
+    role: string,
+    summary: string,
+    isHeader = false,
+    isEven = false
+  ): void {
+    const rowH = isHeader ? 16 : 13.5;
+    this.ensureSpace(rowH + 2);
+    const m = this.margin;
+    const w = this.pageWidth - m * 2;
+    const col1W = 155;
+    const col2W = 78;
+    const y = this.currentY - rowH;
+
+    if (isHeader) {
+      this.drawRect(m, y, w, rowH, [15, 23, 42]);
+      this.drawText(cmd, m + 5, y + 5, { bold: true, size: 7.5, color: [255, 255, 255] });
+      this.drawText(role, m + col1W + 5, y + 5, { bold: true, size: 7.5, color: [255, 255, 255] });
+      this.drawText(summary, m + col1W + col2W + 5, y + 5, { bold: true, size: 7.5, color: [255, 255, 255] });
+    } else {
+      const bg: [number, number, number] = isEven ? [255, 255, 255] : [248, 250, 252];
+      this.drawRect(m, y, w, rowH, bg, [226, 232, 240], 0.45);
+      const isAdmin = /ADMIN|OWNER/i.test(role);
+      this.drawText(toPdfSafeText(cmd).slice(0, 32), m + 4, y + 4, { bold: true, mono: true, size: 6.7, color: [15, 23, 42] });
+      this.drawText(toPdfSafeText(role).slice(0, 15), m + col1W + 4, y + 4, {
+        bold: true,
+        size: 6.6,
+        color: isAdmin ? [185, 28, 28] : [5, 150, 105],
+      });
+      this.drawText(toPdfSafeText(summary).slice(0, 68), m + col1W + col2W + 4, y + 4, {
+        size: 6.8,
+        color: [51, 65, 85],
+      });
+    }
+    this.currentY = y;
   }
 
   public addCover(title: string, subtitle: string, metaLine: string): void {
     const w = this.pageWidth - this.margin * 2;
-    const h = 82;
+    const h = 84;
     const y = this.currentY - h;
     this.drawRect(this.margin, y, w, h, [15, 23, 42], [30, 41, 59], 1);
     this.drawRect(this.margin, y - 2, w, 2, [6, 182, 212]);
-    this.drawText(title, this.margin + 14, this.currentY - 24, { bold: true, size: 14, color: [255, 255, 255] });
-    this.drawText(subtitle, this.margin + 14, this.currentY - 43, { bold: true, size: 10.5, color: [56, 189, 248] });
-    this.drawText(metaLine, this.margin + 14, this.currentY - 64, { size: 8, color: [203, 213, 225] });
-    this.currentY = y - 14;
-  }
-
-  public getCursorY(): number {
-    return this.currentY;
-  }
-
-  public setCursorY(nextY: number): void {
-    this.currentY = nextY;
-  }
-
-  public getContentWidth(): number {
-    return this.pageWidth - this.margin * 2;
-  }
-
-  public getMargin(): number {
-    return this.margin;
+    this.drawText(title, this.margin + 14, this.currentY - 24, { bold: true, size: 13.5, color: [255, 255, 255] });
+    this.drawText(subtitle, this.margin + 14, this.currentY - 43, { bold: true, size: 10, color: [56, 189, 248] });
+    this.drawText(metaLine, this.margin + 14, this.currentY - 65, { size: 7.8, color: [203, 213, 225] });
+    this.currentY = y - 12;
   }
 
   private renderChrome(pageIndex: number, totalPages: number): string {
@@ -207,20 +302,20 @@ class CleanPdfDoc {
     const m = this.margin;
     this.drawRect(m, h - m - 22, w - m * 2, 22, [15, 23, 42]);
     this.drawRect(m, h - m - 24, w - m * 2, 2, [6, 182, 212]);
-    this.drawText('CARDOSO AI - HAGAHA RASMIGA AH EE ISTICMAALKA', m + 10, h - m - 15, {
+    this.drawText('CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA (!RULES)', m + 10, h - m - 15, {
       bold: true,
-      size: 8.5,
+      size: 8.2,
       color: [255, 255, 255],
     });
-    this.drawText(`Bogga ${pageIndex + 1} / ${totalPages}`, w - m - 55, h - m - 15, {
+    this.drawText(`Bogga ${pageIndex + 1} / ${totalPages}`, w - m - 58, h - m - 15, {
       bold: true,
       size: 8,
       color: [56, 189, 248],
     });
 
     this.drawRect(m, m + 14, w - m * 2, 0.8, null, [203, 213, 225]);
-    this.drawText('CARDOSO AI Multi-Tenant WhatsApp SaaS | Kaydso Buuggan (PDF)', m, m + 4, {
-      size: 7.5,
+    this.drawText('CARDOSO AI Multi-Tenant WhatsApp Platform | Qor !rules ama booqo /rules Dashboard-ka', m, m + 4, {
+      size: 7.3,
       color: [100, 116, 139],
     });
 
@@ -287,11 +382,12 @@ class CleanPdfDoc {
 }
 
 /**
- * Generates a personalized, zero-dependency Somali/English PDF User Guide
- * containing WhatsApp pairing steps, Dashboard login tips, and all Bot commands.
+ * Generates a complete, zero-dependency Somali/English PDF User Guide & Official Rules Book
+ * containing pairing steps, ALL platform rules, and EVERY command in the codebase.
  */
 export function generateSubscriberGuidePdfBuffer(input: SubscriberGuidePdfInput): Buffer {
   const doc = new CleanPdfDoc();
+  const summary = getCommandsCatalogSummary();
   const catLabel =
     input.category === 'business'
       ? 'Ganacsato & Dukaamo (Business Bot)'
@@ -300,23 +396,25 @@ export function generateSubscriberGuidePdfBuffer(input: SubscriberGuidePdfInput)
       : 'Qof Caadi ah (Personal Assistant)';
 
   doc.addCover(
-    'CARDOSO AI - BUUGGA AMARRADA & ISTICMAALKA',
+    'CARDOSO AI - BUUGGA XEERARKA & DHAMMAAN AMARRADA',
     `Soo Dhawoow: ${input.subscriberName} | Nooca: ${catLabel}`,
-    `Lambarka Akoonka: +${input.phone || '--'}  |  La Diyaariyay: ${new Date().toISOString().slice(0, 10)}`
+    `Lambar: +${input.phone || '--'} | ${summary.totalCommands} Amar (${summary.totalCategories} Qaybood) | ${summary.totalRules} Xeer | ${new Date().toISOString().slice(0, 10)}`
   );
 
+  // ── 1. WhatsApp Pairing & Dashboard ────────────────────────────────────────
   doc.addSectionHeader(
     '1. SIDA WHATSAPP-KA LOOGU XIDHO (8-LAMBAR PAIRING CODE)',
-    'Raac 4-tan tallaabo si aad bot-kaaga WhatsApp ugu shiddo daqiiqad gudaheed:'
+    'Raac 4-tan tallaabo si aad bot-kaaga WhatsApp ugu shiddo daqiiqad gudaheed:',
+    [16, 185, 129]
   );
 
-  doc.addInfoBox('Tallaabooyinka Ku Xidhista WhatsApp:', [
+  doc.addInfoBox('Tallaabooyinka Ku Xidhista WhatsApp & Web Dashboard:', [
     '1) Fur WhatsApp-ka taleefankaaga -> Saddexda dhibcood (ama Settings) -> Linked Devices.',
     '2) Taabo "Link a Device" kadibna hoosta ka dooro "Link with phone number instead".',
     input.pairingCode
       ? `3) Geli koodhkan 8-da god ah: ${input.pairingCode} (Haddii koodhku dhaco, WhatsApp qor !pair ama ka soo saar Dashboard-ka).`
-      : '3) Geli koodhka 8-da lambar ah ee laguugu soo diray fariinta (ama WhatsApp-ka ku qor !pair si aad mid cusub u hesho).',
-    `4) Dashboard-kaaga Gaarka ah: ${input.portalUrl || 'Waxaad ka gali kartaa /portal adigoo isticmaalaya lambarkaaga & PIN-kaaga'}`,
+      : '3) Geli koodhka 8-da lambar ah ee laguugu soo diray fariinta (ama WhatsApp qor !pair si aad mid cusub u hesho).',
+    `4) Dashboard-ka & Qaybta Rules-ka: ${input.portalUrl || '/portal ama /rules'} (Halkaas ka arag dhammaan amarrada & xeerarka!).`,
   ], [16, 185, 129]);
 
   const roleNotes =
@@ -324,7 +422,7 @@ export function generateSubscriberGuidePdfBuffer(input: SubscriberGuidePdfInput)
       ? [
           '* Gali alaabta, qiimaha & Zaad/eDahab gudaha Dashboard-ka (xitaa CSV/TXT/JSON ayaad Import ku soo gelin kartaa).',
           '* Delivery Labadaba: Bot-ku wuxuu yaqaan dhammaan magaalooyinka & xaafadaha Soomaalida.',
-          '* Ka Hortagga Tuugada Rasiidhada: Bot-ku wuxuu hubiyaa SLSH vs USD, magaca/lambarka meheradda & Tix-ka (hal rasiid 2 jeer ma maro!).',
+          '* Ka Hortagga Tuugada Rasiidhada: Hubinta SLSH vs USD, magaca meheradda & Tix-ka (hal rasiid 2 jeer ma maro!).',
           '* Orders Inbox: Dalab kasta & rasiid kasta Dashboard-ka ayuu toos ugu kaydsamaa.',
         ]
       : input.category === 'education'
@@ -333,69 +431,74 @@ export function generateSubscriberGuidePdfBuffer(input: SubscriberGuidePdfInput)
           '* Ardayda & waalidiinta ayuu u sharaxaa barnaamijyada, isagoo diiwaangelinaya ardayga raba inuu isqoro.',
         ]
       : [
-          '* Away Mode: Markaad mashquul tahay shid Away Mode, bot-ku asxaabta & ehelka ayuu si xushmad leh ugu jawaabayaa.',
-          '* People Memory: Magaca & qofka uu yahay qofku wuu xasuusanayaa sheekadiisuna way xidhnaanaysaa.',
+          '* 100% Human WhatsApp Persona: Hadallo gaagaaban oo dabiici ah, stickers aamusan & Group Stealth (@all aamusnaan).',
+          '* Away Mode & People Memory: Magaca & qofka uu yahay qofku wuu xasuusanayaa sheekadiisuna way xidhnaanaysaa.',
         ];
 
   doc.addInfoBox(`2. Waxqabadka Gaarka ah ee Qaybtaada (${catLabel}):`, roleNotes, [139, 92, 246]);
 
-  // Page 2: Core Admin Commands
-  doc.startNewPage();
+  // ── 2. Platform Rules & Security Architecture ──────────────────────────────
   doc.addSectionHeader(
-    '3. AMARRADA MAAMULKA (ADMIN COMMANDS - TALEEFANKAAGA)',
-    'Amarradan adiga (iyo Staff Admins-kaaga) oo keliya ayaa ka isticmaali kara taleefankiina.'
+    '3. XEERARKA RASMIGA AH, AMNIGA & ANTI-BAN (OFFICIAL RULES)',
+    'Xeerarkan waxay ilaalinayaan amniga akoonkaaga, qarsoodigaaga & badbaadada lambarkaaga WhatsApp.',
+    [220, 38, 38]
   );
 
-  doc.addCommandCard('!view on / !view off', '[ADMIN ONLY]', 'Hal amar oo wada jira: Daawashada Status-ka (Seen) + Emoji Reaction + Faallada AI.', '!view on   ama   !view off');
-  doc.addCommandCard('!status <qoraal / media>', '[ADMIN ONLY]', 'Status cusub soo dhig WhatsApp (qoraal, ama sawir/video/cod wata caption !status).', '!status Maalin wanaagsan dhammaan!');
-  doc.addCommandCard('!status-ai [mawduuc]', '[ADMIN ONLY]', 'Bot-ka ayaa qoraaya status cusub oo xikmad ama xayeysiis ah kadibna soo dhigaya.', '!status-ai ganacsi cusub');
-  doc.addCommandCard('!statusviews', '[ADMIN ONLY]', 'Soo saar liiska dadka daawatay status-kaaga (magaca, lambarka, waqtiga).', '!statusviews');
-  doc.addCommandCard('!info / !info errors / !info clear', '[ADMIN ONLY]', 'Xaaladda bot-ka (WhatsApp, Auto-View, AI) iyo dhammaan khaladaadka la diiwaangeliyay oo ay la socdaan faylka iyo xariiqda ay ka yimaadeen.', '!info   /   !info errors');
-  doc.addCommandCard('!deletestatus', '[ADMIN ONLY]', 'Tirtir status-kaagii ugu dambeeyay ee WhatsApp (Delete for everyone).', '!deletestatus');
-  doc.addCommandCard('!reply <lambar> <fariin>', '[ADMIN ONLY]', 'U dir fariin toos ah qof kasta, ama qof fariintiisa quote ku qabo oo qor !reply <jawaab>.', '!reply 252634xxxxxx Dalabkaagii waa diyaar!');
-  doc.addCommandCard('!cod <lambar> <fariin>', '[ADMIN ONLY]', 'Qoraalkaaga u rog Cod Soomaali dabiici ah (Voice Note) oo u dir lambarkaas.', '!cod 252634xxxxxx Asc walaal sidee tahay?');
-  doc.addCommandCard('!autoreply add <erey> | <jawaab>', '[ADMIN ONLY]', 'Samee jawaab degdeg ah oo AI la aan u shaqaysa marka ereygaas la soo qoro.', '!autoreply add zaad | Zaad: 0634xxxxxx');
-  doc.addCommandCard('!autoreply list / delete', '[ADMIN ONLY]', 'Eeg dhammaan auto-replies-ka kaydsan ama mid gaar ah tirtir.', '!autoreply list   /   !autoreply delete zaad');
-  doc.addCommandCard('!fariin <qoraal> / !contacts', '[ADMIN ONLY]', 'U dir fariin shakhsiyeed (Broadcast) ilaa 50 qof oo contacts-kaaga ah, ama eeg tirada.', '!fariin Salaan {name}, alaab cusub baa timi!');
-  doc.addCommandCard('!pair / !pdf', '[ADMIN / MILKIILAHA]', 'Soo saar 8-lambar pairing code cusub (!pair) ama dib u soo dejiso buuggan PDF-ka (!pdf).', '!pair   ama   !pdf');
+  for (const rule of PLATFORM_RULES) {
+    doc.addInfoBox(
+      `[${rule.badge}] ${rule.title}`,
+      [rule.summary, ...rule.points.map((p) => `* ${p}`)],
+      accentToRgb(rule.accent)
+    );
+  }
 
-  // Page 3: Group Management + Profile + General User Commands
+  // ── 3. ALL Command Categories (Complete Inventory from Codebase) ───────────
+  doc.startNewPage();
+  for (let cIdx = 0; cIdx < COMMAND_CATEGORIES.length; cIdx++) {
+    const cat = COMMAND_CATEGORIES[cIdx];
+    doc.addSectionHeader(
+      `QAYBTA ${cIdx + 1}: ${cat.title.toUpperCase()}`,
+      cat.subtitle,
+      accentToRgb(cat.accent)
+    );
+    for (const cmd of cat.commands) {
+      doc.addCommandCard(cmd.cmd, `[${cmd.roleLabel}]`, cmd.desc, cmd.example, cmd.note, cmd.isNew);
+    }
+  }
+
+  // ── 4. Compact Master Quick-Reference Table ────────────────────────────────
   doc.startNewPage();
   doc.addSectionHeader(
-    '4. AMARRADA KOOXAHA (GROUPS), PROFILE & DADWEYNAHA',
-    'Xakamee Groups-kaaga oo dhan & adeegyada qof kasta isticmaali karo.'
+    'SHAXDA KOOBAN EE DHAMMAAN AMARRADA (MASTER QUICK REFERENCE)',
+    `Wadarta: ${summary.totalCommands} amar (${summary.adminCommands} Admin | ${summary.publicCommands} Qof Kasta) - Dhammaan waa firfircoon yihiin.`,
+    [6, 182, 212]
   );
 
-  doc.addCommandCard('!tagall [fariin]', '[ADMIN ONLY]', 'Dhammaan xubnaha kooxda (Group) hal mar @tag ku wada dhufo si fariintu wada gaadho.', '!tagall Shir degdeg ah caawa 8:00 PM');
-  doc.addCommandCard('!add <lambar> / !kick @user', '[ADMIN ONLY]', 'Xubin cusub ku dar kooxda (+ fariin soo dhawayn ah) ama qof ka saar kooxda.', '!add 252634xxxxxx   /   !kick @user');
-  doc.addCommandCard('!promote / !demote @user', '[ADMIN ONLY]', 'Qof ka dhig Group Admin ama ka qaad maamulnimada kooxda.', '!promote @user   /   !demote @user');
-  doc.addCommandCard('!mute / !unmute', '[ADMIN ONLY]', 'Xidh kooxda (Admins oo kaliya ayaa qori kara) ama dib u fur dhammaan xubnaha.', '!mute   /   !unmute');
-  doc.addCommandCard('!link / !groupinfo', '[ADMIN ONLY]', 'Soo qaad invite link-ga kooxda ama xogta xubnaha kooxda.', '!link   /   !groupinfo');
-  doc.addCommandCard('!setname / !setbio / !setpp', '[ADMIN ONLY]', 'Beddel magaca WhatsApp-ka, Bio-ga, ama sawirka profile-ka (sawir + !setpp).', '!setbio Adeeg 24/7 ah');
-  doc.addCommandCard('!block / !unblock <lambar>', '[ADMIN ONLY]', 'Block saar ama ka qaad lambar dhib badan.', '!block 252634xxxxxx');
-  doc.addCommandCard('@cardoso <suaal>', '[QOF KASTA]', 'Groups-ka dhexdeeda kula hadal bot-ka adigoo @cardoso ku bilaabaya.', '@cardoso qiimaha waa imisa?');
-  doc.addCommandCard('@cod / Voice Note', '[QOF KASTA]', 'Cod soo duub ama ku dar @cod fariintaada si bot-ku cod Soomaali ah ugu soo jawaabo.', '@cod i caawi fadlan');
-  doc.addCommandCard('@sawir <faahfaahin>', '[QOF KASTA]', 'U sheeg bot-ka sawirka aad rabto, AI ayaa isla markiiba kuu sawiraya.', '@sawir dukaanka casriga ah ee Berbera');
-  doc.addCommandCard('jooji / !tirtir', '[QOF KASTA]', 'Ka bax fariin-wadareedka (jooji) ama masax taariikhda sheekadaada (!tirtir).', 'jooji   ama   !tirtir');
-
-  // Page 4: Advanced AI Controls, Status Link Campaign & Call Reject
-  doc.startNewPage();
-  doc.addSectionHeader(
-    '5. KANTAROOLKA CUSUB: AI, STATUS LINK & WICITAANNADA (CALLS)',
-    'Amarro cusub oo kuu oggolaanaya inaad qof gaar ah ka damiso AI-ga, maamusho status-ka & calls-ka.'
-  );
-
-  doc.addCommandCard('!off <lambar>', '[ADMIN ONLY]', 'Qof gaar ah AI-ga ka xidh: Fariin uma qorayo, status kama jawaabayo, wicitaankiisana jari maayo.', '!off 252634xxxxxx   (ama quote + !off)');
-  doc.addCommandCard('!on <lambar>', '[ADMIN ONLY]', 'Qofkaas gaarka ah dib ugu fur bot-ka iyo AI-ga si uu caadi ugu shaqeeyo.', '!on 252634xxxxxx   (ama quote + !on)');
-  doc.addCommandCard('!off list', '[ADMIN ONLY]', 'Soo saar liiska dadka aad AI-ga, status-ka iyo calls-ka ka damisay.', '!off list');
-  doc.addCommandCard('!on / !off', '[ADMIN ONLY]', 'Shid ama Dami AI Chatbot-ka guud ahaan (Master AI Toggle).', '!off (dami AI)   ama   !on (shid AI)');
-  doc.addCommandCard('!link on / !link off', '[ADMIN ONLY]', 'Status Link Campaign: Is-dhaafsiga sawirka/flyer-ka iyo link-ga WhatsApp.', '!link on   ama   !link off');
-  doc.addCommandCard('!link set', '[ADMIN ONLY]', 'Deji ama beddel sawirkaaga (flyer) iyo link-gaaga WhatsApp ee dadka lagula wadaagayo.', '!link set https://wa.me/252615xxxxxx');
-  doc.addCommandCard('!reject all / !unreject all', '[ADMIN ONLY]', 'Xidh dhammaan wicitaannada (Auto-Reject ON + Voice Note) ama dib u fur dhammaan.', '!reject all   ama   !unreject all');
-  doc.addCommandCard('!reject / !unreject <lambar>', '[ADMIN ONLY]', 'Wicitaannada ka xidh ama u fur lambar gaar ah.', '!reject 252634xxxxxx   /   !unreject 252634xxxxxx');
-  doc.addCommandCard('!save <lambar> <magac>', '[ADMIN ONLY]', 'Qofka toos ugu dar WhatsApp contacts-kaaga taleefankaaga.', '!save 252634xxxxxx Nimco Cali');
-  doc.addCommandCard('!delete / !react / !pin', '[ADMIN ONLY]', 'Fariin quote ku qabo oo tirtir (delete), emoji ku dhufo (!react), ama pin garee.', '!delete   ama   !react   ama   !pin');
+  doc.addQuickTableRow('AMARKA (COMMAND)', 'CIDA LEH', 'SHAQADA UU QABANAYO', true);
+  const flatCommands = getAllCommandsFlat();
+  for (let i = 0; i < flatCommands.length; i++) {
+    const c = flatCommands[i];
+    doc.addQuickTableRow(c.cmd, c.roleLabel, c.desc, false, i % 2 === 0);
+  }
 
   return doc.buildBuffer();
 }
 
+/**
+ * Generates the standalone Master Rules & All Commands PDF (used by `/api/rules/pdf` and `!rules`).
+ */
+export function generateMasterRulesAndCommandsPdfBuffer(options?: {
+  subscriberName?: string;
+  phone?: string;
+  category?: BotCategory;
+  portalUrl?: string;
+  pairingCode?: string | null;
+}): Buffer {
+  return generateSubscriberGuidePdfBuffer({
+    subscriberName: options?.subscriberName || 'Mulkiilaha / Macmiilka CARDOSO AI',
+    phone: options?.phone || '',
+    category: options?.category || 'personal',
+    portalUrl: options?.portalUrl || '/rules',
+    pairingCode: options?.pairingCode ?? null,
+  });
+}

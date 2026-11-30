@@ -1744,7 +1744,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     // Any WhatsApp management or bot command keyword (with or without prefix)
     const hasManagementCommand =
-      /^[!./#]?(?:status|post-status|sheeko|status-ai|autoview|tagall|dhammaan|kick|ka-saar|promote|dalacsii|demote|hoos-u-dhig|mute|xidh|unmute|fur|grouplink|link|groupinfo|setname|setbio|setstatus|setpp|setpfp|block|unblock|autoreply|delete|tirtir|reply|send|cod|maamul|help|contact|reset)\b/i.test(lowerText) ||
+      /^[!./#]?(?:status|post-status|sheeko|status-ai|autoview|tagall|dhammaan|kick|ka-saar|promote|dalacsii|demote|hoos-u-dhig|mute|xidh|unmute|fur|grouplink|link|groupinfo|setname|setbio|setstatus|setpp|setpfp|block|unblock|autoreply|delete|tirtir|reply|send|cod|maamul|help|contact|reset|rules|xeerar|xeerarka|pdf|buug|guide|amarada|commands)\b/i.test(lowerText) ||
       /^[!./#]?(?:(?:ai\s+)?(?:on|off)\s+groups?|groups?\s+(?:on|off))\b/i.test(lowerText);
 
     const explicitBotCommand =

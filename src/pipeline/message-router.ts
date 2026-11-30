@@ -29,6 +29,7 @@ import {
   stripSelfMentionsFromGroupText,
 } from './group-mention.js';
 import { normalizeGroupMemberKey } from '../services/group-dm-broadcast.service.js';
+import { generateMasterRulesAndCommandsPdfBuffer } from '../services/user-guide-pdf.service.js';
 
 export interface MessageRouterOptions {
   /** Tenant id (used to scope `!info` error output for subscribers). Defaults to 'owner'. */
@@ -1628,16 +1629,67 @@ SHURUUCDA DUGSIIYA:
       }
     }
 
-    // 1d. SaaS WhatsApp Onboarding (!join form, !approve, !reject, !pending, !pair, !pdf)
+    // 1d. SaaS WhatsApp Onboarding (!join form, !approve, !reject, !pending, !pair, !pdf, !rules)
     if (this.onboardingHandler) {
       const onboardingRes = await this.onboardingHandler(message, transport, isAdminUser);
       if (onboardingRes.handled) {
         return onboardingRes;
       }
-    } else if (!message.isGroup && isAdminUser && this.sendGuidePdfHandler && /^[!./#]?(?:pdf|buug|guide|amarada)\b/i.test(lowerText)) {
-      const sentPdf = await this.sendGuidePdfHandler(message.chatId, transport);
-      if (sentPdf) {
-        return { handled: true, reason: 'Sent subscriber guide PDF' };
+    }
+
+    // 1d.1. Official Rules & All Commands PDF Delivery (`!rules`, `!pdf`, `!buug`, `!amarada`, `!commands`)
+    // - In Private/Self-Chat: ALWAYS delivers the complete Rules & Commands PDF.
+    // - In Groups: delivers PDF if `!rules pdf`, OR if the group is NOT auto-managed (auto-managed groups keep group-specific rules below).
+    const isRulesOrPdfCmd = /^[!./#]?(?:rules|xeerar|xeerarka|pdf|buug|guide|amarada|commands|amaro)(?:\s+pdf)?$/i.test(lowerText.trim());
+    if (isRulesOrPdfCmd) {
+      const wantsPdfExplicitly = /\b(?:pdf|buug|guide|amarada|commands|amaro)\b/i.test(lowerText);
+      const isGovernedGroupRulesOnly =
+        message.isGroup &&
+        !wantsPdfExplicitly &&
+        this.whatsappManager.isAutoGroupManaged(message.chatId);
+
+      if (!isGovernedGroupRulesOnly) {
+        if (!message.isGroup && isAdminUser && this.sendGuidePdfHandler) {
+          const sentPdf = await this.sendGuidePdfHandler(message.chatId, transport);
+          if (sentPdf) {
+            return { handled: true, reason: 'Sent subscriber rules & commands guide PDF' };
+          }
+        }
+        if (transport.sendMedia) {
+          const botNum = this.whatsappManager.getBotNumber() || transport.getBotNumber?.() || '';
+          const rulesWebUrl = this.publicBaseUrl ? `${this.publicBaseUrl}/rules` : '/rules';
+          const pdfBuffer = generateMasterRulesAndCommandsPdfBuffer({
+            subscriberName: message.senderName || 'Mulkiilaha / Macmiilka CARDOSO AI',
+            phone: botNum,
+            category: 'personal',
+            portalUrl: rulesWebUrl,
+          });
+          const sent = await transport.sendMedia(
+            message.chatId,
+            {
+              type: 'document',
+              dataBuffer: pdfBuffer,
+              mimeType: 'application/pdf',
+              fileName: 'CARDOSO_AI_Rules_iyo_Amarrada.pdf',
+              caption:
+                `📘 *CARDOSO AI — Buugga Xeerarka & Dhammaan Amarrada (PDF)*\n\n` +
+                `Dhammaan amarrada hore & kuwa cusub (\`!dir-group\`, \`!jooji-group\`, \`!off group\`, \`!podcast\`, \`!view\`, \`!maamul\` iwm) halkan ayay ku wada jiraan! ✅` +
+                (this.publicBaseUrl ? `\n🌐 Web Dashboard Rules: ${rulesWebUrl}` : ''),
+            },
+            { replyToMessageId: message.id }
+          );
+          if (sent) {
+            return { handled: true, reason: 'Sent master rules & commands PDF (!rules)' };
+          }
+        }
+        // Clean text fallback if transport doesn't support document media (e.g., console simulator)
+        await transport.sendMessage(
+          message.chatId,
+          `📘 *CARDOSO AI — Xeerarka & Dhammaan Amarrada*\n\n` +
+            `• Qor \`!maamul\` si aad u aragto liiska degdegga ah\n` +
+            `• Web Dashboard Rules & PDF: ${this.publicBaseUrl ? `${this.publicBaseUrl}/rules` : '/rules'}`
+        );
+        return { handled: true, reason: 'Sent rules & commands fallback info (!rules)' };
       }
     }
 
@@ -2344,6 +2396,7 @@ SHURUUCDA DUGSIIYA:
         `• \`!on <lambar>\` — Qofkaas gaarka ah dib ugu fur bot-ka iyo AI-ga\n` +
         `• \`!off group\` / \`!on group\` — Ka dami ama u fur jawaabta group-ka (gudaha group = group-kaas kaliya; DM = dhammaan group-yada)\n` +
         `• \`!off groups\` / \`!on groups\` — Ka dami ama u fur dhammaan group-yada hal mar\n` +
+        `• \`!rules\` (ama \`!pdf\`) — Soo deji Buugga PDF-ka ee Xeerarka & Dhammaan Amarrada 📘\n` +
         `• \`!off list\` — Eeg liiska dadka AI-gu ka xidhan yahay\n` +
         `• \`!link on/off/set\` — Status Link Campaign & Is-dhaafsiga Sawirka/Link-ga WhatsApp\n\n` +
         `📢 *SMART BROADCAST:*\n` +

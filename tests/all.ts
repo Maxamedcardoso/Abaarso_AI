@@ -25,6 +25,7 @@ const testFiles = [
   'tests/live-call.test.ts',
   'tests/group-mention.test.ts',
   'tests/group-dm-broadcast.test.ts',
+  'tests/rules-pdf-dashboard.test.ts',
 ];
 
 console.log(`\n================================================================`);

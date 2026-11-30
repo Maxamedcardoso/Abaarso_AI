@@ -1,4 +1,5 @@
 import { COMMON_CLIENT_JS, PWA_HEAD_TAGS, SAAS_STYLES } from './styles.js';
+import { renderRulesAndCommandsSection } from './rules-section.js';
 
 export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): string {
   return `<!DOCTYPE html>
@@ -23,6 +24,7 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
       <span class="pill pill-violet">👑 ${escapeAdminHtml(adminLabel)}</span>
       <a href="/app" class="btn btn-primary btn-sm">📱 Fur App-ka (/app)</a>
       <a href="/views" target="_blank" class="btn btn-emerald btn-sm">📈 Views Hub (/views)</a>
+      <a href="/api/rules/pdf" class="btn btn-ghost btn-sm" download="CARDOSO_AI_Rules_iyo_Amarrada.pdf">📘 PDF Amarrada</a>
       <button type="button" class="btn btn-ghost btn-sm" data-pwa-install-btn onclick="triggerCardosoInstall()">📲 Install App</button>
       <a href="/join" target="_blank" class="btn btn-ghost btn-sm">🔗 Bogga Isdiiwaangelinta (/join)</a>
       <span class="pill pill-amber" id="ownerWaBadge">Owner WhatsApp: --</span>
@@ -63,6 +65,7 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
       <button class="tab-btn" onclick="switchAdminTab('owner', this)">🤖 Bot-kaaga (Owner Studio)</button>
       <button class="tab-btn" onclick="switchAdminTab('views', this)">📈 Views &amp; .vcf Hub</button>
       <button class="tab-btn" onclick="switchAdminTab('voice', this)">🎙️ Voice Note to Groups</button>
+      <button class="tab-btn" onclick="switchAdminTab('rules', this)">📜 Rules &amp; Amarrada</button>
     </nav>
 
     <!-- TAB 1: SUBSCRIBERS & PENDING REQUESTS -->
@@ -646,6 +649,11 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
           </table>
         </div>
       </section>
+    </div>
+
+    <!-- TAB 7: RULES & ALL COMMANDS DIRECTORY -->
+    <div id="admin-tab-rules" class="tab-pane">
+      ${renderRulesAndCommandsSection({ pdfUrl: '/api/rules/pdf', instanceId: 'adminRules', showStandaloneLink: true })}
     </div>
   </main>
 

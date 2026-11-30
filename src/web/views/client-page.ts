@@ -1,5 +1,6 @@
 import { BotCategory } from '../../tenants/plan-catalog.js';
 import { COMMON_CLIENT_JS, PWA_HEAD_TAGS, SAAS_STYLES } from './styles.js';
+import { renderRulesAndCommandsSection } from './rules-section.js';
 
 export function renderClientPortalHTML(tenantId: string, token: string, category: BotCategory = 'business'): string {
   const safeId = JSON.stringify(tenantId);
@@ -149,6 +150,7 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
         ${isPersonalInitial ? '' : `<button class="tab-btn" id="tabBtnLeads" onclick="switchTab('leads', this)">📥 Fariimaha &amp; Dalabaadka (<span id="leadsCountTab">0</span>)</button>`}
         <button class="tab-btn" onclick="switchTab('tools', this)">⚡ Auto-Reply, Status &amp; Fariin</button>
         ${isPersonalInitial ? '' : `<button class="tab-btn" id="tabBtnPlan" onclick="switchTab('plan', this)">🔑 Free API Key, Admins &amp; Usage</button>`}
+        <button class="tab-btn" onclick="switchTab('rules', this)">📜 Rules &amp; Amarrada</button>
       </nav>
 
       <!-- TAB 1: BRAIN & TEST CHAT -->
@@ -335,6 +337,15 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
           </section>
         </div>
       </div>`}
+
+      <!-- TAB 5: RULES & ALL COMMANDS (VISIBLE FOR ALL CATEGORIES) -->
+      <div id="tab-rules" class="tab-pane">
+        ${renderRulesAndCommandsSection({
+          pdfUrl: `/api/rules/pdf?tenant=${encodeURIComponent(tenantId)}&token=${encodeURIComponent(token)}`,
+          instanceId: 'clientRules',
+          showStandaloneLink: true,
+        })}
+      </div>
     </div>
   </main>
 

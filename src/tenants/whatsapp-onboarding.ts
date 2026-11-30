@@ -2,6 +2,7 @@ import { IncomingMessage, IMessagingTransport } from '../transports/transport.in
 import { BotCategory, PlanTier } from './plan-catalog.js';
 import { normalizeSubscriptionPhone, TenantRecord } from './tenant-registry.js';
 import type { TenantManager } from './tenant-manager.js';
+import { generateMasterRulesAndCommandsPdfBuffer } from '../services/user-guide-pdf.service.js';
 
 type JoinStep = 'name' | 'pin';
 
@@ -271,14 +272,30 @@ export class WhatsAppOnboardingService {
       return { handled: true, reason: 'Fresh pairing code sent via WhatsApp' };
     }
 
-    if (!message.isGroup && /^[!./#]?(?:pdf|buug|guide|amarada)\b/i.test(lower)) {
+    if (!message.isGroup && /^[!./#]?(?:rules|xeerar|xeerarka|pdf|buug|guide|amarada|commands|amaro)(?:\s+pdf)?$/i.test(lower)) {
       const sub = this.resolveSubscriberForChat(message) || (isAdminUser ? this.manager.registry.getTenant('owner') : null);
-      if (!sub) {
-        await transport.sendMessage(chatId, 'ℹ️ Marka hore iska diiwaangeli adigoo qoraya *!join* si aad u hesho buuggaaga PDF-ka.');
-        return { handled: true, reason: 'Guide PDF requested by unknown user' };
+      if (sub) {
+        await this.manager.sendSubscriberGuidePdf(sub, chatId, null, transport);
+        return { handled: true, reason: 'Subscriber rules & commands guide PDF sent on demand' };
       }
-      await this.manager.sendSubscriberGuidePdf(sub, chatId, null, transport);
-      return { handled: true, reason: 'Subscriber guide PDF sent on demand' };
+      if (transport.sendMedia) {
+        const pdfBuffer = generateMasterRulesAndCommandsPdfBuffer({
+          subscriberName: message.senderName || 'Macmiilka CARDOSO AI',
+          phone: this.extractSenderWhatsAppPhone(message),
+          category: 'personal',
+          portalUrl: `${this.manager.getPublicPortalLoginUrl().replace(/\/portal$/, '')}/rules`,
+        });
+        await transport.sendMedia(chatId, {
+          type: 'document',
+          dataBuffer: pdfBuffer,
+          mimeType: 'application/pdf',
+          fileName: 'CARDOSO_AI_Rules_iyo_Amarrada.pdf',
+          caption: '📘 *CARDOSO AI — Buugga Xeerarka & Dhammaan Amarrada (PDF)*\n\nDhammaan amarrada hore & kuwa cusub halkan ayay ku wada jiraan — kaydso! ✅',
+        });
+        return { handled: true, reason: 'Public rules & commands guide PDF sent on demand' };
+      }
+      await transport.sendMessage(chatId, 'ℹ️ Marka hore iska diiwaangeli adigoo qoraya *!join* ama booqo `/rules` si aad u aragto dhammaan xeerarka & amarrada.');
+      return { handled: true, reason: 'Guide PDF requested without media transport' };
     }
 
     // ─── 3. Streamlined !join Form (Personal Only, Sender Number Auto-Registered, Name + 4-Digit PIN) ─

@@ -12,7 +12,7 @@
     "admin": "tsx src/admin/admin-cli.ts",
     "test": "tsx tests/all.ts",
     "export-session": "node scripts/export-session.js",
-    "generate-pdf": "node scripts/generate-commands-pdf.js",
+    "generate-pdf": "tsx scripts/generate-commands-pdf.js",
     "build": "tsc",
     "build:apk": "node scripts/build-apk.mjs"
   },
