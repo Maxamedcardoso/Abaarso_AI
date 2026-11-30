@@ -15,11 +15,11 @@
 export const CARDOSO_PEER_MARK = '\u200B\u2060\u200C';
 
 const DEFAULT_PEER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const PING_PONG_COOLDOWN_MS = 30 * 60 * 1000;    // 30 minutes mute if bot ping-pong detected
-const FAST_REPLY_THRESHOLD_MS = 7000;            // <7s reply after bot sent = suspiciously instant
-const MAX_CONSECUTIVE_FAST_TURNS = 3;            // 3 instant ping-pongs in a row => bot loop
+const PING_PONG_COOLDOWN_MS = 5 * 60 * 1000;     // 5 minutes mute if robotic bot ping-pong detected
+const FAST_REPLY_THRESHOLD_MS = 1800;            // <=1.8s reply after bot sent = robotic instant auto-reply (never catches humans)
+const MAX_CONSECUTIVE_FAST_TURNS = 3;            // 3 consecutive sub-1.8s robotic bounces => bot loop
 const BURST_WINDOW_MS = 2 * 60 * 1000;           // 2 minutes window
-const MAX_FAST_TURNS_IN_WINDOW = 6;              // 6 fast exchanges in 2 mins => bot loop
+const MAX_FAST_TURNS_IN_WINDOW = 12;             // 12 sub-1.8s robotic exchanges in 2 mins => bot loop
 
 const EXTERNAL_BOT_PATTERNS: RegExp[] = [
   /\bthis\s+is\s+an?\s+automated\b/i,

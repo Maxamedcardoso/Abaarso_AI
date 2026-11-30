@@ -245,7 +245,7 @@ export async function runHumanPersonaTests(): Promise<{ passed: boolean; message
   await ppRouter.handleIncomingMessage({ id: 'pp_2', senderId: ppChat, chatId: ppChat, isGroup: false, isMentioned: false, content: 'suaal 2?', rawTimestamp: tBase + 1000 }, mockTransport);
   await ppRouter.handleIncomingMessage({ id: 'pp_3', senderId: ppChat, chatId: ppChat, isGroup: false, isMentioned: false, content: 'suaal 3?', rawTimestamp: tBase + 2000 }, mockTransport);
   const pp4 = await ppRouter.handleIncomingMessage({ id: 'pp_4', senderId: ppChat, chatId: ppChat, isGroup: false, isMentioned: false, content: 'suaal 4?', rawTimestamp: tBase + 3000 }, mockTransport);
-  assert(pp4.handled === false && sentReplies.length === beforePpCount + 3, 'Layer 4: Rapid sub-7s bot ping-pong circuit breaker auto-mutes on 3rd consecutive instant bounce');
+  assert(pp4.handled === false && sentReplies.length === beforePpCount + 3, 'Layer 4: Rapid sub-1.8s bot ping-pong circuit breaker auto-mutes on 3rd consecutive instant bounce');
 
   botPeerRegistry.clearForTests();
 

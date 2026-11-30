@@ -116,20 +116,19 @@ export class GeminiProvider implements IAIProvider {
     const unsupportedModels = new Set([
       'gemini-2.0-flash',
       'gemini-1.5-flash',
-      'gemini-2.5-flash',
       'gemini-1.5-flash-8b',
       'gemini-1.5-pro',
-      'gemini-2.5-flash-lite',
     ]);
 
     const candidateModels = Array.from(new Set([
       this.modelName,             // Model from env (default: gemini-flash-lite-latest)
-      'gemini-flash-lite-latest', // Dynamic pointer to active flash-lite (high quota)
-      'gemini-3.5-flash-lite',    // Proven active model with high quota & low latency
+      'gemini-flash-lite-latest', // Dynamic pointer to active flash-lite (highest quota)
+      'gemini-2.5-flash-lite',    // Live-verified active flash-lite fallback
       'gemini-3.1-flash-lite',    // High-performance lite fallback
-      'gemini-3.5-flash',         // Standard flash
-      'gemini-3.6-flash',         // Standard flash
-      'gemini-3.8-flash',         // Advanced flash
+      'gemini-3.5-flash-lite',    // Proven active model with high quota & low latency
+      'gemini-flash-latest',      // Dynamic pointer to active flash
+      'gemini-2.5-flash',         // Live-verified active flash fallback
+      'gemini-3.5-flash',         // Standard flash fallback
     ])).filter(m => Boolean(m) && !unsupportedModels.has(m));
 
     let lastError: any = null;
@@ -194,8 +193,8 @@ export class GeminiProvider implements IAIProvider {
                 return txt;
               })();
 
-              // Fast 12s default timeout (overrideable via options.timeoutMs e.g. 35s for long podcasts)
-              const effectiveTimeoutMs = Math.max(5000, Math.min(60000, options.timeoutMs ?? 12000));
+              // Fast 15s default timeout (overrideable via options.timeoutMs e.g. 35s for long podcasts)
+              const effectiveTimeoutMs = Math.max(5000, Math.min(60000, options.timeoutMs ?? 15000));
               const timeoutPromise = new Promise<string>((_, reject) => {
                 setTimeout(() => reject(new Error(`Timeout: ${currentModelName} took longer than ${effectiveTimeoutMs}ms`)), effectiveTimeoutMs);
               });

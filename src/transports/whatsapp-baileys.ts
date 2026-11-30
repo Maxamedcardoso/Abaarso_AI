@@ -82,8 +82,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   private lastActivityTimestamp: number | null = null;
   private rawMessages: Map<string, any> = new Map();
   private botSentMessageIds: Set<string> = new Set();
-  private recentSentTexts: Set<string> = new Set();
-  private outboundQueue: OutboundQueue = new OutboundQueue(200, 400);
+  /** Short-lived (8s) per-chat echo cache for fromMe messages ONLY — never drops other people's messages! */
+  private recentSentTexts: Map<string, number> = new Map();
+  private outboundQueue: OutboundQueue = new OutboundQueue(200, 400, 35_000);
   private sessionExpired: boolean = false;
   /** Message IDs whose real content has already been dispatched (dedupes PDO resend vs. re-emit). */
   private processedMessageIds: Set<string> = new Set();
@@ -698,6 +699,20 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   public async start(options?: { skipUnregisteredPurge?: boolean; skipEnvRestore?: boolean }): Promise<void> {
     this.manualStopped = false;
     this.suppressCloseReconnect = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    // Tear down any lingering previous socket before opening a new one to prevent 440 Connection Replaced stutter loops!
+    if (this.socket) {
+      try {
+        this.socket.ev.removeAllListeners('connection.update');
+        this.socket.ev.removeAllListeners('messages.upsert');
+        this.socket.end(undefined);
+      } catch {}
+      this.socket = null;
+      this.connected = false;
+    }
     this.printSafetyWarning();
 
     // 1. Support complete session bundle (SESSION_BUNDLE_BASE64) for primary owner instance only
@@ -782,7 +797,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       this.purgeUnregisteredAuthDir();
     }
 
-    this.botStartTime = Math.floor(Date.now() / 1000);
+    // Preserve initial process boot timestamp across mid-run reconnects so messages arriving during a
+    // brief 3-10s network reconnect are NEVER discarded as "historical"!
+    if (!this.botStartTime) {
+      this.botStartTime = Math.floor(Date.now() / 1000);
+    }
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
     const waVersion = await this.resolveLatestWaVersion();
 
@@ -2089,9 +2108,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     const lowerText = text.toLowerCase().trim();
 
-    // 2. Echo Protection: Ignore exact text recently sent by this bot
-    if (lowerText && this.recentSentTexts.has(lowerText)) {
-      return;
+    // 2. Echo Protection: Ignore ONLY our own (fromMe) exact echo within 8s for this same chat.
+    //    NEVER drop another person's message (!fromMe) just because the bot previously said "Wcs" or "Haye sxb"!
+    if (msg.key.fromMe && lowerText) {
+      const echoKey = `${chatId}::${lowerText}`;
+      const sentAt = this.recentSentTexts.get(echoKey);
+      if (sentAt && Date.now() - sentAt <= 8000) {
+        return;
+      }
     }
 
     // 3. Signature Protection: Drop any message containing bot tags/error banners
@@ -2391,9 +2415,47 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     }
   }
 
+  private async waitForConnectedSocket(maxWaitMs: number = 7000): Promise<boolean> {
+    if (this.socket && this.connected) return true;
+    // If manually stopped or no reconnect is active, don't block callers/tests
+    if (this.manualStopped || (!this.reconnectTimer && !this.socket && !this.pairingInFlight)) {
+      return false;
+    }
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline && !this.manualStopped) {
+      if (this.socket && this.connected) return true;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return Boolean(this.socket && this.connected);
+  }
+
+  private async socketSendWithTimeout(
+    jid: string,
+    payload: any,
+    sendOptions?: any,
+    timeoutMs: number = 20_000
+  ): Promise<any> {
+    if (!this.socket) throw new Error('WhatsApp socket not available');
+    let timer: NodeJS.Timeout | undefined;
+    const sendPromise = sendOptions !== undefined
+      ? this.socket.sendMessage(jid, payload, sendOptions)
+      : this.socket.sendMessage(jid, payload);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`WhatsApp sendMessage timed out after ${timeoutMs}ms (jid=${jid})`)),
+        timeoutMs
+      );
+    });
+    try {
+      return await Promise.race([sendPromise, timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   public async sendMessage(chatId: string, text: string, options?: OutgoingMessageOptions): Promise<boolean> {
-    if (!this.socket || !this.connected) {
-      console.warn('[WhatsAppBaileys] Cannot send message: transport not connected.');
+    if (!(await this.waitForConnectedSocket())) {
+      console.warn(`[WhatsAppBaileys:${this.tenantId}] Cannot send message: transport not connected.`);
       return false;
     }
 
@@ -2419,23 +2481,29 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       return sent > 0;
     }
 
-    // Immediately cache normalized outbound text before network send to kill echo loops instantly
+    // Immediately cache short-lived per-chat outbound text (8s TTL) to kill fromMe echoes only
     const normalizedText = text.trim().toLowerCase();
     if (normalizedText) {
-      this.recentSentTexts.add(normalizedText);
-      if (this.recentSentTexts.size > 200) {
-        const oldest = this.recentSentTexts.keys().next().value;
-        if (oldest) this.recentSentTexts.delete(oldest);
-      }
+      this.recentSentTexts.set(`${chatId}::${normalizedText}`, Date.now());
+      this.trimBoundedMap(this.recentSentTexts, 200);
     }
 
     return this.outboundQueue.enqueue(async () => {
       try {
+        if (!(await this.waitForConnectedSocket())) {
+          console.warn(`[WhatsAppBaileys:${this.tenantId}] Send aborted inside queue: socket disconnected.`);
+          return false;
+        }
         const rawQuoted = options?.replyToMessageId ? this.rawMessages.get(options.replyToMessageId) : undefined;
         const isStatus = chatId === 'status@broadcast';
         const deliveryChatId = isStatus
           ? chatId
           : await this.resolveDeliverableChatId(chatId, rawQuoted?.key);
+
+        if (normalizedText && deliveryChatId !== chatId) {
+          this.recentSentTexts.set(`${deliveryChatId}::${normalizedText}`, Date.now());
+          this.trimBoundedMap(this.recentSentTexts, 200);
+        }
 
         // Send "Seen" read receipt ONLY now that an actual reply is being dispatched!
         if (!isStatus && text.trim().length > 0 && rawQuoted) {
@@ -2489,18 +2557,18 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
 
         try {
-          sentMsg = await this.socket!.sendMessage(deliveryChatId, msgPayload, sendOptions);
+          sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, sendOptions, 20_000);
         } catch (sendErr) {
           // Fallback 1: if sending with quoted/options fails, send directly to primary target
           console.warn(`[WhatsAppBaileys:${this.tenantId}] Send with options failed (${deliveryChatId}), falling back to direct send:`, sendErr);
           try {
-            sentMsg = await this.socket!.sendMessage(deliveryChatId, msgPayload);
+            sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, undefined, 20_000);
           } catch (directErr) {
             // Fallback 2: if PN <-> LID alternate JID exists for this 1-on-1 chat, retry on alternate JID!
             const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
             if (altChatId && altChatId !== deliveryChatId) {
               console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
-              sentMsg = await this.socket!.sendMessage(altChatId, msgPayload);
+              sentMsg = await this.socketSendWithTimeout(altChatId, msgPayload, undefined, 20_000);
             } else {
               throw directErr;
             }
@@ -2533,8 +2601,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   }
 
   public async sendMedia(chatId: string, media: OutgoingMedia, options?: OutgoingMessageOptions): Promise<boolean> {
-    if (!this.socket || !this.connected) {
-      console.warn('[WhatsAppBaileys] Cannot send media: transport not connected.');
+    if (!(await this.waitForConnectedSocket())) {
+      console.warn(`[WhatsAppBaileys:${this.tenantId}] Cannot send media: transport not connected.`);
       return false;
     }
 
@@ -2607,16 +2675,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
         const dispatchMediaPayload = async (payload: any, label: string): Promise<any> => {
           try {
-            return await this.socket!.sendMessage(deliveryChatId, payload, sendOptions);
+            return await this.socketSendWithTimeout(deliveryChatId, payload, sendOptions, 25_000);
           } catch (quotedErr) {
             console.warn(`[WhatsAppBaileys:${this.tenantId}] Quoted ${label} send failed (${deliveryChatId}), falling back to direct send:`, quotedErr);
             try {
-              return await this.socket!.sendMessage(deliveryChatId, payload);
+              return await this.socketSendWithTimeout(deliveryChatId, payload, undefined, 25_000);
             } catch (directErr) {
               const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
               if (altChatId && altChatId !== deliveryChatId) {
                 console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct ${label} send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
-                return await this.socket!.sendMessage(altChatId, payload);
+                return await this.socketSendWithTimeout(altChatId, payload, undefined, 25_000);
               }
               throw directErr;
             }

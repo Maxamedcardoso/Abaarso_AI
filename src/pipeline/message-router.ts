@@ -664,10 +664,22 @@ SHURUUCDA DUGSIIYA:
     transport: IMessagingTransport
   ): Promise<{ handled: boolean; reason?: string }> {
     const previousPromise = this.chatQueues.get(queueKey) || Promise.resolve();
+    const TASK_WATCHDOG_MS = 55_000;
 
     const task = previousPromise
       .catch(() => { })
-      .then(() => this.processMessageInternal(message, transport))
+      .then(() => {
+        let timer: NodeJS.Timeout | undefined;
+        const timeoutPromise = new Promise<{ handled: boolean; reason?: string }>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Chat task timed out after ${TASK_WATCHDOG_MS}ms for ${queueKey}`)),
+            TASK_WATCHDOG_MS
+          );
+        });
+        return Promise.race([this.processMessageInternal(message, transport), timeoutPromise]).finally(() => {
+          if (timer) clearTimeout(timer);
+        });
+      })
       .catch((err) => {
         errorLogService.record(`MessageRouter${this.isOwnerTenant ? '' : ':' + this.tenantId}`, err, 'error');
         throw err;
@@ -811,7 +823,10 @@ SHURUUCDA DUGSIIYA:
       }
 
       if (this.shouldUsePingPongGuard(transport) && !/^[!./#]/.test(text)) {
-        const pingPongCheck = this.pingPongGuard.checkIncomingTurn(message.chatId, message.rawTimestamp || Date.now());
+        // Use consistent server wall-clock when live burst debounce is active so phone/WhatsApp
+        // second-rounded rawTimestamp skew NEVER causes false ping-pong mutes on real humans!
+        const turnNow = this.resolveBurstWindowMs(transport) > 0 ? Date.now() : (message.rawTimestamp || Date.now());
+        const pingPongCheck = this.pingPongGuard.checkIncomingTurn(message.chatId, turnNow);
         if (pingPongCheck.blocked) {
           console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${pingPongCheck.reason} (${message.chatId})`);
           return { handled: false, reason: pingPongCheck.reason || 'Bot ping-pong loop prevented' };
@@ -4464,7 +4479,10 @@ SHURUUCDA DUGSIIYA:
       return { handled: false, reason: 'Transport sendMessage failed' };
     }
 
-    this.pingPongGuard.recordBotReply(message.chatId, Date.now());
+    const replyTs = this.resolveBurstWindowMs(transport) > 0
+      ? Date.now()
+      : Math.max(Date.now(), message.rawTimestamp || Date.now());
+    this.pingPongGuard.recordBotReply(message.chatId, replyTs);
     console.log(`✅ [Router:${this.tenantId}] Jawaabtii si guul leh ayaa loogu diray WhatsApp!`);
 
     return { handled: true };

@@ -6,7 +6,8 @@ import { WhatsAppManagerService } from '../src/services/whatsapp-manager.service
 import { TenantRegistry } from '../src/tenants/tenant-registry.js';
 import { TenantManager } from '../src/tenants/tenant-manager.js';
 import { config } from '../src/config/env.js';
-import { botPeerRegistry } from '../src/pipeline/bot-peer-guard.js';
+import { botPeerRegistry, BotPingPongGuard } from '../src/pipeline/bot-peer-guard.js';
+import { OutboundQueue } from '../src/transports/outbound-queue.js';
 
 let passed = 0;
 let failed = 0;
@@ -369,6 +370,72 @@ export async function runLidReplyDeliveryTests(): Promise<{ passed: boolean; mes
     assert(
       subReads.length === 1 && subReads[0] === 'normal_human_dm_1',
       `Registered Personal subscriber marks normal human DM Seen ONLY upon replying (reads=${JSON.stringify(subReads)})`
+    );
+
+    // ─── Test 8: Anti-Stall — Normal human replying 5 times in 3-5s intervals is NEVER muted by BotPingPongGuard ──
+    const humanPp = new BotPingPongGuard();
+    let humanMuted = false;
+    let fakeClock = 1_700_000_000_000;
+    for (let turn = 1; turn <= 6; turn++) {
+      const check = humanPp.checkIncomingTurn('252634999222@s.whatsapp.net', fakeClock);
+      if (check.blocked) {
+        humanMuted = true;
+        break;
+      }
+      humanPp.recordBotReply('252634999222@s.whatsapp.net', fakeClock + 1500);
+      fakeClock += 5500; // Human replies 4 seconds after bot sent — totally normal WhatsApp chat!
+    }
+    assert(
+      !humanMuted,
+      'BotPingPongGuard NEVER falsely mutes a normal human chatting at 3-5s intervals'
+    );
+
+    // ─── Test 9: Anti-Freeze — OutboundQueue watchdog timeout unblocks queue after a hung send ──
+    const testQueue = new OutboundQueue(5, 10, 80);
+    let hungRejected = false;
+    const hungPromise = testQueue
+      .enqueue(() => new Promise<string>(() => { /* intentionally never resolves */ }))
+      .catch(() => {
+        hungRejected = true;
+      });
+    const nextResult = await testQueue.enqueue(async () => 'unblocked-ok');
+    await hungPromise;
+    assert(
+      hungRejected && nextResult === 'unblocked-ok',
+      'OutboundQueue watchdog times out hung sends so subsequent chats NEVER freeze'
+    );
+
+    // ─── Test 10: Anti-Echo False-Positive — Bot saying "Haye sxb" NEVER drops another human's "Haye sxb" ──
+    const beforeEchoCount = subSent.length;
+    await subTransport.sendMessage('252634111000@s.whatsapp.net', 'Haye sxb, waa caadi maxaa jira?');
+    await (subTransport as any).processIncomingBaileysMessage(
+      {
+        key: {
+          id: 'human_same_text_1',
+          remoteJid: '252634888333@s.whatsapp.net',
+          fromMe: false,
+        },
+        pushName: 'Maxamuud',
+        message: { conversation: 'Haye sxb, waa caadi maxaa jira?' },
+        messageTimestamp: Math.floor(Date.now() / 1000),
+      },
+      'notify'
+    );
+    assert(
+      subSent.length >= beforeEchoCount + 2,
+      `Another human sending text the bot previously sent is NEVER dropped as an echo (sentCount=${subSent.length})`
+    );
+
+    // ─── Test 11: Mid-Reconnect Resilience — sendMessage waits briefly if reconnectTimer is active ──
+    (subTransport as any).connected = false;
+    (subTransport as any).reconnectTimer = setTimeout(() => {
+      (subTransport as any).connected = true;
+      (subTransport as any).reconnectTimer = null;
+    }, 150);
+    const reconnectedSendOk = await subTransport.sendMessage('252634888333@s.whatsapp.net', 'Waan soo laabtay sxb');
+    assert(
+      reconnectedSendOk === true,
+      'sendMessage waits briefly during active socket reconnect instead of dropping the reply immediately'
     );
 
     await manager.shutdown();

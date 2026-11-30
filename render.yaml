@@ -12,7 +12,7 @@ services:
       - key: MESSAGING_MODE
         value: baileys
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-flash-lite-latest
       - key: BOT_PREFIX
         value: "!cardoso"
       - key: GROUP_RESPONSE_MODE

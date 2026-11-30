@@ -13,10 +13,12 @@ export class OutboundQueue {
   private isProcessing = false;
   private minDelayMs: number;
   private maxDelayMs: number;
+  private taskTimeoutMs: number;
 
-  constructor(minDelayMs: number = 200, maxDelayMs: number = 400) {
+  constructor(minDelayMs: number = 200, maxDelayMs: number = 400, taskTimeoutMs: number = 35_000) {
     this.minDelayMs = minDelayMs;
     this.maxDelayMs = maxDelayMs;
+    this.taskTimeoutMs = taskTimeoutMs;
   }
 
   /**
@@ -33,25 +35,39 @@ export class OutboundQueue {
     if (this.isProcessing) return;
     this.isProcessing = true;
 
-    while (this.queue.length > 0) {
-      const item = this.queue.shift();
-      if (!item) break;
+    try {
+      while (this.queue.length > 0) {
+        const item = this.queue.shift();
+        if (!item) break;
 
-      try {
-        const result = await item.task();
-        item.resolve(result);
-      } catch (err) {
-        item.reject(err);
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`OutboundQueue task timed out after ${this.taskTimeoutMs}ms`)),
+              this.taskTimeoutMs
+            );
+          });
+          const result = await Promise.race([item.task(), timeoutPromise]);
+          item.resolve(result);
+        } catch (err) {
+          item.reject(err);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+
+        // Random jitter delay between distinct outgoing messages
+        if (this.queue.length > 0) {
+          const delay = Math.floor(Math.random() * (this.maxDelayMs - this.minDelayMs + 1)) + this.minDelayMs;
+          await new Promise(r => setTimeout(r, delay));
+        }
       }
-
-      // Random jitter delay between distinct outgoing messages
+    } finally {
+      this.isProcessing = false;
       if (this.queue.length > 0) {
-        const delay = Math.floor(Math.random() * (this.maxDelayMs - this.minDelayMs + 1)) + this.minDelayMs;
-        await new Promise(r => setTimeout(r, delay));
+        void this.processQueue();
       }
     }
-
-    this.isProcessing = false;
   }
 
   public get pendingCount(): number {
