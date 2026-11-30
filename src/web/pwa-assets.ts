@@ -360,7 +360,7 @@ export function getAppIconPng(size: number = 192, maskable: boolean = false): Bu
  * offline Adhan MP3 caching (with HTTP Range 206 support), and background Web Push prayer notifications.
  */
 export function getServiceWorkerJS(): string {
-  return `const CACHE_NAME = 'cardoso-ai-pwa-v5';
+  return `const CACHE_NAME = 'cardoso-ai-pwa-v6';
 const AUDIO_CACHE_NAME = 'cardoso-ai-athan-audio-v1';
 const SHELL_ASSETS = [
   '/pwa/icon.svg',

@@ -341,7 +341,7 @@ export class PrayerPushService {
         enabled_prayers TEXT NOT NULL DEFAULT '["fajr","dhuhr","asr","maghrib","isha"]',
         play_dua INTEGER NOT NULL DEFAULT 1,
         sound_enabled INTEGER NOT NULL DEFAULT 1,
-        city TEXT NOT NULL DEFAULT 'Somalia (EAT)',
+        city TEXT NOT NULL DEFAULT 'Somaliland (EAT)',
         tz_offset_minutes INTEGER NOT NULL DEFAULT 180,
         session_id TEXT NOT NULL DEFAULT '',
         user_agent TEXT NOT NULL DEFAULT '',
@@ -438,7 +438,7 @@ export class PrayerPushService {
     const enabledPrayers = sanitizePrayerKeys(input.enabledPrayers);
     const playDua = input.playDua !== false;
     const soundEnabled = input.soundEnabled !== false;
-    const city = String(input.city || 'Somalia (EAT)').trim().slice(0, 80) || 'Somalia (EAT)';
+    const city = String(input.city || 'Somaliland (EAT)').trim().slice(0, 80) || 'Somaliland (EAT)';
     const tzOffsetMinutes =
       typeof input.tzOffsetMinutes === 'number' && Number.isFinite(input.tzOffsetMinutes)
         ? Math.max(-720, Math.min(840, Math.round(input.tzOffsetMinutes)))
@@ -556,7 +556,7 @@ export class PrayerPushService {
       enabledPrayers: parsedPrayers,
       playDua: Number(row.play_dua) !== 0,
       soundEnabled: Number(row.sound_enabled) !== 0,
-      city: String(row.city || 'Somalia (EAT)'),
+      city: String(row.city || 'Somaliland (EAT)'),
       tzOffsetMinutes: Number(row.tz_offset_minutes ?? 180),
       sessionId: String(row.session_id || ''),
       userAgent: String(row.user_agent || ''),

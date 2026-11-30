@@ -1577,9 +1577,7 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
                   <button class="btn btn-emerald" type="button" id="athanEnableBtn" onclick="togglePrayerNotifications()" style="flex:1;min-width:210px;">
                     🔔 Daar Eedanka &amp; Web Notification
                   </button>
-                  <button class="btn btn-primary btn-sm" type="button" id="athanTestDelayBtn" onclick="triggerDelayedAthanTest(5)" title="5 ilbiriqsi kadib waxaa soo dhacaya Notification + Eedan si aad uga baxdo bogga oo u tijaabiso">
-                    🔔 Tijaabi (5s Kadib)
-                  </button>
+                  <button class="btn btn-danger btn-sm" type="button" id="athanStopQuickBtn" style="display:none;" onclick="stopGlobalAthan()">⏹ Jooji Eedanka</button>
                 </div>
 
                 <div style="font-size:0.74rem;font-weight:700;color:var(--muted);margin-bottom:0.2rem;">Dooro Salaadaha Eedanku Kuu Soo Dhacayo:</div>
@@ -1603,13 +1601,6 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
                   </div>
                 </div>
 
-                <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
-                  <button class="btn btn-ghost btn-sm" type="button" onclick="playAthanAudioByKind('standard')">🔊 Dhageyso Eedanka</button>
-                  <button class="btn btn-ghost btn-sm" type="button" onclick="playAthanAudioByKind('fajr')">🌅 Eedanka Subaxda</button>
-                  <button class="btn btn-ghost btn-sm" type="button" onclick="playAthanAudioByKind('dua')">🤲 Ducada Eedanka</button>
-                  <button class="btn btn-danger btn-sm" type="button" id="athanStopQuickBtn" style="display:none;" onclick="stopGlobalAthan()">⏹ Jooji</button>
-                </div>
-
                 <div class="athan-note-box" id="athanHelpNote">
                   <strong>💡 Sida uu ugu shaqeeyo banaanka Web-ka:</strong><br/>
                   • <b>Tab furan (Background / App kale):</b> Markay salaaddu gasho, Eedanka oo cod buuxa leh ayaa si toos ah u dhawaaqaya + Web Notification.<br/>
@@ -1624,11 +1615,11 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
                 <h3>
                   <span class="card-title-grp">
                     <svg class="ico-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                    <span>Waqtiga Salaadda (Somalia · EAT)</span>
+                    <span>Waqtiga Salaadda (Somaliland · EAT)</span>
                   </span>
                   <span style="font-size:0.75rem;color:var(--primary);font-weight:700;" id="prayerDateLabel">--</span>
                 </h3>
-                <p class="sub">Jadwalka 5-ta salaadood iyo Aayad Quraan ah oo maalinle ah. Guji <b>▶</b> si aad u dhageysato Eedanka salaad kasta.</p>
+                <p class="sub">Jadwalka 5-ta salaadood iyo Aayad Quraan ah oo maalinle ah. Badhanka Eedanku wuxuu muuqdaa keliya marka la gaadho waqtiga salaadda.</p>
 
                 <div class="prayer-countdown-banner" id="prayerCountdownBar" style="display:none;">
                   <div class="prayer-cd-left">
@@ -1994,7 +1985,6 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
 
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
         <button class="btn btn-emerald" type="button" style="flex:1;" id="athanModalPlayPauseBtn" onclick="togglePlayPauseGlobalAthan()">⏸ Hakii</button>
-        <button class="btn btn-primary btn-sm" type="button" onclick="playAthanAudioByKind('dua')">🤲 Ducada</button>
         <button class="btn btn-danger btn-sm" type="button" onclick="stopGlobalAthan()">⏹ Jooji</button>
       </div>
 

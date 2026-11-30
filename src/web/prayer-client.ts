@@ -16,8 +16,10 @@ export function getPrayerClientJS(): string {
     st.id = 'cardosoPrayerStyles';
     st.textContent =
       '.prayer-box{display:flex;flex-direction:column;align-items:center;gap:.18rem;}' +
-      '.prayer-box .p-play-btn{border:1px solid var(--border-strong);background:var(--bg-surface);color:var(--text-2);border-radius:999px;padding:.2rem .55rem;font-size:.68rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:.25rem;transition:all .15s;}' +
-      '.prayer-box .p-play-btn:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);}' +
+      '.prayer-box.live-now{border-color:var(--accent);background:linear-gradient(160deg,var(--accent-soft),rgba(6,182,212,.1));box-shadow:0 0 0 2px rgba(16,185,129,.22);}' +
+      '.prayer-box .p-play-btn{border:1px solid rgba(16,185,129,.55);background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:.24rem .62rem;font-size:.69rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:.25rem;transition:all .15s;margin-top:.15rem;}' +
+      '.prayer-box .p-play-btn:hover{filter:brightness(1.08);}' +
+      '.prayer-box .p-play-btn.live-stop{border-color:rgba(239,68,68,.55);background:var(--danger-soft);color:var(--danger);}' +
       '.prayer-countdown-banner{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;padding:.85rem 1rem;border-radius:14px;margin-bottom:.95rem;background:linear-gradient(135deg,rgba(16,185,129,.14),rgba(6,182,212,.12));border:1px solid rgba(16,185,129,.34);}' +
       '.prayer-cd-left{display:flex;flex-direction:column;gap:.15rem;}' +
       '.prayer-cd-label{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--accent);}' +
@@ -55,6 +57,8 @@ export function getPrayerClientJS(): string {
   })();
 
   var PRAYER_PREFS_KEY = 'cardoso_prayer_settings_v1';
+  var PRAYER_FINISHED_KEY = 'cardoso_prayer_finished_v1';
+  var ATHAN_ACTIVE_WINDOW_SEC = 240; // Active Adhan window (4 minutes from prayer time)
   var ALL_PRAYERS_LIST = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
   var prayerState = {
     enabled: false,
@@ -81,8 +85,54 @@ export function getPrayerClientJS(): string {
     clockWorker: null,
     countdownInterval: null,
     lastLocalTriggeredKey: '',
+    finishedToday: {},
+    lastGridSig: '',
     loaded: false
   };
+
+  function loadFinishedTodayMap() {
+    try {
+      var raw = localStorage.getItem(PRAYER_FINISHED_KEY);
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        prayerState.finishedToday = parsed;
+      }
+    } catch {}
+  }
+
+  function isPrayerFinishedToday(dateStr, prayerKey) {
+    if (!dateStr || !prayerKey) return false;
+    return Boolean(prayerState.finishedToday[dateStr + ':' + prayerKey]);
+  }
+
+  function markPrayerFinishedToday(dateStr, prayerKey) {
+    if (!dateStr || !prayerKey) return;
+    prayerState.finishedToday[dateStr + ':' + prayerKey] = true;
+    // Prune keys from previous days
+    Object.keys(prayerState.finishedToday).forEach(function(k) {
+      if (k.indexOf(dateStr + ':') !== 0) delete prayerState.finishedToday[k];
+    });
+    try {
+      localStorage.setItem(PRAYER_FINISHED_KEY, JSON.stringify(prayerState.finishedToday));
+    } catch {}
+  }
+
+  function isPrayerCurrentlyLive(p, nowEat) {
+    if (!p || !nowEat) return false;
+    var dateStr = nowEat.dateStr || prayerState.dateStr;
+    if (isPrayerFinishedToday(dateStr, p.key)) return false;
+
+    // 1. Currently playing or paused for this exact prayer
+    if (prayerState.stage !== 'idle' && prayerState.activePayload && prayerState.activePayload.prayerKey === p.key) {
+      return true;
+    }
+
+    // 2. Inside the active Adhan time window (prayer time reached & within 4 minutes, not yet finished/stopped)
+    var nowSec = nowEat.hour * 3600 + nowEat.minute * 60 + nowEat.second;
+    var pSec = p.hour * 3600 + p.minute * 60;
+    return nowSec >= pSec && nowSec < (pSec + ATHAN_ACTIVE_WINDOW_SEC);
+  }
 
   function getSessionIdSafe() {
     try {
@@ -541,7 +591,7 @@ export function getPrayerClientJS(): string {
       if (!('mediaSession' in navigator)) return;
       navigator.mediaSession.metadata = new MediaMetadata({
         title: stage === 'dua' ? 'Ducada Eedanka Kaddib' : ('Eedanka Salaadda ' + (payload.somaliName || '')),
-        artist: 'CARDOSO AI · ' + (payload.timeStr || 'Somalia EAT'),
+        artist: 'CARDOSO AI · ' + (payload.timeStr || 'Somaliland EAT'),
         album: 'Waqtiga Salaadda',
         artwork: [
           { src: '/pwa/icon-192.png', sizes: '192x192', type: 'image/png' },
@@ -571,8 +621,12 @@ export function getPrayerClientJS(): string {
     audioEl.addEventListener('play', function() {
       prayerState.autoplayBlocked = false;
       updateAthanPlayerChrome();
+      renderPrayerGrid(true);
     });
-    audioEl.addEventListener('pause', updateAthanPlayerChrome);
+    audioEl.addEventListener('pause', function() {
+      updateAthanPlayerChrome();
+      renderPrayerGrid(true);
+    });
     audioEl.addEventListener('ended', function() {
       if (prayerState.stage === 'athan' && prayerState.playDua && prayerState.activePayload && prayerState.activePayload.playDua !== false) {
         prayerState.stage = 'dua';
@@ -584,8 +638,15 @@ export function getPrayerClientJS(): string {
         audioEl.play().catch(function() {});
         return;
       }
+      if (prayerState.activePayload && prayerState.activePayload.prayerKey) {
+        var doneDate = prayerState.activePayload.dateStr || getCurrentEatParts().dateStr;
+        markPrayerFinishedToday(doneDate, prayerState.activePayload.prayerKey);
+      }
       prayerState.stage = 'idle';
+      prayerState.activePayload = null;
+      closeAthanLiveModal();
       updateAthanPlayerChrome();
+      renderPrayerGrid(true);
     });
   }
 
@@ -651,37 +712,43 @@ export function getPrayerClientJS(): string {
     if (window.CardosoAndroid && typeof window.CardosoAndroid.stopNativeAthan === 'function') {
       try { window.CardosoAndroid.stopNativeAthan(); } catch {}
     }
+    if (prayerState.activePayload && prayerState.activePayload.prayerKey) {
+      var stopDate = prayerState.activePayload.dateStr || getCurrentEatParts().dateStr;
+      markPrayerFinishedToday(stopDate, prayerState.activePayload.prayerKey);
+    }
     prayerState.stage = 'idle';
+    prayerState.activePayload = null;
     prayerState.autoplayBlocked = false;
     closeAthanLiveModal();
     updateAthanPlayerChrome();
+    renderPrayerGrid(true);
   }
 
   function playAthanAudioByKind(kind, prayerObj) {
+    // Strictly allow playing ONLY for the prayer whose active time window is right now (never unreached or passed prayers)
+    var nowEat = getCurrentEatParts();
+    if (!prayerObj || !isPrayerCurrentlyLive(prayerObj, nowEat)) {
+      return;
+    }
     unlockAthanAudioEngine();
     var isDua = kind === 'dua';
     var isFajr = kind === 'fajr' || Boolean(prayerObj && prayerObj.isFajr);
-    var p = prayerObj || {
-      prayerKey: isFajr ? 'fajr' : 'dhuhr',
-      somaliName: isDua ? 'Ducada Eedanka' : (isFajr ? 'Subax' : 'Eedanka'),
-      arabicName: isDua ? 'الدعاء بعد الأذان' : (isFajr ? 'الفجر' : 'الأذان'),
-      timeStr: '',
-      isFajr: isFajr
-    };
     playAthanWithPayload({
-      prayerKey: p.key || p.prayerKey || 'dhuhr',
-      somaliName: p.somaliName || 'Salaadda',
-      arabicName: p.arabicName || '',
-      timeStr: p.timeStr || '',
+      prayerKey: prayerObj.key || prayerObj.prayerKey || 'dhuhr',
+      somaliName: prayerObj.somaliName || 'Salaadda',
+      arabicName: prayerObj.arabicName || '',
+      timeStr: prayerObj.timeStr || '',
+      dateStr: nowEat.dateStr || prayerState.dateStr || '',
       isFajr: isFajr,
       audioUrl: isFajr ? '/api/app/prayer-audio/fajr.mp3' : '/api/app/prayer-audio/standard.mp3',
       duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
       playDua: !isDua && prayerState.playDua,
       stageOverride: isDua ? 'dua' : 'athan',
-      ayahArabic: p.ayahArabic || '',
-      ayahSomali: p.ayahSomali || '',
-      ayahRef: p.ayahRef || ''
+      ayahArabic: prayerObj.ayahArabic || '',
+      ayahSomali: prayerObj.ayahSomali || '',
+      ayahRef: prayerObj.ayahRef || ''
     }, true);
+    renderPrayerGrid(true);
   }
 
   async function showLocalWebPrayerNotification(payload) {
@@ -734,6 +801,7 @@ export function getPrayerClientJS(): string {
       showLocalWebPrayerNotification(payload);
     }
     playAthanWithPayload(payload, true);
+    renderPrayerGrid(true);
     toastSafe('🕌 Waqtiga Salaadda ' + (payload.somaliName || '') + ' (' + (payload.timeStr || '') + ')!');
   }
 
@@ -831,6 +899,57 @@ export function getPrayerClientJS(): string {
     } catch {}
   }
 
+  function renderPrayerGrid(forceRender) {
+    var grid = document.getElementById('prayerGrid');
+    if (!grid || !prayerState.prayers || !prayerState.prayers.length) return;
+
+    var nowEat = getCurrentEatParts();
+    var audioEl = document.getElementById('globalAthanAudio');
+    var isAudioPlaying = Boolean(audioEl && !audioEl.paused && !audioEl.ended && prayerState.stage !== 'idle');
+    var activeKey = '';
+    for (var k = 0; k < prayerState.prayers.length; k++) {
+      if (isPrayerCurrentlyLive(prayerState.prayers[k], nowEat)) {
+        activeKey = prayerState.prayers[k].key;
+        break;
+      }
+    }
+
+    var sig = (prayerState.nextPrayerKey || '') + '|' + activeKey + '|' + (isAudioPlaying ? '1' : '0') + '|' + prayerState.stage;
+    if (!forceRender && prayerState.lastGridSig === sig) return;
+    prayerState.lastGridSig = sig;
+
+    grid.innerHTML = '';
+    prayerState.prayers.forEach(function(p) {
+      var isLive = isPrayerCurrentlyLive(p, nowEat);
+      var isNext = !isLive && (p.key === prayerState.nextPrayerKey);
+      var box = document.createElement('div');
+      box.className = 'prayer-box' + (isLive ? ' live-now' : (isNext ? ' next' : ''));
+      box.innerHTML =
+        '<div class="p-name">' + escHtml(p.somaliName) + (isLive ? ' · Hadda' : (isNext ? ' · Next' : '')) + '</div>' +
+        '<div class="p-ar">' + escHtml(p.arabicName) + '</div>' +
+        '<div class="p-time">' + escHtml(p.timeStr) + '</div>';
+
+      // Show Eedan button STRICTLY for the prayer currently in its active time window (hidden for upcoming, passed, or finished/stopped prayers)
+      if (isLive) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        var playingThis = isAudioPlaying && prayerState.activePayload && prayerState.activePayload.prayerKey === p.key;
+        btn.className = 'p-play-btn' + (playingThis ? ' live-stop' : '');
+        btn.textContent = playingThis ? '⏹ Jooji Eedanka' : '▶ Eedan';
+        btn.onclick = function() {
+          if (playingThis) {
+            stopGlobalAthan();
+          } else {
+            playAthanAudioByKind(p.isFajr ? 'fajr' : 'standard', p);
+          }
+        };
+        box.appendChild(btn);
+      }
+
+      grid.appendChild(box);
+    });
+  }
+
   function evaluateLocalPrayerClockTick() {
     if (!prayerState.prayers || !prayerState.prayers.length) return;
     var nowEat = getCurrentEatParts();
@@ -851,6 +970,7 @@ export function getPrayerClientJS(): string {
       nextP = prayerState.prayers[0];
       remainSec = (24 * 3600 - nowSeconds) + (nextP.hour * 3600 + nextP.minute * 60);
     }
+    if (nextP) prayerState.nextPrayerKey = nextP.key;
 
     var cdBar = document.getElementById('prayerCountdownBar');
     var cdTitle = document.getElementById('prayerNextTitle');
@@ -860,6 +980,9 @@ export function getPrayerClientJS(): string {
       if (cdTitle) cdTitle.textContent = 'Salaadda ' + nextP.somaliName + ' (' + nextP.arabicName + ') — ' + nextP.timeStr + ' EAT';
       if (cdClock) cdClock.textContent = formatCountdownHhMmSs(remainSec);
     }
+
+    // Automatically show/hide the active prayer's Eedan button as prayer time arrives or ends
+    renderPrayerGrid(false);
 
     if (!prayerState.enabled) return;
 
@@ -927,25 +1050,7 @@ export function getPrayerClientJS(): string {
       var dateEl = document.getElementById('prayerDateLabel');
       if (dateEl) dateEl.textContent = data.dateStr + ' (' + (data.currentTimeEAT || '') + ' EAT)';
 
-      var grid = document.getElementById('prayerGrid');
-      if (grid) {
-        grid.innerHTML = '';
-        prayerState.prayers.forEach(function(p) {
-          var box = document.createElement('div');
-          box.className = 'prayer-box' + (p.key === data.nextPrayerKey ? ' next' : '');
-          box.innerHTML =
-            '<div class="p-name">' + escHtml(p.somaliName) + (p.key === data.nextPrayerKey ? ' · Next' : '') + '</div>' +
-            '<div class="p-ar">' + escHtml(p.arabicName) + '</div>' +
-            '<div class="p-time">' + escHtml(p.timeStr) + '</div>';
-          var playBtn = document.createElement('button');
-          playBtn.type = 'button';
-          playBtn.className = 'p-play-btn';
-          playBtn.textContent = '▶ Eedan';
-          playBtn.onclick = function() { playAthanAudioByKind(p.isFajr ? 'fajr' : 'standard', p); };
-          box.appendChild(playBtn);
-          grid.appendChild(box);
-        });
-      }
+      renderPrayerGrid(true);
       if (data.featuredAyah) {
         var ayahBox = document.getElementById('prayerAyahBox');
         if (ayahBox) ayahBox.style.display = 'block';
@@ -960,6 +1065,7 @@ export function getPrayerClientJS(): string {
 
   async function initPrayerNotificationEngine() {
     loadSavedPrayerPrefs();
+    loadFinishedTodayMap();
     setupGlobalAthanAudioEvents();
     updatePrayerNotificationUI();
 
@@ -1023,6 +1129,7 @@ export function getPrayerClientJS(): string {
             somaliName: matched.somaliName,
             arabicName: matched.arabicName,
             timeStr: matched.timeStr,
+            dateStr: prayerState.dateStr || getCurrentEatParts().dateStr,
             isFajr: Boolean(matched.isFajr),
             audioUrl: matched.audioUrl,
             duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
@@ -1031,8 +1138,20 @@ export function getPrayerClientJS(): string {
             ayahSomali: matched.ayahSomali || '',
             ayahRef: matched.ayahRef || ''
           }, true);
+          renderPrayerGrid(true);
         } else {
-          playAthanAudioByKind(pKey === 'fajr' ? 'fajr' : 'standard');
+          playAthanWithPayload({
+            prayerKey: pKey,
+            somaliName: pKey === 'fajr' ? 'Subax' : 'Salaadda',
+            arabicName: '',
+            timeStr: '',
+            dateStr: getCurrentEatParts().dateStr,
+            isFajr: pKey === 'fajr',
+            audioUrl: pKey === 'fajr' ? '/api/app/prayer-audio/fajr.mp3' : '/api/app/prayer-audio/standard.mp3',
+            duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
+            playDua: wantDua
+          }, true);
+          renderPrayerGrid(true);
         }
         if (window.history && typeof window.history.replaceState === 'function') {
           window.history.replaceState({}, document.title, '/app');

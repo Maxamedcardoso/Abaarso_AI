@@ -267,11 +267,23 @@ async function runPrayerPushTests(): Promise<void> {
     assert(
       clientJsRes.text.includes('togglePrayerNotifications') &&
       clientJsRes.text.includes('CARDOSO_PRAYER_PUSH') &&
-      clientJsRes.text.includes('/api/app/prayer-events'),
-      '/pwa/prayer-client.js should expose prayer notification & SSE engine'
+      clientJsRes.text.includes('/api/app/prayer-events') &&
+      clientJsRes.text.includes('isPrayerCurrentlyLive') &&
+      clientJsRes.text.includes('markPrayerFinishedToday'),
+      '/pwa/prayer-client.js should expose prayer notification, live-window Eedan guard & SSE engine'
     );
     new vm.Script(clientJsRes.text, { filename: 'prayer-client.js' });
     console.log('  ✅ PASS: /pwa/prayer-client.js serves syntactically valid cached Adhan engine');
+
+    // Verify /app prayer UI shows Somaliland and hides removed test/manual buttons
+    const appHtmlRes = await invokeServer('GET', '/app');
+    assert(appHtmlRes.status === 200, '/app should return 200');
+    assert(appHtmlRes.text.includes('Waqtiga Salaadda (Somaliland'), '/app should display Somaliland label');
+    assert(!appHtmlRes.text.includes('athanTestDelayBtn'), '/app must not render removed test button');
+    assert(!appHtmlRes.text.includes('Dhageyso Eedanka'), '/app must not render removed manual listen buttons');
+    assert(!appHtmlRes.text.includes('Eedanka Subaxda'), '/app must not render removed manual Fajr listen button');
+    assert(appHtmlRes.text.includes('togglePrayerNotifications()'), '/app must preserve Enable Adhan & Web Notification button');
+    console.log('  ✅ PASS: /app prayer UI verified (Somaliland label, clean live-only controls)');
 
     // Enhanced prayer-times endpoint
     const ptRes = await invokeServer('GET', '/api/app/prayer-times');
