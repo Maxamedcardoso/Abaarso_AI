@@ -1160,7 +1160,167 @@ export function getPrayerClientJS(): string {
     } catch {}
   }
 
+  // ─── Smart iPhone / iPad Native-Feel Install Sheet & Safari Detector ───
+  function isIosDevice() {
+    var ua = navigator.userAgent || '';
+    return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+  }
+
+  function isIosStandalone() {
+    return Boolean(
+      window.navigator.standalone === true ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+    );
+  }
+
+  function isIosSafariBrowser() {
+    var ua = navigator.userAgent || '';
+    return isIosDevice() && /safari/i.test(ua) && !/crios|fxios|edgios|opios|fban|fbav|instagram|whatsapp|tiktok|line|snapchat|gsa/i.test(ua);
+  }
+
+  function injectIosInstallStyles() {
+    if (document.getElementById('cardosoIosStyles')) return;
+    var st = document.createElement('style');
+    st.id = 'cardosoIosStyles';
+    st.textContent =
+      '.ios-sheet-backdrop{position:fixed;inset:0;z-index:260;background:rgba(2,6,15,.78);backdrop-filter:blur(8px);display:none;align-items:flex-end;justify-content:center;padding:.75rem;}' +
+      '.ios-sheet-backdrop.open{display:flex;animation:msgIn .18s ease;}' +
+      '.ios-sheet-card{width:100%;max-width:440px;background:var(--bg-surface);color:var(--text);border:1px solid var(--border-strong);border-radius:22px;padding:1.25rem 1.15rem calc(1.15rem + var(--safe-bottom));box-shadow:0 20px 50px rgba(0,0,0,.55);max-height:88vh;overflow-y:auto;}' +
+      '.ios-step-item{display:flex;align-items:flex-start;gap:.75rem;padding:.72rem .8rem;border-radius:14px;background:var(--bg-elevated);border:1px solid var(--border);margin-bottom:.55rem;font-size:.82rem;line-height:1.45;color:var(--text-2);}' +
+      '.ios-step-num{width:28px;height:28px;border-radius:9px;background:var(--primary-soft);color:var(--primary);font-weight:800;font-size:.84rem;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}' +
+      '.ios-warn-box{padding:.85rem .95rem;border-radius:14px;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.42);font-size:.82rem;line-height:1.5;color:var(--text);margin-bottom:.85rem;}' +
+      '.ios-bounce-arrow{text-align:center;font-size:1.35rem;color:var(--primary);animation:iosBounce 1.15s infinite;margin-top:.35rem;}' +
+      '@keyframes iosBounce{0%,100%{transform:translateY(0);}50%{transform:translateY(6px);}}' +
+      '.ios-float-banner{position:fixed;left:50%;bottom:calc(4.4rem + var(--safe-bottom));transform:translateX(-50%);z-index:210;width:min(460px,calc(100vw - 1.2rem));background:var(--bg-surface);border:1px solid rgba(6,182,212,.45);border-radius:16px;padding:.68rem .85rem;box-shadow:0 14px 36px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:space-between;gap:.65rem;}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function closeIosInstallSheet() {
+    var el = document.getElementById('cardosoIosInstallSheet');
+    if (el) el.classList.remove('open');
+  }
+
+  function copyLinkForSafari() {
+    var appUrl = location.origin + '/app';
+    if (typeof copyText === 'function') {
+      copyText(appUrl, 'Link-ga waa la koobiyeeyay! Hadda ku fur Safari → Paste → Share ⬆️ → Add to Home Screen');
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(appUrl).then(function() {
+        toastSafe('✅ Link-ga waa la koobiyeeyay — ku fur Safari!');
+      }).catch(function() { toastSafe(appUrl); });
+    } else {
+      toastSafe(appUrl);
+    }
+  }
+
+  function openIosInstallSheet() {
+    injectIosInstallStyles();
+    var sheet = document.getElementById('cardosoIosInstallSheet');
+    if (!sheet) {
+      sheet = document.createElement('div');
+      sheet.id = 'cardosoIosInstallSheet';
+      sheet.className = 'ios-sheet-backdrop';
+      sheet.onclick = function(ev) { if (ev.target === sheet) closeIosInstallSheet(); };
+      document.body.appendChild(sheet);
+    }
+
+    var inSafari = isIosSafariBrowser();
+    var nonSafariBanner = inSafari ? '' : (
+      '<div class="ios-warn-box">' +
+        '<strong>⚠️ Ku Fur Safari Marka Hore!</strong><br/>' +
+        'Waxaad hadda link-ga ka furtay gudaha app kale (WhatsApp, Chrome ama TikTok). Apple iPhone wuxuu App Install &amp; Eedan Notification u ogol yahay <b>Safari</b> keliya.' +
+        '<button type="button" class="btn btn-primary" style="width:100%;margin-top:.65rem;" onclick="copyLinkForSafari()">📋 Copy Link → Ku Fur Safari</button>' +
+      '</div>'
+    );
+
+    sheet.innerHTML =
+      '<div class="ios-sheet-card">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;margin-bottom:.85rem;">' +
+          '<div style="display:flex;align-items:center;gap:.65rem;">' +
+            '<img src="/pwa/icon-192.png" alt="CARDOSO AI" style="width:42px;height:42px;border-radius:11px;" />' +
+            '<div>' +
+              '<div style="font-size:1rem;font-weight:800;">🍎 Ku Install Garee iPhone</div>' +
+              '<div style="font-size:.74rem;color:var(--muted);">CARDOSO AI App · 100% Bilaash (App Store la&#39;aan)</div>' +
+            '</div>' +
+          '</div>' +
+          '<button type="button" class="btn btn-ghost btn-sm" onclick="closeIosInstallSheet()">✕</button>' +
+        '</div>' +
+        nonSafariBanner +
+        '<div class="ios-step-item"><span class="ios-step-num">1</span><div><strong>Guji badhanka Share (⬆️)</strong> ee badhtamaha hoose ee shaashadda Safari.</div></div>' +
+        '<div class="ios-step-item"><span class="ios-step-num">2</span><div>Hoos u rog liiska oo dooro <strong>Add to Home Screen (➕)</strong>.</div></div>' +
+        '<div class="ios-step-item"><span class="ios-step-num">3</span><div>Guji <strong>Add</strong> geeska sare ee midig — CARDOSO AI wuxuu ka soo bixi doonaa shaashadda iPhone-kaaga!</div></div>' +
+        '<div style="padding:.7rem .85rem;border-radius:12px;background:var(--accent-soft);border:1px solid rgba(16,185,129,.3);font-size:.77rem;color:var(--text-2);margin-bottom:.8rem;line-height:1.45;">' +
+          '🕌 <strong>Eedanka Salaadaha iPhone:</strong> Markaad ka furto Home Screen-ka, tag <b>Salaadda</b> oo guji <b>Daar Eedanka &amp; Web Notification</b> → <b>Allow</b>.' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" style="width:100%;" onclick="closeIosInstallSheet()">Waan Fahmay</button>' +
+        (inSafari ? '<div class="ios-bounce-arrow" title="Badhanka Share wuxuu ku yaal hoos">⬇️</div>' : '') +
+      '</div>';
+
+    sheet.classList.add('open');
+  }
+
+  function dismissIosFloatingBanner() {
+    try { localStorage.setItem('cardoso_ios_banner_dismissed_at', String(Date.now())); } catch {}
+    var b = document.getElementById('cardosoIosBanner');
+    if (b) b.remove();
+  }
+
+  function initIosInstallExperience() {
+    if (!isIosDevice() || isIosStandalone()) return;
+    injectIosInstallStyles();
+
+    // 1. Slim iPhone hint inside Prayer tab so iPhone users know to Add to Home Screen for Lock Screen Adhan
+    var prayerPanel = document.getElementById('tool-panel-prayer');
+    if (prayerPanel && !document.getElementById('iosPrayerInstallHint')) {
+      var hint = document.createElement('div');
+      hint.id = 'iosPrayerInstallHint';
+      hint.className = 'card';
+      hint.style.borderColor = 'rgba(6,182,212,0.42)';
+      hint.style.display = 'flex';
+      hint.style.alignItems = 'center';
+      hint.style.justifyContent = 'space-between';
+      hint.style.gap = '0.7rem';
+      hint.style.flexWrap = 'wrap';
+      hint.innerHTML =
+        '<div style="font-size:0.8rem;line-height:1.45;flex:1;min-width:190px;">' +
+          '<strong>🍎 iPhone / iPad:</strong> Ku install garee Home Screen-ka marka hore si <b>Eedanka Web Notification</b> uu u shaqeeyo xitaa shaashadda oo xidhan.' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary btn-sm" onclick="openIosInstallSheet()">Install on iPhone</button>';
+      prayerPanel.insertBefore(hint, prayerPanel.firstChild);
+    }
+
+    // 2. Dismissible slim bottom install pill (hidden for 7 days if dismissed)
+    try {
+      var dismissedAt = Number(localStorage.getItem('cardoso_ios_banner_dismissed_at') || 0);
+      if (dismissedAt && (Date.now() - dismissedAt) < 7 * 24 * 3600 * 1000) return;
+    } catch {}
+
+    setTimeout(function() {
+      if (isIosStandalone() || document.getElementById('cardosoIosBanner')) return;
+      var bar = document.createElement('div');
+      bar.id = 'cardosoIosBanner';
+      bar.className = 'ios-float-banner';
+      bar.innerHTML =
+        '<div style="display:flex;align-items:center;gap:.6rem;min-width:0;">' +
+          '<img src="/pwa/icon-192.png" alt="CARDOSO AI" style="width:36px;height:36px;border-radius:10px;flex-shrink:0;" />' +
+          '<div style="min-width:0;">' +
+            '<div style="font-size:.82rem;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🍎 Ku Install Garee iPhone</div>' +
+            '<div style="font-size:.71rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">App buuxa + Eedanka Salaadda</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:.35rem;flex-shrink:0;">' +
+          '<button type="button" class="btn btn-primary btn-sm" onclick="openIosInstallSheet()">Install</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" onclick="dismissIosFloatingBanner()" aria-label="Close">✕</button>' +
+        '</div>';
+      document.body.appendChild(bar);
+    }, 1800);
+  }
+
   // Expose interactive handlers globally for /app HTML controls
+  window.openIosInstallSheet = openIosInstallSheet;
+  window.closeIosInstallSheet = closeIosInstallSheet;
+  window.copyLinkForSafari = copyLinkForSafari;
+  window.dismissIosFloatingBanner = dismissIosFloatingBanner;
   window.openPrayerAthanPanel = openPrayerAthanPanel;
   window.togglePrayerNotifications = togglePrayerNotifications;
   window.toggleSinglePrayerPref = toggleSinglePrayerPref;
@@ -1176,10 +1336,14 @@ export function getPrayerClientJS(): string {
   window.loadPrayerTimes = loadPrayerTimes;
   window.initPrayerNotificationEngine = initPrayerNotificationEngine;
 
+  var bootPrayerAndIos = function() {
+    initPrayerNotificationEngine();
+    initIosInstallExperience();
+  };
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function() { setTimeout(initPrayerNotificationEngine, 80); });
+    document.addEventListener('DOMContentLoaded', function() { setTimeout(bootPrayerAndIos, 80); });
   } else {
-    setTimeout(initPrayerNotificationEngine, 80);
+    setTimeout(bootPrayerAndIos, 80);
   }
 })();
 `;

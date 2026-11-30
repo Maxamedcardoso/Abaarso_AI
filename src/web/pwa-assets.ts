@@ -360,7 +360,7 @@ export function getAppIconPng(size: number = 192, maskable: boolean = false): Bu
  * offline Adhan MP3 caching (with HTTP Range 206 support), and background Web Push prayer notifications.
  */
 export function getServiceWorkerJS(): string {
-  return `const CACHE_NAME = 'cardoso-ai-pwa-v6';
+  return `const CACHE_NAME = 'cardoso-ai-pwa-v7';
 const AUDIO_CACHE_NAME = 'cardoso-ai-athan-audio-v1';
 const SHELL_ASSETS = [
   '/pwa/icon.svg',
@@ -769,24 +769,33 @@ export const PWA_INSTALL_CLIENT_JS = `
       window.navigator.standalone === true ||
       /CardosoAIApp/i.test(navigator.userAgent || '');
 
-    const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    const isIos = () =>
+      /iphone|ipad|ipod/i.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
 
     function refreshInstallButtons() {
       const btns = document.querySelectorAll('[data-pwa-install-btn]');
+      const apkOnly = document.querySelectorAll('[data-apk-only]');
+      const iosOnly = document.querySelectorAll('[data-ios-install-btn]');
       const installedBadges = document.querySelectorAll('[data-pwa-installed-badge]');
       const banner = document.getElementById('pwaInstallBanner');
 
       if (isStandalone()) {
         btns.forEach(function(b) { b.style.display = 'none'; });
+        apkOnly.forEach(function(b) { b.style.display = 'none'; });
+        iosOnly.forEach(function(b) { b.style.display = 'none'; });
         installedBadges.forEach(function(b) { b.style.display = 'inline-flex'; });
         if (banner) banner.style.display = 'none';
         return;
       }
 
+      const ios = isIos();
       installedBadges.forEach(function(b) { b.style.display = 'none'; });
       btns.forEach(function(b) { b.style.display = 'inline-flex'; });
+      apkOnly.forEach(function(b) { b.style.display = ios ? 'none' : (b.tagName === 'SPAN' ? 'inline' : 'inline-flex'); });
+      iosOnly.forEach(function(b) { b.style.display = ios ? (b.tagName === 'SPAN' ? 'inline' : 'inline-flex') : 'none'; });
       if (banner && !localStorage.getItem('cardoso_pwa_banner_dismissed')) {
-        if (window.__cardosoDeferredInstallPrompt || isIos()) {
+        if (window.__cardosoDeferredInstallPrompt || ios) {
           banner.style.display = 'flex';
         }
       }
@@ -862,6 +871,11 @@ export const PWA_INSTALL_CLIENT_JS = `
             refreshInstallButtons();
           }
         } catch {}
+        return;
+      }
+
+      if (isIos() && typeof window.openIosInstallSheet === 'function') {
+        window.openIosInstallSheet();
         return;
       }
 

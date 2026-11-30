@@ -269,16 +269,18 @@ async function runPrayerPushTests(): Promise<void> {
       clientJsRes.text.includes('CARDOSO_PRAYER_PUSH') &&
       clientJsRes.text.includes('/api/app/prayer-events') &&
       clientJsRes.text.includes('isPrayerCurrentlyLive') &&
-      clientJsRes.text.includes('markPrayerFinishedToday'),
-      '/pwa/prayer-client.js should expose prayer notification, live-window Eedan guard & SSE engine'
+      clientJsRes.text.includes('markPrayerFinishedToday') &&
+      clientJsRes.text.includes('openIosInstallSheet'),
+      '/pwa/prayer-client.js should expose prayer notification, live-window Eedan guard, iPhone install sheet & SSE engine'
     );
     new vm.Script(clientJsRes.text, { filename: 'prayer-client.js' });
-    console.log('  ✅ PASS: /pwa/prayer-client.js serves syntactically valid cached Adhan engine');
+    console.log('  ✅ PASS: /pwa/prayer-client.js serves syntactically valid cached Adhan & iPhone install engine');
 
-    // Verify /app prayer UI shows Somaliland and hides removed test/manual buttons
+    // Verify /app prayer UI shows Somaliland, iPhone install buttons & hides removed test/manual buttons
     const appHtmlRes = await invokeServer('GET', '/app');
     assert(appHtmlRes.status === 200, '/app should return 200');
     assert(appHtmlRes.text.includes('Waqtiga Salaadda (Somaliland'), '/app should display Somaliland label');
+    assert(appHtmlRes.text.includes('data-ios-install-btn') && appHtmlRes.text.includes('data-apk-only'), '/app should include dedicated iPhone & Android OS-aware install controls');
     assert(!appHtmlRes.text.includes('athanTestDelayBtn'), '/app must not render removed test button');
     assert(!appHtmlRes.text.includes('Dhageyso Eedanka'), '/app must not render removed manual listen buttons');
     assert(!appHtmlRes.text.includes('Eedanka Subaxda'), '/app must not render removed manual Fajr listen button');

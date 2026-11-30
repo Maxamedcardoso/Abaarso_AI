@@ -1288,7 +1288,8 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
           </div>
           <p>U fur CARDOSO AI sidii App degdeg ah — hal gujis.</p>
           <button class="btn btn-primary btn-sm" type="button" style="width:100%;" data-pwa-install-btn onclick="triggerCardosoInstall()">Install App</button>
-          <a href="/download/cardoso-ai.apk" class="btn btn-ghost btn-sm" style="width:100%;margin-top:0.4rem;" data-pwa-install-btn download="CARDOSO-AI.apk">Android APK (.apk)</a>
+          <button class="btn btn-emerald btn-sm" type="button" style="width:100%;margin-top:0.4rem;display:none;" data-ios-install-btn onclick="triggerCardosoInstall()">🍎 Install on iPhone</button>
+          <a href="/download/cardoso-ai.apk" class="btn btn-ghost btn-sm" style="width:100%;margin-top:0.4rem;" data-pwa-install-btn data-apk-only download="CARDOSO-AI.apk">Android APK (.apk)</a>
           <div data-pwa-installed-badge style="display:none;color:var(--accent);font-size:0.78rem;font-weight:700;">App Mode Waa Shidan Yahay</div>
         </div>
       </div>
@@ -1605,7 +1606,8 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
                   <strong>💡 Sida uu ugu shaqeeyo banaanka Web-ka:</strong><br/>
                   • <b>Tab furan (Background / App kale):</b> Markay salaaddu gasho, Eedanka oo cod buuxa leh ayaa si toos ah u dhawaaqaya + Web Notification.<br/>
                   • <b>Haddii Browser-ku xidhan yahay (Web Push):</b> Ogeysiiska Salaadda + codka ogeysiiska ayaa shaashadda soo dhacaya — hal taabasho ayuu Eedanka oo buuxa isla markiiba u shidaa.<br/>
-                  • <b>Android APK:</b> Ku soo deji <a href="/download/cardoso-ai.apk" style="color:var(--primary);font-weight:700;" download="CARDOSO-AI.apk">CARDOSO-AI.apk</a> si Eedanka oo buuxa u dhawaaqo xitaa telefoonka oo xidhan!
+                  <span data-apk-only>• <b>Android APK:</b> Ku soo deji <a href="/download/cardoso-ai.apk" style="color:var(--primary);font-weight:700;" download="CARDOSO-AI.apk">CARDOSO-AI.apk</a> si Eedanka oo buuxa u dhawaaqo xitaa telefoonka oo xidhan!<br/></span>
+                  <span data-ios-install-btn style="display:none;">• <b>iPhone / iPad:</b> <button type="button" onclick="triggerCardosoInstall()" style="background:none;border:none;color:var(--primary);font-weight:700;cursor:pointer;padding:0;text-decoration:underline;">🍎 Install on iPhone (Safari)</button> si Eedanka Web Push u shaqeeyo xitaa shaashadda oo xidhan!<br/></span>
                   <div style="margin-top:0.35rem;font-size:0.72rem;color:var(--muted);" id="athanSubCountLabel">Web Push Subscribers: --</div>
                 </div>
               </div>
@@ -1837,8 +1839,9 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
               <p class="sub">Ku dar shaashaddaada adigoon Play Store ama App Store u baahnayn.</p>
               <div style="display:flex;gap:0.55rem;flex-wrap:wrap;margin-bottom:0.85rem;">
                 <button class="btn btn-primary" type="button" data-pwa-install-btn onclick="triggerCardosoInstall()">Install CARDOSO AI</button>
-                <a href="/download/cardoso-ai.apk" class="btn btn-emerald" data-pwa-install-btn download="CARDOSO-AI.apk">Soo Deji Android (.apk)</a>
-                <button class="btn btn-ghost" type="button" onclick="document.getElementById('pwaInstallHelpModal').classList.add('open')">Tilmaanta Install-ka</button>
+                <button class="btn btn-emerald" type="button" data-ios-install-btn style="display:none;" onclick="triggerCardosoInstall()">🍎 Install on iPhone</button>
+                <a href="/download/cardoso-ai.apk" class="btn btn-emerald" data-pwa-install-btn data-apk-only download="CARDOSO-AI.apk">Soo Deji Android (.apk)</a>
+                <button class="btn btn-ghost" type="button" onclick="triggerCardosoInstall()">Tilmaanta Install-ka</button>
               </div>
               <div class="install-step">
                 <strong>Android (Chrome)</strong>

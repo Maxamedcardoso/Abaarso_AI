@@ -112,7 +112,7 @@ async function runPwaAppTests(): Promise<void> {
     assert(swRes.status === 200, '/sw.js should return 200');
     assert(String(swRes.headers['content-type'] || '').includes('javascript'), '/sw.js should serve JS');
     assert(
-      swRes.text.includes('cardoso-ai-pwa-v6') &&
+      swRes.text.includes('cardoso-ai-pwa-v7') &&
       swRes.text.includes('/pwa/offline') &&
       swRes.text.includes('.vcf') &&
       swRes.text.includes('/api/') &&
