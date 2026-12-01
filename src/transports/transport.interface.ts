@@ -117,9 +117,19 @@ export interface IMessagingTransport {
   getBotLid?(): string | null;
 
   /**
+   * Returns cached live WhatsApp group metadata (subject, participants, admins, description) if supported
+   */
+  getCachedGroupMetadata?(jid: string): Promise<any | undefined>;
+
+  /**
    * Registers a callback for incoming messages
    */
   onMessage(handler: (message: IncomingMessage) => Promise<void>): void;
+
+  /**
+   * Optional callback fired when a user is actively typing (`composing`) in a chat
+   */
+  onUserTyping?(handler: (chatId: string, senderId: string) => void): void;
 
   /**
    * Returns current transport connection and operational status

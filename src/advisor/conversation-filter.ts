@@ -294,9 +294,9 @@ export function detectMoneyRequestReply(input: MoneyRequestCheckInput): string |
   const isShortDirectMoneyAsk = SHORT_DIRECT_MONEY_ASK_RE.test(cleaned);
 
   if (hasDirectLoan || (hasMoneyNoun && hasAskAction) || isShortDirectMoneyAsk) {
-    return input.userGender === 'female'
-      ? 'Ma hayo wll, hadda ma heli karo'
-      : 'Ma hayo sxb, hadda ma heli karo';
+    return input.userGender === 'male'
+      ? 'Ma hayo sxb, hadda ma heli karo'
+      : 'Ma hayo wll, hadda ma heli karo';
   }
 
   return null;

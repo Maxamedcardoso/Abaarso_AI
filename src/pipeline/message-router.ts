@@ -1,5 +1,6 @@
 import { IncomingMessage, IMessagingTransport, OutgoingMedia } from '../transports/transport.interface.js';
 import { StudentAdvisorEngine } from '../advisor/advisor-engine.js';
+import type { WhatsAppLiveContext } from '../advisor/prompt-builder.js';
 import { MessageDeduplicator } from './deduplicator.js';
 import { RateLimiter } from './rate-limiter.js';
 import { AppConfig } from '../config/env.js';
@@ -633,22 +634,28 @@ SHURUUCDA DUGSIIYA:
     }
     const tName = String(transport?.name || '').toLowerCase();
     if (tName.includes('baileys') || tName.includes('whatsapp') || tName.includes('webhook')) {
-      const envVal = Number(process.env.WHATSAPP_BURST_MS ?? 2300);
-      return Number.isFinite(envVal) && envVal >= 0 ? envVal : 2300;
+      // Natural human WhatsApp pause (~3.8s) so 2-4 rapid consecutive texts ("Asc" -> "Su'aal baan qabaa")
+      // are read together as ONE unified human thought instead of replying one by one!
+      const envVal = Number(process.env.WHATSAPP_BURST_MS ?? 3800);
+      return Number.isFinite(envVal) && envVal >= 0 ? envVal : 3800;
     }
     return 0;
   }
 
-  private isBatchableConversationMessage(message: IncomingMessage): boolean {
+  private isBatchableConversationMessage(message: IncomingMessage, hasActiveBurst: boolean = false): boolean {
     if (message.isFromMe) return false;
     if (message.isSticker) return false;
     if ((message as any).media) return false;
-    if (message.isStoryReply || message.quotedMessageId) return false;
-    if (message.isGroup && !message.isMentioned) return false;
+    if (message.isStoryReply) return false;
+    // In groups: allow follow-up lines from the SAME sender who JUST tagged the bot (active burst)
+    // even if they didn't re-tag the bot on line #2!
+    if (message.isGroup && !message.isMentioned && !hasActiveBurst) return false;
     const text = (message.content || '').trim();
-    if (!text || text.length > 400) return false;
+    if (!text || text.length > 500) return false;
     if (text.startsWith('🏷️ [WhatsApp Sticker')) return false;
-    if (/^[!./#@]/.test(text)) return false;
+    // Never batch explicit slash/bang commands or direct media-generation triggers (@cod / @sawir / @image)
+    if (/^[!./#]/.test(text)) return false;
+    if (/^@(?:cod|sawir|image)\b/i.test(text)) return false;
     if (/^(?:views|vcf|status\s*views)$/i.test(text)) return false;
     // Never buffer messages coming from another bot
     const peerCheck = checkBotPeerIncoming({
@@ -662,6 +669,39 @@ SHURUUCDA DUGSIIYA:
     });
     if (peerCheck.blocked) return false;
     return true;
+  }
+
+  /**
+   * Called by WhatsAppBaileysTransport on `presence.update` (`composing`) so if a human is
+   * actively typing their 2nd message while a burst timer is counting down, we patiently wait
+   * a bit longer (capped at 11s total) instead of interrupting them mid-sentence!
+   */
+  public notifyUserTyping(chatId: string, senderId: string): void {
+    if (!chatId) return;
+    const now = Date.now();
+    const candidateKeys = new Set<string>([`${chatId}::${senderId}`]);
+    // For 1-on-1 DMs, match any active burst in this chat even if senderId is formatted slightly differently
+    if (!chatId.endsWith('@g.us')) {
+      for (const k of this.messageBurstBuffers.keys()) {
+        if (k.startsWith(`${chatId}::`)) {
+          candidateKeys.add(k);
+        }
+      }
+    }
+    for (const key of candidateKeys) {
+      const burst = this.messageBurstBuffers.get(key);
+      if (!burst) continue;
+      const baseWindow = this.resolveBurstWindowMs(burst.transport);
+      if (baseWindow <= 0) continue;
+      const maxTypingWaitMs = Math.max(baseWindow * 3, 11_000);
+      const remaining = maxTypingWaitMs - (now - burst.startedAt);
+      if (remaining <= 250) continue;
+      const extendMs = Math.min(Math.max(baseWindow, 2400), remaining);
+      if (burst.timer) {
+        clearTimeout(burst.timer);
+      }
+      burst.timer = setTimeout(() => this.flushBurst(key), extendMs);
+    }
   }
 
   private shouldUsePingPongGuard(transport: IMessagingTransport): boolean {
@@ -744,11 +784,22 @@ SHURUUCDA DUGSIIYA:
       this.deduplicator.isDuplicate(msgs[i].id);
     }
 
+    const mergedMentionedJids = Array.from(
+      new Set(msgs.flatMap((m) => (Array.isArray(m.mentionedJids) ? m.mentionedJids : [])))
+    );
+    const firstWithQuote = msgs.find((m) => Boolean(m.quotedMessageId || m.quotedText));
     const mergedMessage: IncomingMessage =
       msgs.length === 1
         ? latest
         : {
             ...latest,
+            isMentioned: msgs.some((m) => Boolean(m.isMentioned)),
+            isDirectPersonalTag: msgs.some((m) => Boolean(m.isDirectPersonalTag)),
+            isMassMention: msgs.every((m) => Boolean(m.isMassMention)),
+            quotedMessageId: latest.quotedMessageId || firstWithQuote?.quotedMessageId,
+            quotedParticipant: latest.quotedParticipant || firstWithQuote?.quotedParticipant,
+            quotedText: latest.quotedText || firstWithQuote?.quotedText,
+            mentionedJids: mergedMentionedJids.length > 0 ? mergedMentionedJids : latest.mentionedJids,
             content: msgs
               .map((m) => (m.content || '').trim())
               .filter(Boolean)
@@ -785,7 +836,8 @@ SHURUUCDA DUGSIIYA:
     const burstKey = `${queueKey}::${message.senderId}`;
     const burstWindowMs = this.resolveBurstWindowMs(transport);
 
-    if (burstWindowMs > 0 && this.isBatchableConversationMessage(message)) {
+    const hasActiveBurst = this.messageBurstBuffers.has(burstKey);
+    if (burstWindowMs > 0 && this.isBatchableConversationMessage(message, hasActiveBurst)) {
       return new Promise<{ handled: boolean; reason?: string }>((resolve, reject) => {
         const now = Date.now();
         let burst = this.messageBurstBuffers.get(burstKey);
@@ -809,9 +861,16 @@ SHURUUCDA DUGSIIYA:
           clearTimeout(burst.timer);
           burst.timer = null;
         }
-        const maxWaitMs = Math.max(burstWindowMs * 3, 6500);
+        // Short opener messages ("asc", "wll", "haye", "su'aal", "@tag wll") are almost always followed
+        // 2-4 seconds later by the user's real question — give them a slightly fuller human pause!
+        const strippedLen = (message.content || '').replace(/@\S+/g, '').trim().length;
+        const effectiveWindow =
+          burst.messages.length === 1 && burstWindowMs >= 1000 && strippedLen > 0 && strippedLen <= 28
+            ? Math.min(burstWindowMs + 700, 4500)
+            : burstWindowMs;
+        const maxWaitMs = Math.max(burstWindowMs * 3, 10_500);
         const remaining = maxWaitMs - (now - burst.startedAt);
-        const delay = remaining <= 120 ? 0 : Math.min(burstWindowMs, remaining);
+        const delay = remaining <= 120 ? 0 : Math.min(effectiveWindow, remaining);
         burst.timer = setTimeout(() => this.flushBurst(burstKey), delay);
       });
     }
@@ -4425,7 +4484,11 @@ SHURUUCDA DUGSIIYA:
       }
     }
 
-    // 7. Process message through Advisor Engine (pass media attachment if present)
+    // 6c. Build real-time WhatsApp & Group Context (member count, admins, subject, description, EAT time)
+    //     so CARDOSO AI answers WhatsApp-native questions like a real human holding the phone!
+    const whatsappContext = await this.buildWhatsAppLiveContext(message, transport);
+
+    // 7. Process message through Advisor Engine (pass media attachment + live WhatsApp context if present)
     const advisorResult = await this.engine.processMessage({
       rawSenderId: message.senderId,
       chatId: message.chatId,
@@ -4441,6 +4504,7 @@ SHURUUCDA DUGSIIYA:
       isSticker: Boolean(message.isSticker),
       rawContent: text,
       senderName: message.senderName,
+      whatsappContext,
     });
 
     // Respect optional [SILENCE] token from AI output
@@ -4988,6 +5052,119 @@ SHURUUCDA DUGSIIYA:
     }
 
     return { captured: bulk.added, completedBatches: bulk.completedBatches };
+  }
+
+  /**
+   * Builds live, human-like WhatsApp chat & group context (EAT clock, group name, exact member count,
+   * admin count/names, description, posting mode) so CARDOSO AI answers WhatsApp-native questions
+   * naturally like a real human holding the phone (e.g., "Imisa qof baa group-kan ku jirta?").
+   */
+  private async buildWhatsAppLiveContext(
+    message: IncomingMessage,
+    transport: IMessagingTransport
+  ): Promise<WhatsAppLiveContext> {
+    const nowUtc = new Date();
+    const eatMs = nowUtc.getTime() + 3 * 60 * 60 * 1000;
+    const eat = new Date(eatMs);
+    const somaliDays = ['Axad', 'Isniin', 'Talaado', 'Arbaco', 'Khamiis', 'Jimce', 'Sabti'];
+    const yyyy = eat.getUTCFullYear();
+    const mm = String(eat.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(eat.getUTCDate()).padStart(2, '0');
+    const h24 = eat.getUTCHours();
+    const min = String(eat.getUTCMinutes()).padStart(2, '0');
+    const ampm = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+
+    const ctx: WhatsAppLiveContext = {
+      currentDateEAT: `${somaliDays[eat.getUTCDay()]}, ${yyyy}-${mm}-${dd}`,
+      currentTimeEAT: `${String(h12).padStart(2, '0')}:${min} ${ampm} EAT`,
+      chatType: message.isGroup ? 'group' : 'dm',
+      senderPhone: message.senderPhone,
+    };
+
+    if (!message.isGroup) {
+      return ctx;
+    }
+
+    try {
+      let meta: any = undefined;
+      if (typeof transport.getCachedGroupMetadata === 'function') {
+        meta = await transport.getCachedGroupMetadata(message.chatId);
+      }
+      if (!meta) {
+        const sock = typeof transport.getSocket === 'function' ? transport.getSocket() : null;
+        if (sock && typeof sock.groupMetadata === 'function') {
+          let timer: NodeJS.Timeout | undefined;
+          try {
+            meta = await Promise.race([
+              sock.groupMetadata(message.chatId),
+              new Promise<undefined>((resolve) => {
+                timer = setTimeout(() => resolve(undefined), 2500);
+                if (typeof timer.unref === 'function') timer.unref();
+              }),
+            ]);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        }
+      }
+
+      if (meta && Array.isArray(meta.participants)) {
+        const participants: any[] = meta.participants;
+        const admins = participants.filter(
+          (p) => p && (p.admin === 'admin' || p.admin === 'superadmin')
+        );
+        const { botPhones, botLids } = this.resolveBotIdentity(transport);
+        const senderDigits = String(message.senderPhone || message.senderId || '')
+          .split('@')[0]
+          .split(':')[0]
+          .replace(/\D/g, '');
+
+        const matchesAnyId = (p: any, targets: string[]): boolean => {
+          if (!p || targets.length === 0) return false;
+          const pCandidates = [p.id, p.jid, p.phoneNumber, p.pn]
+            .map((v) => String(v || '').split('@')[0].split(':')[0].replace(/\D/g, ''))
+            .filter(Boolean);
+          return pCandidates.some((c) => targets.some((t) => c === t || (t.length >= 9 && c.endsWith(t)) || (c.length >= 9 && t.endsWith(c))));
+        };
+
+        const botTargets = [...botPhones, ...botLids];
+        const botIsAdmin = admins.some((a) => matchesAnyId(a, botTargets));
+        const senderIsAdmin = senderDigits ? admins.some((a) => matchesAnyId(a, [senderDigits])) : undefined;
+
+        const adminNames: string[] = [];
+        for (const a of admins.slice(0, 8)) {
+          const parsed = this.extractParticipantPhoneAndName(a);
+          const resolvedName =
+            parsed.name ||
+            (parsed.phone ? this.broadcast.getContactName(`${parsed.phone}@s.whatsapp.net`) : '') ||
+            (parsed.phone ? `+${parsed.phone}` : '');
+          if (resolvedName) adminNames.push(resolvedName);
+        }
+
+        let createdAtDate: string | undefined;
+        if (meta.creation && Number.isFinite(Number(meta.creation))) {
+          const cDate = new Date(Number(meta.creation) * 1000);
+          if (!Number.isNaN(cDate.getTime())) {
+            createdAtDate = cDate.toISOString().slice(0, 10);
+          }
+        }
+
+        ctx.groupInfo = {
+          name: String(meta.subject || 'Group').trim(),
+          description: meta.desc ? String(meta.desc).trim().slice(0, 260) : undefined,
+          memberCount: participants.length,
+          adminCount: admins.length,
+          adminNames: adminNames.length > 0 ? adminNames : undefined,
+          botIsAdmin,
+          senderIsAdmin,
+          announceOnly: meta.announce !== undefined ? Boolean(meta.announce) : undefined,
+          createdAtDate,
+        };
+      }
+    } catch {}
+
+    return ctx;
   }
 
   public getStatus() {

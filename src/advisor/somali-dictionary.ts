@@ -180,6 +180,54 @@ export function polishSomaliReply(text: string): string {
 }
 
 /**
+ * Deterministic Somali gender-safety sanitizer:
+ * 1. ALWAYS removes/replaces "ninyahow" / "niyow" / "ninyow" / "nin yahow" / "nin yahoow" across ALL replies
+ *    so a woman/girl is NEVER called "niyow" or "ninyahow" even if the LLM slips.
+ * 2. When `gender` is `'female'` or `'unknown'`, ALSO neutralizes male-only vocatives
+ *    (`sxb`, `sxp`, `bro`, `dude`, `waar sxb`, `war sxb`, `nin rag ah`) into warm respectful Somali
+ *    (`abaayo` for confirmed female, `walaal` for unknown).
+ * 3. When `gender` is `'male'`, strips accidental `'abaayo'` -> `'walaal'`.
+ */
+export function sanitizeGenderedSomaliReply(
+  text: string,
+  gender: 'male' | 'female' | 'unknown' = 'unknown'
+): string {
+  if (!text || text.trim().length < 2) return text;
+  const safeTerm = gender === 'female' ? 'walaal' : 'walaal';
+  const femaleVoc = gender === 'female' ? 'abaayo' : 'walaal';
+
+  let out = text;
+
+  // 1. Universally eliminate ALL variants of "ninyahow" / "niyow" / "ninyow" / "nin yahow" / "nin yahoow"
+  out = out.replace(
+    /\b(?:waa?r\s+)?(?:nin[\s-]*yaho+w|nin[\s-]*yo+w|niyo+w|niyaho+w)\b/gi,
+    (_m, offset) => (offset === 0 ? (gender === 'female' ? 'Walaal' : 'Walaal') : safeTerm)
+  );
+
+  // 2. For female or unknown gender: NEVER allow male-only vocatives ("sxb", "bro", "nin rag ah", "waar ...")
+  if (gender === 'female' || gender === 'unknown') {
+    out = out.replace(/\b(?:waa?r)\s+(?:sxb|sxp|bro|dude|walaal|wll)\b/gi, femaleVoc);
+    out = out.replace(/\bnin\s+rag\s+ah\b/gi, 'qof fiican');
+    out = out.replace(/\b(?:sxb|sxp|sxbo|saaxiibow)\b/gi, femaleVoc);
+    out = out.replace(/\b(?:bro|dude)\b/gi, safeTerm);
+  } else if (gender === 'male') {
+    // Never accidentally call a confirmed man "abaayo"
+    out = out.replace(/\babaayo(?:\s+macaan)?\b/gi, 'walaal');
+  }
+
+  // Clean up accidental double/adjacent vocatives ("walaal walaal", "walaal abaayo", "walaal sxb") and spacing
+  out = out
+    .replace(/\b(walaal|wll|abaayo|sxb)\s+\1\b/gi, '$1')
+    .replace(/\b(?:walaal|wll)\s+(abaayo|sxb)\b/gi, '$1')
+    .replace(/\b(abaayo|sxb)\s+(?:walaal|wll)\b/gi, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,!?.،؟])/g, '$1')
+    .trim();
+
+  return out;
+}
+
+/**
  * Looks up technical terms mentioned in user input to provide instant Somali clarifications.
  */
 export function findTechnicalTermsInText(text: string): TechnicalTermExplanation[] {

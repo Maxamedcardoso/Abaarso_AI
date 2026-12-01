@@ -2,7 +2,7 @@ import { IStudentMemory } from '../memory/memory.interface.js';
 import { AIOrchestrator } from '../ai/ai-orchestrator.js';
 import { LanguageDetector } from './language-detector.js';
 import { IntentClassifier } from './intent-classifier.js';
-import { PromptBuilder } from './prompt-builder.js';
+import { PromptBuilder, WhatsAppLiveContext } from './prompt-builder.js';
 import { MotivationCoach } from './motivation-coach.js';
 import { ConversationMessage } from '../ai/ai-provider.interface.js';
 import { WebSearchService } from '../services/web-search.service.js';
@@ -13,7 +13,7 @@ import { ImageGeneratorService } from '../services/image-generator.service.js';
 import { VoiceReplyService } from '../services/voice-reply.service.js';
 import { ResponseCacheService } from '../services/response-cache.service.js';
 import { EmotionDetector } from './emotion-detector.js';
-import { detectInstantGreetingReply, polishSomaliReply } from './somali-dictionary.js';
+import { detectInstantGreetingReply, polishSomaliReply, sanitizeGenderedSomaliReply } from './somali-dictionary.js';
 import { evaluateNaturalSilence, detectMoneyRequestReply } from './conversation-filter.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 import { BroadcastService, broadcastService } from '../services/broadcast.service.js';
@@ -45,6 +45,7 @@ export interface ProcessMessageInput {
   isSticker?: boolean;
   rawContent?: string;
   senderName?: string;
+  whatsappContext?: WhatsAppLiveContext;
 }
 
 export interface ProcessMessageOutput {
@@ -139,7 +140,13 @@ export class StudentAdvisorEngine {
     // 3b. Resolve identity from memory + synced WhatsApp phonebook contacts
     const savedContactName = this.broadcast.getContactName(chatId) || this.broadcast.getContactName(rawSenderId);
     const knownUserName = student.firstName || input.senderName || savedContactName;
-    const knownGender = UserProfiler.detectGender(knownUserName, content);
+    let knownGender = UserProfiler.detectGender(knownUserName, content);
+    if (knownGender === 'unknown' && savedContactName && savedContactName !== knownUserName) {
+      knownGender = UserProfiler.detectGender(savedContactName);
+    }
+    if (knownGender === 'unknown' && input.senderName && input.senderName !== knownUserName) {
+      knownGender = UserProfiler.detectGender(input.senderName);
+    }
     const isReturning = student.totalMessagesCount > 2;
     let cachedCustomConfig: { botName?: string; businessName?: string; systemRole?: string; knowledgeBase?: string } | undefined;
     if (this.memory instanceof SQLiteStudentMemory) {
@@ -607,9 +614,26 @@ export class StudentAdvisorEngine {
       currentStudent = { ...student, ...profileUpdates };
     }
 
-    // Determine effective user name & inferred gender (nin mise naag), falling back to synced WhatsApp contact name
+    // Determine effective user name & inferred gender (nin mise naag), checking profile, WhatsApp name,
+    // saved contact name, current message, AND recent user turns in memory so we NEVER misgender a woman!
     const effectiveUserName = currentStudent.firstName || input.senderName || savedContactName;
-    const detectedGender = UserProfiler.detectGender(effectiveUserName, content);
+    let detectedGender = UserProfiler.detectGender(effectiveUserName, content);
+    if (detectedGender === 'unknown' && savedContactName && savedContactName !== effectiveUserName) {
+      detectedGender = UserProfiler.detectGender(savedContactName);
+    }
+    if (detectedGender === 'unknown' && input.senderName && input.senderName !== effectiveUserName) {
+      detectedGender = UserProfiler.detectGender(input.senderName);
+    }
+    if (detectedGender === 'unknown' && storedHistory.length > 0) {
+      for (const h of [...storedHistory].reverse()) {
+        if (h.role !== 'user' || !h.content) continue;
+        const histGender = UserProfiler.detectGender(undefined, h.content);
+        if (histGender !== 'unknown') {
+          detectedGender = histGender;
+          break;
+        }
+      }
+    }
 
     // 8.9. Detect early whether this response will be delivered as an audio voice note
     // STRICT USER RULE: "@cardoso hadii qoro marnaba qof cod hagu jaawibin"
@@ -658,6 +682,7 @@ export class StudentAdvisorEngine {
       vocabCount,
       recentPhrases,
       chatId,
+      whatsappContext: input.whatsappContext,
       customConfig,
     });
 
@@ -727,8 +752,12 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       }
     }
 
-    // 10.5. Check Smart Response Cache ONLY for longer factual questions (never reuse verbatim canned lines in casual short chats!)
-    if (!media && content.trim().length >= 36 && ResponseCacheService.isCacheable(content)) {
+    // 10.5. Check Smart Response Cache ONLY for longer factual questions (never reuse verbatim canned lines in casual short chats
+    //       or for live WhatsApp group/time queries like member count & admins!)
+    const isLiveWhatsAppQuery =
+      Boolean(input.whatsappContext?.groupInfo) &&
+      /\b(imisa\s+qof|tirada|members?|group|kooxd?a|admin|maamul|goormaa|magaca|saacadd?u)\b/i.test(content);
+    if (!media && !isLiveWhatsAppQuery && content.trim().length >= 36 && ResponseCacheService.isCacheable(content)) {
       const cached = ResponseCacheService.get(content, lang, this.cacheScope);
       if (cached) {
         return {
@@ -893,11 +922,13 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       }
       if (!aiResult.text.trim()) {
         // Safety fallback if a thinking model mistakenly emitted only [SILENCE] to a real DM question
-        aiResult.text = lang === 'en' ? 'Hey, tell me what is up?' : 'Haye sxb, bal ii sheeg waxa jira?';
+        const fallbackVoc = detectedGender === 'female' ? 'abaayo' : detectedGender === 'male' ? 'sxb' : 'walaal';
+        aiResult.text = lang === 'en' ? 'Hey, tell me what is up?' : `Haye ${fallbackVoc}, bal ii sheeg waxa jira?`;
       }
-      if (lang === 'so' || lang === 'mixed') {
-        // Polish Somali / mixed replies: strip robotic openers and awkward translated phrasing
+      if (lang === 'so' || lang === 'mixed' || lang === 'other') {
+        // Polish Somali / mixed replies & strictly block "ninyahow"/"niyow" and gender-mismatched vocatives!
         aiResult.text = polishSomaliReply(aiResult.text);
+        aiResult.text = sanitizeGenderedSomaliReply(aiResult.text, detectedGender);
       }
       // Enforce crisp 1-3 short lines on casual Personal/Group text chat WITHOUT starving Gemini's thinking budget!
       const isCasualTextOnly =

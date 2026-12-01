@@ -134,6 +134,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   private contactsResyncAttempted: boolean = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private messageHandler: ((message: IncomingMessage) => Promise<void>) | null = null;
+  private typingHandler: ((chatId: string, senderId: string) => void) | null = null;
   private lastActivityTimestamp: number | null = null;
   private rawMessages: Map<string, any> = new Map();
   private botSentMessageIds: Set<string> = new Set();
@@ -1711,8 +1712,28 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       }
     });
 
+    // Track live WhatsApp typing indicators (`composing`) so MessageRouter waits naturally
+    // while a human is still typing their 2nd message in a burst instead of interrupting mid-thought!
+    this.socket.ev.on('presence.update', ({ id, presences }: any) => {
+      try {
+        if (!id || !presences || !this.typingHandler) return;
+        const resolvedChatId = String(id).endsWith('@lid')
+          ? (this.lidToPnMap.get(String(id)) || String(id))
+          : String(id);
+        for (const [participantJid, info] of Object.entries(presences as Record<string, any>)) {
+          if (info?.lastKnownPresence === 'composing') {
+            const resolvedSender = String(participantJid).endsWith('@lid')
+              ? (this.lidToPnMap.get(String(participantJid)) || String(participantJid))
+              : String(participantJid);
+            this.typingHandler(resolvedChatId, resolvedSender);
+          }
+        }
+      } catch {}
+    });
+
     this.socket.ev.on('messages.upsert', async ({ messages, type }) => {
       const nowSec = Math.floor(Date.now() / 1000);
+      const upsertTasks: Promise<void>[] = [];
 
       for (const msg of messages) {
         if (!msg?.key) continue;
@@ -1772,11 +1793,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           if (!isFreshBroadcastListCmd && (msg.key?.fromMe || !(isRecent || isPending))) continue;
         }
 
-        try {
-          await this.processIncomingBaileysMessage(msg, type);
-        } catch (err) {
-          console.error('[WhatsAppBaileys] Error processing message:', err);
-        }
+        // Dispatch concurrently within the batch so 2+ rapid messages enter MessageRouter's burst combiner together
+        // instead of blocking message #2 behind message #1's burst timer + AI call!
+        upsertTasks.push(
+          this.processIncomingBaileysMessage(msg, type).catch((err) => {
+            console.error('[WhatsAppBaileys] Error processing message:', err);
+          })
+        );
+      }
+      if (upsertTasks.length > 0) {
+        await Promise.all(upsertTasks);
       }
     });
   }
@@ -3240,6 +3266,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.messageHandler = handler;
   }
 
+  public onUserTyping(handler: (chatId: string, senderId: string) => void): void {
+    this.typingHandler = handler;
+  }
+
   public getStatus() {
     return {
       name: this.name,
@@ -3386,7 +3416,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.schedulePersistOutboundRetryCache();
   }
 
-  private async getCachedGroupMetadata(jid: string): Promise<any | undefined> {
+  public async getCachedGroupMetadata(jid: string): Promise<any | undefined> {
     if (!jid || !jid.endsWith('@g.us')) return undefined;
     const cached = this.groupMetadataCache.get(jid);
     if (cached && Date.now() - cached.fetchedAt < 180_000) {

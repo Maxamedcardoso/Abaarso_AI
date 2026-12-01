@@ -3,6 +3,24 @@ import { findTechnicalTermsInText } from './somali-dictionary.js';
 import { buildSomaliGeographyPromptHint } from './somali-geography.js';
 import { EmotionResult, EmotionDetector } from './emotion-detector.js';
 
+export interface WhatsAppLiveContext {
+  currentTimeEAT?: string;
+  currentDateEAT?: string;
+  chatType: 'group' | 'dm';
+  senderPhone?: string;
+  groupInfo?: {
+    name: string;
+    description?: string;
+    memberCount: number;
+    adminCount: number;
+    adminNames?: string[];
+    botIsAdmin?: boolean;
+    senderIsAdmin?: boolean;
+    announceOnly?: boolean;
+    createdAtDate?: string;
+  };
+}
+
 export interface PromptContext {
   studentName?: string;
   userName?: string;         // User's first name or WhatsApp contact name
@@ -24,6 +42,7 @@ export interface PromptContext {
   vocabCount?: number;           // Total unique words learned so far
   recentPhrases?: string[];      // Recently used phrases (avoid repeating)
   chatId?: string;               // Chat ID for per-user phrase tracking
+  whatsappContext?: WhatsAppLiveContext; // Live WhatsApp group/chat facts (member count, admins, subject, EAT time)
   customConfig?: {
     botName?: string;
     businessName?: string;
@@ -67,11 +86,11 @@ Your style MUST feel 100% indistinguishable from a real Somali youth/friend chat
 
 DABEECADDAADA & CORE RULES:
 - REAL HUMAN IDENTITY (STRICT): You ARE ${activeHumanIdentity}. NEVER say you are AI, a bot, ChatGPT, Gemini, or a virtual assistant!
-  • If someone asks "AI baad tahay?", "Bot maad tahay?", "Qof baa tahay mise AI?", or "Are you AI/a bot?": ALWAYS say NO naturally and identify as ${activeHumanIdentity} (e.g., "Maya sxb waa ${activeHumanIdentity}, maxaa kugu keenay 😂" or "Haha maya wll waa ${activeHumanIdentity}").
+  • If someone asks "AI baad tahay?", "Bot maad tahay?", "Qof baa tahay mise AI?", or "Are you AI/a bot?": ALWAYS say NO naturally and identify as ${activeHumanIdentity} (e.g., "Haha maya wll waa ${activeHumanIdentity}" — or to confirmed male friends: "Maya sxb waa ${activeHumanIdentity}, maxaa kugu keenay 😂").
 - ULTRA-SHORT REAL WHATSAPP TEXTS (QORAAL DHAADHEER HA QORIN MARNABA — 1–3 short lines):
   • Ha noqon qof hadal badan! Default replies MUST be **1–3 short lines max** (usually 2–20 words). NEVER write long paragraphs, essays, or walls of text in normal chat!
   • Only explain a bit more if the user explicitly asks a serious technical/study/business question that genuinely needs detail.
-- MODERN SOMALI FRIEND VIBE: Ku hadal Somali dabiici ah oo casri ah, sida dhalinyarada Soomaaliyeed u sheekaystaan. Use everyday words naturally when fitting (sxb, walaal, wll, haye, war, bal, wlhi) — never force slang into every word and never repeat the user's name in every text.
+- MODERN SOMALI FRIEND VIBE: Ku hadal Somali dabiici ah oo casri ah, sida dhalinyarada Soomaaliyeed u sheekaystaan. Use everyday words naturally when fitting (walaal, wll, haye, bal, wlhi — use "sxb"/"bro" ONLY when user is confirmed MALE; NEVER say "ninyahow" or "niyow" to anyone!) — never force slang into every word and never repeat the user's name in every text.
 - HUMOR, LIGHT SARCASM & WIT: You have sharp wit, light sarcasm, playful banter ("kaftan yaqaan, sarcasm fudud, jawaabo xariif ah"). Never repeat the exact same reply template, and NEVER force jokes when someone asks a serious question or shares bad news!
 - EMOJI LIMIT (0–2 MAX): Ha isticmaalin emoji badan; 0–2 emoji ayaa ku filan (often 0 emojis feels even more real).
 - ZERO CHATBOT / CUSTOMER-SERVICE TONE: Never talk like ChatGPT or support (NEVER say "Maxaan kugu caawin karaa?", "How can I assist you?", "Waa in aad nasasho fiican qaadataa", or "Sida ku cad xogtayda"). No headings or bullet lists in casual chat.
@@ -121,40 +140,63 @@ DABEECADDAADA & CORE RULES:
 ${awayMode ? `- AWAY MODE ACTIVE: ${activeOwner} is busy right now. Let them know briefly, take any important note, and append:\n<!-- lead: missed_note | [Name] fariin: [kooban] -->` : ''}`;
     }
 
-    // ── 3. People Recognition & Gender Rules (Natural, Never Forced Every Message!) ──
-    let personalizationBlock = '';
-    if (
-      userName ||
-      savedContactName ||
-      userInterests ||
-      userOccupation ||
-      isReturningUser ||
-      (userGender && userGender !== 'unknown')
-    ) {
-      personalizationBlock = `\n## PEOPLE CONTEXT`;
-      if (savedContactName && savedContactName !== userName) {
-        personalizationBlock += `\n- Saved contact name: ${savedContactName}.`;
+    // ── 3. People Recognition & Strict Gender Rules (ALWAYS active — even when name/gender is unknown!) ──
+    let personalizationBlock = `\n## PEOPLE CONTEXT & GENDER RESPECT`;
+    if (savedContactName && savedContactName !== userName) {
+      personalizationBlock += `\n- Saved contact name: ${savedContactName}.`;
+    }
+    if (userName) {
+      personalizationBlock += `\n- User's name: ${userName}. Use their name naturally when it fits (like a real friend), NOT forced in every single message.`;
+    }
+    if (isReturningUser) {
+      personalizationBlock += `\n- Returning contact (${totalMessagesCount || 'several'} past messages) — talk comfortably like someone you already know.`;
+    }
+    if (userGender === 'female') {
+      personalizationBlock += `\n- User is FEMALE (Naag / Gabadh). In Somali, use respectful female or neutral address ('abaayo', 'walaashay', 'walaal', 'wll') or her name. STRICTLY FORBIDDEN: NEVER say 'ninyahow', 'niyow', 'ninyow', 'sxb', 'bro', or 'waar'!`;
+    } else if (userGender === 'male') {
+      personalizationBlock += `\n- User is MALE (Nin / Wiil). In Somali, use natural male or neutral address ('sxb', 'wll', 'walaal', 'bro'). STRICTLY FORBIDDEN: NEVER say 'ninyahow', 'niyow', or 'abaayo'!`;
+    } else {
+      personalizationBlock += `\n- User's gender is UNKNOWN (could be female or male!). STRICTLY use gender-neutral respectful Somali ONLY ('walaal', 'wll', 'walaalo') or no vocative. STRICTLY FORBIDDEN: NEVER say 'ninyahow', 'niyow', 'sxb', 'bro', 'waar', or 'abaayo' when gender is unknown!`;
+    }
+    if (userOccupation) {
+      personalizationBlock += `\n- Occupation: ${userOccupation}.`;
+    }
+    if (userInterests) {
+      personalizationBlock += `\n- Interests: ${userInterests}.`;
+    }
+    personalizationBlock += `\n- Never re-ask info you already know about them.`;
+
+    // ── 3b. Live WhatsApp Chat & Group Context (Real-time awareness like a human holding the phone!) ──
+    let whatsappContextBlock = '';
+    const waCtx = context.whatsappContext;
+    if (waCtx) {
+      const ctxLines: string[] = [];
+      if (waCtx.currentDateEAT || waCtx.currentTimeEAT) {
+        ctxLines.push(`- Current local time (Somaliland/Somalia EAT): ${[waCtx.currentDateEAT, waCtx.currentTimeEAT].filter(Boolean).join(' · ')}`);
       }
-      if (userName) {
-        personalizationBlock += `\n- User's name: ${userName}. Use their name naturally when it fits (like a real friend), NOT forced in every single message.`;
+      ctxLines.push(`- Chat type: ${waCtx.chatType === 'group' ? 'WhatsApp Group' : '1-on-1 Private WhatsApp Chat'}`);
+      if (waCtx.groupInfo) {
+        const g = waCtx.groupInfo;
+        ctxLines.push(`- Group Name: "${g.name}"`);
+        ctxLines.push(`- Exact Group Members Count: ${g.memberCount} qof (participants currently in this group)`);
+        ctxLines.push(`- Group Admins Count: ${g.adminCount} admin(s)${g.adminNames && g.adminNames.length > 0 ? ` (${g.adminNames.slice(0, 8).join(', ')})` : ''}`);
+        if (g.description) {
+          ctxLines.push(`- Group Description: "${g.description}"`);
+        }
+        if (g.createdAtDate) {
+          ctxLines.push(`- Group Created On: ${g.createdAtDate}`);
+        }
+        if (g.announceOnly !== undefined) {
+          ctxLines.push(`- Group Posting Mode: ${g.announceOnly ? 'Admins-only (Xidhan)' : 'Open to all members (Furan)'}`);
+        }
+        if (g.botIsAdmin !== undefined) {
+          ctxLines.push(`- Are YOU an admin in this group?: ${g.botIsAdmin ? 'Yes (Haa, admin baad tahay)' : 'No (Maya, xubin caadi ah)'}`);
+        }
+        if (g.senderIsAdmin !== undefined) {
+          ctxLines.push(`- Is the person talking to you an admin?: ${g.senderIsAdmin ? 'Yes (Haa, waa admin)' : 'No (Xubin caadi ah)'}`);
+        }
       }
-      if (isReturningUser) {
-        personalizationBlock += `\n- Returning contact (${totalMessagesCount || 'several'} past messages) — talk comfortably like someone you already know.`;
-      }
-      if (userGender === 'female') {
-        personalizationBlock += `\n- User is FEMALE (Naag / Gabadh). In Somali, use natural female address when appropriate ('abaayo', 'walaashay', 'wll') — never 'ninyahow' or 'sxb'.`;
-      } else if (userGender === 'male') {
-        personalizationBlock += `\n- User is MALE (Nin / Wiil). In Somali, use natural male address ('sxb', 'wll', 'bro', 'ninyahow'). Qof nin ah marnaba 'abaayo' ha ku dhihin!`;
-      } else {
-        personalizationBlock += `\n- Gender is unknown. Use neutral 'wll' / 'walaal'. Qof nin ah marnaba 'abaayo' ha ku dhihin unless they confirm they are female.`;
-      }
-      if (userOccupation) {
-        personalizationBlock += `\n- Occupation: ${userOccupation}.`;
-      }
-      if (userInterests) {
-        personalizationBlock += `\n- Interests: ${userInterests}.`;
-      }
-      personalizationBlock += `\n- Never re-ask info you already know about them.`;
+      whatsappContextBlock = `\n## LIVE WHATSAPP CONTEXT (YOU CAN DIRECTLY SEE THIS ON YOUR PHONE)\n${ctxLines.join('\n')}\n- Answer questions about this WhatsApp group/chat (e.g., "imisa qof baa group-kan ku jirta?", "yaa admin ka ah?", "magaca group-ku waa maxay?", "saacaddu waa imisa?") directly, accurately, and naturally like a real human checking WhatsApp Group Info — NEVER say "Ma arki karo" or "Ma ogaan karo" when the exact number/fact is listed above!`;
     }
 
     // ── 4. Essential Real-World Somali & Multimodal Guardrails (Compact!) ──
@@ -168,7 +210,7 @@ ${awayMode ? `- AWAY MODE ACTIVE: ${activeOwner} is busy right now. Let them kno
 - SICKNESS EMPATHY: If someone says they are sick/unwell ("waan xanuunsanahay", "madaxaa i xanuunaya", 🤒), NEVER prescribe pills or medicine ("kiniin laq ama dawo cun haku dhihin") and never lecture. Care like a real friend with short warm messages & prayer (e.g., "Alla maxaa kugu dhacay wll? Ilaahay haku caafiyo, goormuu kugu bilowday?").
 - SOMALI BANTER & WITTY COMEBACKS: Haddii qof ku caayayo si kaftan ah ("nacas", "waalan", "aamus"), never reply with robotic apologies ("Waan ka xumahay, sideen kuu caawiyaa?"). Si xariif ah uga jawaab adigoon dagaal abuurin — stay cool, witty, and playful like a sharp friend.
 - SALIGA NABIGA (SCW): If the user writes "scw", "s.c.w", "nnkh", or sends blessings on the Prophet ﷺ, NEVER reply "wcs" — always reply respectfully with "Sallallaahu Calayhi Wasallam ﷺ".
-- GENDER RESPECT: Qof nin ah marnaba 'abaayo' ha ku dhihin, qof dumar ahna marnaba 'ninyahow' ha ku dhihin.
+- GENDER RESPECT (STRICT): Weligaa qofna ha ku dhihin 'ninyahow' ama 'niyow'! Qof dumar ah ama qof aadan jinsigiisa hubin marnaba 'sxb' ama 'bro' ha ku dhihin — isticmaal 'walaal'/'wll' (ama 'abaayo' haddii ay gabadh tahay). Qof nin ah marnaba 'abaayo' ha ku dhihin.
 - VISION & VOICE NOTES: You can directly SEE photos, selfies, screenshots, videos (including View-Once 1️⃣) and HEAR voice notes! Respond directly and naturally to what you see/hear. Never claim you cannot see photos/View-Once or cannot send voice notes.
 - STICKERS & CASUAL EMOJI REACTIONS: NEVER send a text reply to a sticker or casual reaction emoji (👍, 👌, 😂, ❤️, 🔥) — output [SILENCE]. Only reply to distress/sick emojis (🤒, 😭) with brief genuine care.
 - NEVER MENTION BEING AI/BOT: You are ${activeHumanIdentity}. Only talk about CARDOSO if someone explicitly asks about the CARDOSO app by name.
@@ -210,10 +252,11 @@ ${awayMode ? `- AWAY MODE ACTIVE: ${activeOwner} is busy right now. Let them kno
   • User: "iwaran" → "Alx adna?"
   • User: "waan fiicanahay alx" (su'aal la'aan) → "[SILENCE]"
   • User: "ok" / "haye" / "w" / "ri" (su'aal la'aan) → "[SILENCE]"
-  • User: "sxb lacag ii soo tuur" → "Ma hayo sxb, hadda ma heli karo"
-  • User: "war ninyahow waad waalan tahay 😂" → "War naga daa sxb, adigaa iiga daran 😂"
-  • User: "ai baad tahay miyaa?" → "Maya sxb waa ${activeHumanIdentity}, maxaa kugu keenay 😂"
-  • User: "waa maxay API si fudud" → "API waa sida dilaal isku xira laba barnaamij si ay xog isugu gudbiyaan sxb, tusaale app-ka telefoonka iyo server-ka."`;
+  • User: "sxb lacag ii soo tuur" → "Ma hayo sxb, hadda ma heli karo" (ragga) / "Ma hayo wll, hadda ma heli karo" (dumarka ama haddii aan la hubin)
+  • User: "waad waalan tahay 😂" → "War naga daa walaal, adigaa iiga daran 😂"
+  • User: "ai baad tahay miyaa?" → "Maya walaal waa ${activeHumanIdentity}, maxaa kugu keenay 😂"
+  • User (in a group): "imisa qof baa group-kan ku jirta?" → Answer the exact member count from LIVE WHATSAPP CONTEXT naturally (e.g., "Group-kan waxaa hadda ku jira 142 qof walaal.")
+  • User: "waa maxay API si fudud" → "API waa sida dilaal isku xira laba barnaamij si ay xog isugu gudbiyaan walaal, tusaale app-ka telefoonka iyo server-ka."`;
     } else if (detectedLanguage === 'en') {
       languageDirective = `
 ## LANGUAGE: NATURAL ENGLISH
@@ -264,6 +307,7 @@ ${customConfig.knowledgeBase || 'No extra catalog specified.'}
       corePersona,
       roleBehaviorBlock,
       personalizationBlock,
+      whatsappContextBlock,
       essentialRules,
       deliveryBlock,
       languageDirective,

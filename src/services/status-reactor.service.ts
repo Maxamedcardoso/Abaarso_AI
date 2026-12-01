@@ -7,6 +7,7 @@ import { WhatsAppManagerService, whatsappManagerService } from './whatsapp-manag
 import { AIOrchestrator } from '../ai/ai-orchestrator.js';
 import { config } from '../config/env.js';
 import { UserProfiler } from './user-profiler.service.js';
+import { sanitizeGenderedSomaliReply } from '../advisor/somali-dictionary.js';
 import { errorLogService } from './error-log.service.js';
 import type { ResolvedStatusIdentity } from './status-engine.service.js';
 
@@ -656,7 +657,7 @@ export class StatusReactorService {
         "Masha'Allah hambalyo sxb! Guul iyo mustaqbal ifaya ayaan kuu rajaynayaa 🎓👏",
         "Hambalyo guusha weyn geesi! Waxaad tahay nin ku dayasho mudan bro! 🎓🔥",
         "Masha'Allah hambalyo qalinjabinta sxb! Cilmigaaga Allaha kuu barakeeyo 🎓✨",
-        "Aad baad u dadaashay ninyahow, hambalyo guusha weyn! 👏🎉",
+        "Aad baad u dadaashay sxb, hambalyo guusha weyn! 👏🎉",
         "Guul weyn weeye bro, hambalyo mar labaad iyo mar saddexaadba! 🎓🌟",
       ];
       const femaleList = [
@@ -693,7 +694,7 @@ export class StatusReactorService {
       const maleList = [
         "Barakallahu lakumaa sxb! Guri nagi, nolol barako leh iyo ubad khayr qaba! 💍🤲",
         "Masha'Allah hambalyo arooska bro! Bash-bash iyo barako Allaha idinku mannaysto! ❤️🔥",
-        "Hambalyo meherka ninyahow! Reerkii lagu nastee lagu nagaado Allaha idinka dhigo! 💍✨",
+        "Hambalyo meherka sxb! Reerkii lagu nastee lagu nagaado Allaha idinka dhigo! 💍✨",
         "Masha'Allah reer barakaysan iyo nolol macaan sxb! 💐🤲",
       ];
       const femaleList = [
@@ -724,7 +725,7 @@ export class StatusReactorService {
       const maleList = [
         'Jimco barakaysan sxb! Ducada iyo camalka wanaagsan Rabi ha inaga aqbalo 🤲✨',
         'Jimco mubaarak bro! Naxariis iyo dambi-dhaaf Allaha inagu mannaysto 🤲🤍',
-        'Jimco wanaagsan ninyahow! Ducada ha iska illaawin maanta 🤲🕌',
+        'Jimco wanaagsan walaal! Ducada ha iska illaawin maanta 🤲🕌',
       ];
       const femaleList = [
         'Jimco barakaysan abaayo macaan! Rabi ducada iyo cibaadada ha inaga aqbalo 🤲🌸',
@@ -787,11 +788,11 @@ export class StatusReactorService {
       /(🤣|😂|😭|😹)/.test(clean)
     ) {
       const maleList = [
-        'Hahaha waar ninyahow yaabka kkkk 😂🤣',
+        'Hahaha waar yaabka kkkk 😂🤣',
         'Hahaha xaqiiq weeye walaahi sxb, meeday kkkk 😭😂',
         'Hahaha qosol badanaa bro, runti waad igu heshay 🤣🔥',
         'Hahaha waar waxan maxaa keenay sxb 😂💀',
-        'Kkkk walaahi waa qosol dhab ah ninyahow! 🤣👏',
+        'Kkkk walaahi waa qosol dhab ah sxb! 🤣👏',
       ];
       const femaleList = [
         'Hahaha yaabka walaahi abaayo kkkk 😂🤣',
@@ -845,7 +846,7 @@ export class StatusReactorService {
       const maleList = [
         "Masha'Allah safar khayr iyo nabad qab leh sxb! Soo bashaal ✈️🌍",
         "Safar nabad qab leh bro! Meel aad u bilicsan weeye, soo raaxayso! 🌴✨",
-        "Masha'Allah ninyahow safar badhaadhe leh Allaha kaaga dhigo! ✈️🔥",
+        "Masha'Allah sxb safar badhaadhe leh Allaha kaaga dhigo! ✈️🔥",
       ];
       const femaleList = [
         "Masha'Allah safar nabad qab iyo farxad leh abaayo macaan! ✈️🌸",
@@ -873,7 +874,7 @@ export class StatusReactorService {
     if (/\b(style|outfit|fashion|dhar|shidan|vibe|mood|aniga|selfie|pose)\b/i.test(lower)) {
       const maleList = [
         "Masha'Allah aad baad u shidan tahay sxb! Style aad u fiican 🔥👏",
-        "Nin rag ah oo shidan weeye ninyahow! Masha'Allah aad u xarrago badan! ✨🔥",
+        "Masha'Allah aad baad u xarrago badan tahay sxb! ✨🔥",
         "Vibe aad u fiican bro! Style qurux badan mar kasta! 👏🕶️",
       ];
       const femaleList = [
@@ -903,7 +904,7 @@ export class StatusReactorService {
       const maleList = [
         "Masha'Allah muuqaal aad u qurux badan sxb! 🔥👏",
         "Muuqaal aad u shidan weeye bro, heer sare! ✨🎥",
-        "Masha'Allah ninyahow vibe-ka muuqaalka aad buu u fiican yahay! 🔥👌",
+        "Masha'Allah sxb vibe-ka muuqaalka aad buu u fiican yahay! 🔥👌",
       ];
       const femaleList = [
         "Masha'Allah muuqaal aad u qurux badan abaayo macaan! 🌸✨",
@@ -932,7 +933,7 @@ export class StatusReactorService {
       const maleAudio = [
         "Masha'Allah cod aad u macaan sxb! 🎙️✨",
         "Aad baan u dhagaystay bro, cod iyo fariin aad u fiican! 🎧👏",
-        "Masha'Allah ninyahow cod aad u qurux badan! 🎙️🔥",
+        "Masha'Allah sxb cod aad u qurux badan! 🎙️🔥",
       ];
       const femaleAudio = [
         "Masha'Allah cod aad u macaan abaayo macaan! 🎙️🌸",
@@ -960,7 +961,7 @@ export class StatusReactorService {
       const maleList = [
         "Masha'Allah xikmad aad u miisaan culus sxb! Runti waa runtaa 👏✨",
         "Hadal aad u qiimo badan weeye bro, xaqiiq! 💯🔥",
-        "Masha'Allah ninyahow aragti aad u qoto dheer! 👏💡",
+        "Masha'Allah sxb aragti aad u qoto dheer! 👏💡",
       ];
       const femaleList = [
         "Masha'Allah xikmad aad u qiimo badan abaayo macaan! Runti waa hadal miisaan leh 🌸✨",
@@ -989,7 +990,7 @@ export class StatusReactorService {
     const maleMedia = [
       "Masha'Allah sawir aad u qurux badan sxb! 🔥✨",
       "Masha'Allah nin shidan bro, sawir aad u wanaagsan! 👏📸",
-      "Masha'Allah ninyahow sawirkaagu waa mid aad u bilic san! 🔥👌",
+      "Masha'Allah sxb sawirkaagu waa mid aad u bilic san! 🔥👌",
     ];
     const femaleMedia = [
       "Masha'Allah sawir aad u qurux badan abaayo macaan! 🌸✨",
@@ -1031,10 +1032,10 @@ export class StatusReactorService {
       try {
         const genderDirective =
           effectiveGender === 'male'
-            ? 'QOFKU WAA WIIL / NIN: Ula hadal sidii saaxiib dhow oo rag ah adoo adeegsanaya ereyada: "sxb", "walaal", "bro", "geesi", "ninyahow". QOF NIN AH WELIGAA HA KU ODHAN "abaayo" ama "qaali"!'
+            ? 'QOFKU WAA WIIL / NIN: Ula hadal sidii saaxiib dhow adoo adeegsanaya ereyada: "sxb", "walaal", "bro". WELIGAA ha isticmaalin "ninyahow", "niyow", "abaayo", ama "qaali"!'
             : effectiveGender === 'female'
-            ? 'QOFKU WAA GABADH: Ula hadal si xushmad, asluub iyo qaddarin leh: "abaayo", "walaashay", "huuno". Weligaa ha ku odhan "ninyahow" ama "qaali"!'
-            : 'JINSIGA LAMA HUBO: U adeegso ereyo xushmad leh oo dhexdhexaad ah sida "walaal". Weligaa ha isticmaalin "qaali".';
+            ? 'QOFKU WAA GABADH: Ula hadal si xushmad, asluub iyo qaddarin leh: "abaayo", "walaashay", "walaal". WELIGAA ha ku odhan "ninyahow", "niyow", "sxb", "bro", ama "qaali"!'
+            : 'JINSIGA LAMA HUBO: U adeegso ereyo xushmad leh oo dhexdhexaad ah sida "walaal". WELIGAA ha isticmaalin "ninyahow", "niyow", "sxb", "bro", "abaayo", ama "qaali".';
 
         const mediaTypeLabel = mediaKind === 'video'
           ? 'Muuqaal/Video (waa video, ka jawaab si dabiici ah oo kooban)'
@@ -1080,8 +1081,9 @@ SHURUUCO ADAG (MAMNUUC):
         });
         if (res && res.text && !res.text.includes('mashquulsan') && res.text.trim().length > 3) {
           let cleanComment = res.text.trim().replace(/^["']|["']$/g, '');
-          // Enforce 100% ban on the word "qaali"
+          // Enforce 100% ban on "qaali", "ninyahow"/"niyow", and gender-mismatched vocatives
           cleanComment = cleanComment.replace(/\bqaali(?:ga|da|yey|yahow)?\b/gi, '').replace(/\s+/g, ' ').trim();
+          cleanComment = sanitizeGenderedSomaliReply(cleanComment, effectiveGender);
           if (cleanComment.length > 3) {
             this.recentCommentHistory.push(cleanComment);
             return cleanComment;
@@ -1105,6 +1107,7 @@ SHURUUCO ADAG (MAMNUUC):
     const finalList = unusedList.length > 0 ? unusedList : list;
     let chosen = finalList[Math.floor(Math.random() * finalList.length)] || emergencyPool[0];
     chosen = chosen.replace(/\bqaali(?:ga|da|yey|yahow)?\b/gi, '').replace(/\s+/g, ' ').trim();
+    chosen = sanitizeGenderedSomaliReply(chosen, effectiveGender);
     this.recentCommentHistory.push(chosen);
     return chosen;
   }

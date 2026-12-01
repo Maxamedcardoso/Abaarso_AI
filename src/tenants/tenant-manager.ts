@@ -437,6 +437,9 @@ export class TenantManager {
       await router.handleIncomingMessage(msg, transport);
       this.markTenantDirty(tenant.id, ['db'], false);
     });
+    transport.onUserTyping?.((chatId, senderId) => {
+      router.notifyUserTyping(chatId, senderId);
+    });
 
     reminderService.setSendFunction(async (chatId: string, text: string) => {
       if (transport.isConnected) {
