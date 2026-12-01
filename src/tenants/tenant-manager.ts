@@ -58,6 +58,7 @@ export class TenantManager {
   private readonly onboarding: WhatsAppOnboardingService;
   private contexts: Map<string, TenantContext> = new Map();
   private expiryTimer: NodeJS.Timeout | null = null;
+  private staggerStartTimers: Set<NodeJS.Timeout> = new Set();
   private portalOtps: Map<string, { code: string; tenantId: string; expiresAt: number; attempts: number }> = new Map();
 
   constructor(registry: TenantRegistry, config: AppConfig, options?: TenantManagerOptions) {
@@ -141,6 +142,12 @@ export class TenantManager {
     const ownerPhone = this.config.security.adminPhoneNumbers[0] || '';
     const owner = this.registry.ensureOwnerTenant(ownerPhone);
 
+    // Pre-warm the live WhatsApp Web version ONCE before opening any tenant socket so 10+ tenants
+    // booting on Render share ONE verified version instead of slamming web.whatsapp.com concurrently!
+    if (this.startSockets) {
+      await WhatsAppBaileysTransport.warmWaVersionCache().catch(() => {});
+    }
+
     // Mount primary Owner instance (connects WhatsApp only when startSockets is enabled)
     await this.mountTenant(owner, this.startSockets);
 
@@ -152,9 +159,29 @@ export class TenantManager {
       .filter((t) => this.registry.isTenantActive(t))
       .slice(0, this.maxActiveTenants);
 
+    let staggerIdx = 0;
     for (const sub of subscribers) {
       try {
-        await this.mountTenant(sub, this.startSockets);
+        // Mount DB/router immediately for fast HTTP portal responses, then stagger WhatsApp WebSocket
+        // handshakes by 1.8s each so Render's IP never triggers WhatsApp burst rate-limits (405/429)!
+        const ctx = await this.mountTenant(sub, false);
+        if (this.startSockets && ctx.transport && !ctx.started && this.hasRegisteredCredsOnDisk(ctx.authDir)) {
+          staggerIdx++;
+          const delayMs = staggerIdx * 1800;
+          const timer = setTimeout(() => {
+            this.staggerStartTimers.delete(timer);
+            const liveCtx = this.contexts.get(sub.id);
+            if (!liveCtx || !liveCtx.transport || liveCtx.started) return;
+            const latestRec = this.registry.getTenant(sub.id);
+            if (!latestRec || !this.registry.isTenantActive(latestRec)) return;
+            liveCtx.started = true;
+            liveCtx.transport.start().catch((err) => {
+              console.error(`⚠️ [TenantManager] Staggered socket start failed for ${sub.id}:`, err?.message || err);
+            });
+          }, delayMs);
+          if (typeof timer.unref === 'function') timer.unref();
+          this.staggerStartTimers.add(timer);
+        }
       } catch (err: any) {
         console.error(`⚠️ [TenantManager] Failed mounting subscriber ${sub.id} (${sub.name}):`, err?.message || err);
       }
@@ -167,6 +194,17 @@ export class TenantManager {
     }, this.expiryCheckIntervalMs);
     if (typeof this.expiryTimer.unref === 'function') {
       this.expiryTimer.unref();
+    }
+  }
+
+  private hasRegisteredCredsOnDisk(authDir: string): boolean {
+    try {
+      const credsPath = path.join(authDir, 'creds.json');
+      if (!fs.existsSync(credsPath)) return false;
+      const parsed = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+      return Boolean(parsed?.registered || parsed?.account);
+    } catch {
+      return false;
     }
   }
 
@@ -1030,6 +1068,10 @@ export class TenantManager {
       clearInterval(this.expiryTimer);
       this.expiryTimer = null;
     }
+    for (const t of this.staggerStartTimers) {
+      clearTimeout(t);
+    }
+    this.staggerStartTimers.clear();
     const tenantIds = Array.from(this.contexts.keys());
     for (const ctx of this.contexts.values()) {
       ctx.reminderService.stop();

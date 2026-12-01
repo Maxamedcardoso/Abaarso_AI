@@ -114,7 +114,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   public pairingCodeExpiresAt: number | null = null;
   public pairingError: string | null = null;
   public lastSecurityBlockReason: string | null = null;
+  public lastDisconnectCode: number | null = null;
+  public lastDisconnectReason: string | null = null;
+  public lastWaVersionUsed: [number, number, number] | null = null;
   private pairingInFlight: Promise<{ success: boolean; code?: string; formattedCode?: string; phone?: string; expiresAt?: number; error?: string }> | null = null;
+  private isPairingFlowActive: boolean = false;
+  private pairingAttemptDisconnect: { statusCode?: number; reason?: string } | null = null;
+  private consecutiveReconnectFailures: number = 0;
+  private consecutive440Count: number = 0;
   private lastCredsSavePromise: Promise<void> = Promise.resolve();
   private socket: WASocket | null = null;
   private connected: boolean = false;
@@ -555,16 +562,23 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     };
   }
 
-  private static formatPairingErrorSomali(rawErr: any): string {
+  private static formatPairingErrorSomali(rawErr: any, statusCode?: number): string {
     const msg = String(rawErr?.message || rawErr || '').trim();
     const lower = msg.toLowerCase();
-    if (lower.includes('429') || lower.includes('rate') || lower.includes('too many')) {
-      return 'WhatsApp wuxuu si ku-meel-gaar ah u hakiyay isku-dayo badan — fadlan sug 2 daqiiqo kadibna mar kale guji.';
+    const code = statusCode ?? (rawErr as any)?.output?.statusCode;
+    if (code === 429 || lower.includes('429') || lower.includes('rate') || lower.includes('too many')) {
+      return 'WhatsApp wuxuu si ku-meel-gaar ah u hakiyay codsiyada badan (429) — fadlan sug 2-3 daqiiqo kadibna mar kale guji.';
     }
-    if (lower.includes('connection closed') || lower.includes('closed') || lower.includes('428') || lower.includes('408')) {
-      return 'Xidhiidhka WhatsApp server-ka wuu go\'ay intii koodhka la soo saarayay — fadlan mar kale guji Soo Saar.';
+    if (code === 405 || lower.includes('405') || lower.includes('not acceptable') || lower.includes('client_too_old')) {
+      return 'WhatsApp server-ku wuxuu diiday nooca xidhiidhka (405) — koodhka nooca waa la cusboonaysiiyay, fadlan 5 ilbiriqsi kadib mar kale guji Soo Saar.';
     }
-    if (lower.includes('405') || lower.includes('not acceptable') || lower.includes('bad request')) {
+    if (code === 503 || code === 500 || lower.includes('503') || lower.includes('unavailable')) {
+      return 'WhatsApp server-ku hadda wuu mashquulsan yahay (503) — fadlan daqiiqad kadib mar kale guji Soo Saar.';
+    }
+    if (code === 408 || code === 428 || lower.includes('connection closed') || lower.includes('closed') || lower.includes('428') || lower.includes('408') || lower.includes('timed out')) {
+      return `Xidhiidhka WhatsApp server-ka wuu go'ay intii koodhka la soo saarayay${code ? ` (${code})` : ''} — fadlan mar kale guji Soo Saar.`;
+    }
+    if (lower.includes('bad request') || code === 400) {
       return 'WhatsApp wuu diiday lambarka ama xidhiidhka — hubi in lambarku sax yahay (+252...) kadibna mar kale isku day.';
     }
     return msg || 'Pairing code lama soo saari karin — fadlan mar kale isku day.';
@@ -648,55 +662,87 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
       // If disconnected but disk had stale/half-broken creds (which previously locked out users forever!), clean them automatically!
       this.purgeAuthFilesForFreshPairing(true);
+      this.consecutiveReconnectFailures = 0;
+
+      // On retry attempt #2, force-refresh the live WhatsApp Web version to recover instantly from any 405 rejection!
+      if (attemptNum >= 2) {
+        WhatsAppBaileysTransport.invalidateCachedWaVersion();
+      }
+
+      this.isPairingFlowActive = true;
+      this.pairingAttemptDisconnect = null;
 
       let startErr: any = null;
-      this.start({ skipEnvRestore: true }).catch((err) => {
-        startErr = err;
-        this.pairingError = WhatsAppBaileysTransport.formatPairingErrorSomali(err);
-      });
-
-      // Wait up to 20s for Baileys handshake + QR/ref ready (Render cold starts can exceed 12s!)
-      const deadline = Date.now() + 20_000;
-      while (Date.now() < deadline && !startErr && !this.connected && (!this.getSocket() || !this.currentQR)) {
-        await new Promise((r) => setTimeout(r, 200));
-      }
-
-      if (this.connected) {
-        return { success: false, error: 'WhatsApp horay ayuu ugu xidhan yahay!', retryable: false };
-      }
-
-      const activeSock = this.getSocket();
-      if (startErr || !activeSock || !this.currentQR) {
-        const msg = startErr
-          ? WhatsAppBaileysTransport.formatPairingErrorSomali(startErr)
-          : 'Xidhiidhka WhatsApp server-ka wuu daahay, fadlan mar kale guji.';
-        this.pairingError = msg;
-        return { success: false, error: msg, retryable: true };
-      }
-
-      // Brief settle so the initial Noise/QR frame queue clears cleanly before companion_hello
-      await new Promise((r) => setTimeout(r, 450));
-
       try {
-        const rawCode = await activeSock.requestPairingCode(pairingDigits);
-        const cleanCode = String(rawCode || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-        if (cleanCode.length < 8) {
-          throw new Error('WhatsApp ma soo celin koodh 8 xaraf ah');
+        this.start({ skipEnvRestore: true, forceRefreshVersion: attemptNum >= 2 }).catch((err) => {
+          startErr = err;
+          this.pairingError = WhatsAppBaileysTransport.formatPairingErrorSomali(err);
+        });
+
+        // Wait up to 22s for Baileys handshake + QR/ref ready — BUT break IMMEDIATELY if WhatsApp closes
+        // the handshake (e.g. 405 / 429 / 503 / 408) instead of freezing blindly for 20+ seconds!
+        const deadline = Date.now() + 22_000;
+        while (
+          Date.now() < deadline &&
+          !startErr &&
+          !this.pairingAttemptDisconnect &&
+          !this.connected &&
+          (!this.getSocket() || !this.currentQR)
+        ) {
+          await new Promise((r) => setTimeout(r, 150));
         }
-        const formatted = `${cleanCode.slice(0, 4)}-${cleanCode.slice(4, 8)}`;
-        const expiresAt = Date.now() + 110_000; // Valid ~110s before WhatsApp QR refs 408 timeout
-        this.currentPairingCode = formatted;
-        this.pairingPhone = pairingDigits;
-        this.pairingCodeExpiresAt = expiresAt;
-        this.pairingError = null;
-        console.log(`🔑 [Pairing Code:${this.tenantId}] Generated code ${formatted} for +${pairingDigits} (attempt ${attemptNum})`);
-        return { success: true, code: cleanCode, formattedCode: formatted, phone: pairingDigits, expiresAt };
-      } catch (err: any) {
-        const rawMsg = String(err?.message || err || '').toLowerCase();
-        const isRateLimited = rawMsg.includes('429') || rawMsg.includes('rate') || rawMsg.includes('too many');
-        const friendly = WhatsAppBaileysTransport.formatPairingErrorSomali(err);
-        this.pairingError = friendly;
-        return { success: false, error: friendly, retryable: !isRateLimited };
+
+        if (this.connected) {
+          return { success: false, error: 'WhatsApp horay ayuu ugu xidhan yahay!', retryable: false };
+        }
+
+        const dc = this.pairingAttemptDisconnect as { statusCode?: number; reason?: string } | null;
+        if (dc) {
+          if (dc.statusCode === 405) {
+            WhatsAppBaileysTransport.invalidateCachedWaVersion();
+          }
+          const isRateLimited = dc.statusCode === 429;
+          const msg = WhatsAppBaileysTransport.formatPairingErrorSomali(dc.reason || `Status ${dc.statusCode}`, dc.statusCode);
+          this.pairingError = msg;
+          return { success: false, error: msg, retryable: !isRateLimited };
+        }
+
+        const activeSock = this.getSocket();
+        if (startErr || !activeSock || !this.currentQR) {
+          const msg = startErr
+            ? WhatsAppBaileysTransport.formatPairingErrorSomali(startErr)
+            : 'Xidhiidhka WhatsApp server-ka wuu daahay, fadlan mar kale guji.';
+          this.pairingError = msg;
+          return { success: false, error: msg, retryable: true };
+        }
+
+        // Brief settle so the initial Noise/QR frame queue clears cleanly before companion_hello
+        await new Promise((r) => setTimeout(r, 450));
+
+        try {
+          const rawCode = await activeSock.requestPairingCode(pairingDigits);
+          const cleanCode = String(rawCode || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+          if (cleanCode.length < 8) {
+            throw new Error('WhatsApp ma soo celin koodh 8 xaraf ah');
+          }
+          const formatted = `${cleanCode.slice(0, 4)}-${cleanCode.slice(4, 8)}`;
+          const expiresAt = Date.now() + 110_000; // Valid ~110s before WhatsApp QR refs 408 timeout
+          this.currentPairingCode = formatted;
+          this.pairingPhone = pairingDigits;
+          this.pairingCodeExpiresAt = expiresAt;
+          this.pairingError = null;
+          console.log(`🔑 [Pairing Code:${this.tenantId}] Generated code ${formatted} for +${pairingDigits} (attempt ${attemptNum})`);
+          return { success: true, code: cleanCode, formattedCode: formatted, phone: pairingDigits, expiresAt };
+        } catch (err: any) {
+          const rawMsg = String(err?.message || err || '').toLowerCase();
+          const errCode = (err as any)?.output?.statusCode;
+          const isRateLimited = errCode === 429 || rawMsg.includes('429') || rawMsg.includes('rate') || rawMsg.includes('too many');
+          const friendly = WhatsAppBaileysTransport.formatPairingErrorSomali(err, errCode);
+          this.pairingError = friendly;
+          return { success: false, error: friendly, retryable: !isRateLimited };
+        }
+      } finally {
+        this.isPairingFlowActive = false;
       }
     };
 
@@ -799,35 +845,231 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     }
   }
 
-  private static cachedWaVersion: { version: [number, number, number]; fetchedAt: number } | null = null;
+  /** Live-verified WhatsApp Web version floor (prevents Baileys' dead 2.3000.1043857760 fallback from causing mass 405 Connection Failure!) */
+  public static readonly VERIFIED_WA_VERSION_FLOOR: [number, number, number] = [2, 3000, 1056665813];
+  private static readonly WA_CHROME_UA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
+  private static cachedWaVersion: {
+    version: [number, number, number];
+    fetchedAt: number;
+    isLiveVerified: boolean;
+    source: string;
+  } | null = null;
+  private static waVersionInFlight: Promise<[number, number, number]> | null = null;
 
-  private async resolveLatestWaVersion(): Promise<[number, number, number] | undefined> {
-    if (
-      WhatsAppBaileysTransport.cachedWaVersion &&
-      Date.now() - WhatsAppBaileysTransport.cachedWaVersion.fetchedAt < 60 * 60 * 1000
-    ) {
-      return WhatsAppBaileysTransport.cachedWaVersion.version;
-    }
-    try {
-      const waRes = await fetchLatestWaWebVersion({ timeout: 2500 });
-      if (waRes?.version && Array.isArray(waRes.version)) {
-        const ver = waRes.version as [number, number, number];
-        WhatsAppBaileysTransport.cachedWaVersion = { version: ver, fetchedAt: Date.now() };
-        return ver;
-      }
-    } catch {}
-    try {
-      const bRes = await fetchLatestBaileysVersion({ timeout: 2500 });
-      if (bRes?.version && Array.isArray(bRes.version)) {
-        const ver = bRes.version as [number, number, number];
-        WhatsAppBaileysTransport.cachedWaVersion = { version: ver, fetchedAt: Date.now() };
-        return ver;
-      }
-    } catch {}
-    return undefined;
+  public static invalidateCachedWaVersion(): void {
+    WhatsAppBaileysTransport.cachedWaVersion = null;
   }
 
-  public async start(options?: { skipUnregisteredPurge?: boolean; skipEnvRestore?: boolean }): Promise<void> {
+  public static getCachedWaVersion(): [number, number, number] | null {
+    return WhatsAppBaileysTransport.cachedWaVersion
+      ? ([...WhatsAppBaileysTransport.cachedWaVersion.version] as [number, number, number])
+      : null;
+  }
+
+  public static parseWaVersionString(raw: string): [number, number, number] | null {
+    const match = String(raw || '')
+      .trim()
+      .match(/^(\d+)[.,](\d+)[.,](\d+)$/);
+    if (!match) return null;
+    const parts: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    return parts;
+  }
+
+  public static isVersionAtLeastFloor(ver: [number, number, number]): boolean {
+    if (!Array.isArray(ver) || ver.length !== 3) return false;
+    const [a, b, c] = ver;
+    const [fa, fb, fc] = WhatsAppBaileysTransport.VERIFIED_WA_VERSION_FLOOR;
+    if (a !== fa) return a > fa;
+    if (b !== fb) return b > fb;
+    return c >= fc;
+  }
+
+  /**
+   * Multi-source live WhatsApp Web version resolver with in-flight deduplication.
+   *
+   * Critical safeguards:
+   * - NEVER caches `isLatest: false` stale fallback versions (like Baileys 6.7.24's dead 2.3000.1043857760
+   *   which WhatsApp rejects immediately with HTTP 405 Connection Failure!).
+   * - Deduplicates concurrent multi-tenant startup requests into ONE single network fetch.
+   * - Falls back cleanly across: WA_WEB_VERSION env -> fetchLatestWaWebVersion (8s + Chrome UA) ->
+   *   web.whatsapp.com/check-update JSON -> direct sw.js scrape -> fetchLatestBaileysVersion (if >= floor) ->
+   *   verified live floor (short 2-minute TTL so live refresh retries quickly).
+   */
+  public static async resolveLatestWaVersion(options?: {
+    forceRefresh?: boolean;
+    fetchWaWeb?: typeof fetchLatestWaWebVersion;
+    fetchBaileys?: typeof fetchLatestBaileysVersion;
+    fetcher?: typeof fetch;
+  }): Promise<[number, number, number]> {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const hasCustomInjected = Boolean(options?.fetchWaWeb || options?.fetchBaileys || options?.fetcher);
+
+    const envOverride = WhatsAppBaileysTransport.parseWaVersionString(process.env.WA_WEB_VERSION || '');
+    if (envOverride && !hasCustomInjected) {
+      WhatsAppBaileysTransport.cachedWaVersion = {
+        version: envOverride,
+        fetchedAt: Date.now(),
+        isLiveVerified: true,
+        source: 'env:WA_WEB_VERSION',
+      };
+      return envOverride;
+    }
+
+    if (!forceRefresh && WhatsAppBaileysTransport.cachedWaVersion) {
+      const ttlMs = WhatsAppBaileysTransport.cachedWaVersion.isLiveVerified ? 60 * 60 * 1000 : 2 * 60 * 1000;
+      if (Date.now() - WhatsAppBaileysTransport.cachedWaVersion.fetchedAt < ttlMs) {
+        return [...WhatsAppBaileysTransport.cachedWaVersion.version] as [number, number, number];
+      }
+    }
+
+    if (!forceRefresh && WhatsAppBaileysTransport.waVersionInFlight) {
+      return WhatsAppBaileysTransport.waVersionInFlight;
+    }
+
+    const waWebFetcher = options?.fetchWaWeb || fetchLatestWaWebVersion;
+    const baileysFetcher = options?.fetchBaileys || fetchLatestBaileysVersion;
+    const httpFetch = options?.fetcher || fetch;
+    const chromeHeaders = {
+      'User-Agent': WhatsAppBaileysTransport.WA_CHROME_UA,
+      Accept: '*/*',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+
+    const doResolve = async (): Promise<[number, number, number]> => {
+      // 1. Primary: Baileys' official fetchLatestWaWebVersion (ONLY accept when isLatest === true!)
+      try {
+        const waRes = await waWebFetcher({ timeout: 8000, headers: chromeHeaders } as any);
+        if (
+          waRes?.isLatest === true &&
+          Array.isArray(waRes.version) &&
+          waRes.version.length === 3 &&
+          WhatsAppBaileysTransport.isVersionAtLeastFloor(waRes.version as [number, number, number])
+        ) {
+          const ver = [...waRes.version] as [number, number, number];
+          WhatsAppBaileysTransport.cachedWaVersion = {
+            version: ver,
+            fetchedAt: Date.now(),
+            isLiveVerified: true,
+            source: 'wa_sw_js',
+          };
+          console.log(`🌐 [WA Version] Resolved live WhatsApp Web version ${ver.join('.')} (source=wa_sw_js)`);
+          return ver;
+        }
+      } catch {}
+
+      // 2. Secondary: Official WhatsApp Web lightweight check-update JSON endpoint (~200 bytes)
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 7000);
+        try {
+          const resp = await httpFetch(
+            `https://web.whatsapp.com/check-update?version=${WhatsAppBaileysTransport.VERIFIED_WA_VERSION_FLOOR.join('.')}&platform=web`,
+            { headers: chromeHeaders, signal: ctrl.signal }
+          );
+          if (resp.ok) {
+            const json: any = await resp.json().catch(() => null);
+            const parsed = WhatsAppBaileysTransport.parseWaVersionString(String(json?.currentVersion || ''));
+            if (parsed && WhatsAppBaileysTransport.isVersionAtLeastFloor(parsed)) {
+              WhatsAppBaileysTransport.cachedWaVersion = {
+                version: parsed,
+                fetchedAt: Date.now(),
+                isLiveVerified: true,
+                source: 'wa_check_update',
+              };
+              console.log(`🌐 [WA Version] Resolved live WhatsApp Web version ${parsed.join('.')} (source=wa_check_update)`);
+              return parsed;
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {}
+
+      // 3. Tertiary: Direct sw.js text fetch with Chrome headers & dual regex fallback
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        try {
+          const resp = await httpFetch('https://web.whatsapp.com/sw.js', { headers: chromeHeaders, signal: ctrl.signal });
+          if (resp.ok) {
+            const body = await resp.text();
+            const revMatch =
+              body.match(/\\?"client_revision\\?"\s*:\s*(\d{8,12})/) ||
+              body.match(/2\.3000\.(\d{8,12})/);
+            if (revMatch?.[1]) {
+              const ver: [number, number, number] = [2, 3000, Number(revMatch[1])];
+              if (WhatsAppBaileysTransport.isVersionAtLeastFloor(ver)) {
+                WhatsAppBaileysTransport.cachedWaVersion = {
+                  version: ver,
+                  fetchedAt: Date.now(),
+                  isLiveVerified: true,
+                  source: 'wa_sw_direct',
+                };
+                console.log(`🌐 [WA Version] Resolved live WhatsApp Web version ${ver.join('.')} (source=wa_sw_direct)`);
+                return ver;
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {}
+
+      // 4. Quaternary: Baileys GitHub version JSON (ONLY accept if isLatest === true AND >= verified floor!)
+      try {
+        const bRes = await baileysFetcher({ timeout: 6000 });
+        if (
+          bRes?.isLatest === true &&
+          Array.isArray(bRes.version) &&
+          bRes.version.length === 3 &&
+          WhatsAppBaileysTransport.isVersionAtLeastFloor(bRes.version as [number, number, number])
+        ) {
+          const ver = [...bRes.version] as [number, number, number];
+          WhatsAppBaileysTransport.cachedWaVersion = {
+            version: ver,
+            fetchedAt: Date.now(),
+            isLiveVerified: true,
+            source: 'baileys_github',
+          };
+          console.log(`🌐 [WA Version] Resolved WhatsApp Web version ${ver.join('.')} (source=baileys_github)`);
+          return ver;
+        }
+      } catch {}
+
+      // 5. Safe verified baseline floor (short 2-min TTL so live lookup retries quickly; NEVER uses dead 1043857760!)
+      const floorVer: [number, number, number] = [...WhatsAppBaileysTransport.VERIFIED_WA_VERSION_FLOOR];
+      WhatsAppBaileysTransport.cachedWaVersion = {
+        version: floorVer,
+        fetchedAt: Date.now(),
+        isLiveVerified: false,
+        source: 'verified_floor',
+      };
+      console.warn(`⚠️ [WA Version] Live WA version endpoints unreachable; using verified floor ${floorVer.join('.')} (short 2m TTL).`);
+      return floorVer;
+    };
+
+    const job = doResolve();
+    WhatsAppBaileysTransport.waVersionInFlight = job;
+    try {
+      return await job;
+    } finally {
+      if (WhatsAppBaileysTransport.waVersionInFlight === job) {
+        WhatsAppBaileysTransport.waVersionInFlight = null;
+      }
+    }
+  }
+
+  public static async warmWaVersionCache(): Promise<[number, number, number]> {
+    return WhatsAppBaileysTransport.resolveLatestWaVersion();
+  }
+
+  private async resolveLatestWaVersion(forceRefresh: boolean = false): Promise<[number, number, number]> {
+    return WhatsAppBaileysTransport.resolveLatestWaVersion({ forceRefresh });
+  }
+
+  public async start(options?: { skipUnregisteredPurge?: boolean; skipEnvRestore?: boolean; forceRefreshVersion?: boolean }): Promise<void> {
     this.manualStopped = false;
     this.suppressCloseReconnect = false;
     if (this.reconnectTimer) {
@@ -937,12 +1179,13 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.loadOutboundRetryCacheFromDisk();
 
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
-    const waVersion = await this.resolveLatestWaVersion();
+    const waVersion = await this.resolveLatestWaVersion(Boolean(options?.forceRefreshVersion));
+    this.lastWaVersionUsed = waVersion;
 
     const logger = pino({ level: 'silent' }); // Keep terminal clean
 
     this.socket = makeWASocket({
-      ...(waVersion ? { version: waVersion } : {}),
+      version: waVersion,
       auth: {
         creds: state.creds,
         // Cache Signal keys in memory to prevent concurrent disk ratchet races ("Waiting for this message")
@@ -951,6 +1194,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       printQRInTerminal: false, // We handle QR with qrcode-terminal
       logger,
       browser: Browsers.ubuntu('Chrome'),
+      connectTimeoutMs: 30_000,
+      keepAliveIntervalMs: 25_000,
       syncFullHistory: false, // Do not dump hundreds of old historical chat messages on every connect
       shouldSyncHistoryMessage: () => false,
       shouldIgnoreJid: () => false, // NEVER ignore status@broadcast or any contact JID
@@ -1234,23 +1479,45 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           return;
         }
         const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
+        const disconnectMsg = String((lastDisconnect?.error as any)?.message || '');
+        this.lastDisconnectCode = typeof statusCode === 'number' ? statusCode : null;
+        this.lastDisconnectReason = disconnectMsg || null;
         const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-        console.log(`[WhatsAppBaileys:${this.tenantId}] Connection closed (status: ${statusCode}). Reconnecting: ${shouldReconnect}`);
+        console.log(
+          `[WhatsAppBaileys:${this.tenantId}] Connection closed (status: ${statusCode}${disconnectMsg ? `, reason: ${disconnectMsg}` : ''}, waVer: ${this.lastWaVersionUsed?.join('.') || '?'}). Reconnecting: ${shouldReconnect}`
+        );
         this.onConnectionChange?.({ connected: false, phone: this.getBotNumber(), error: statusCode ? String(statusCode) : undefined });
+
+        // If requestPairingCodeForTenant() is actively driving this handshake, notify it immediately and DO NOT
+        // spawn a competing background reconnect timer that fights the pairing controller!
+        if (this.isPairingFlowActive) {
+          if (statusCode === 405) {
+            WhatsAppBaileysTransport.invalidateCachedWaVersion();
+          }
+          this.pairingAttemptDisconnect = {
+            statusCode: typeof statusCode === 'number' ? statusCode : undefined,
+            reason: disconnectMsg || undefined,
+          };
+          return;
+        }
 
         if (statusCode === DisconnectReason.loggedOut) {
           this.sessionExpired = true;
+          this.consecutiveReconnectFailures = 0;
+          this.consecutive440Count = 0;
           this.currentPairingCode = null;
           this.pairingCodeExpiresAt = null;
           this.pairingPhone = null;
           console.warn(`⚠️ [WhatsAppBaileys:${this.tenantId}] Session expired or unlinked (401 Logged Out). Purging stale auth...`);
           this.purgeAuthFilesForFreshPairing(true);
-          if (!this.manualStopped) {
-            this.reconnectTimer = setTimeout(() => this.start(), 2000);
+          // Only auto-restart background QR listener for primary owner; subscribers stay paused cleanly until Web Studio pairing!
+          if (!this.manualStopped && this.tenantId === 'owner') {
+            this.reconnectTimer = setTimeout(() => this.start(), 3000);
           }
         } else if (statusCode === DisconnectReason.restartRequired) {
           // 515 Stream Restart right after entering 8-digit pairing code or scanning QR:
           // Await any in-flight creds.json flush and skip unregistered purge so brand-new pairing NEVER drops!
+          this.consecutiveReconnectFailures = 0;
           this.currentPairingCode = null;
           this.pairingCodeExpiresAt = null;
           console.log(`🔄 [WhatsAppBaileys:${this.tenantId}] Pairing restart required (515). Flushing creds & completing WhatsApp link...`);
@@ -1260,8 +1527,28 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             }
           });
         } else if (statusCode === DisconnectReason.connectionReplaced) {
-          console.warn(`⚠️ [WhatsAppBaileys:${this.tenantId}] Session conflict (440 Connection Replaced by another running instance). Backing off 15s...`);
-          this.reconnectTimer = setTimeout(() => this.start(), 15000);
+          this.consecutive440Count++;
+          const backoff440Ms = Math.min(90_000, 20_000 * this.consecutive440Count) + Math.floor(Math.random() * 4000);
+          console.warn(
+            `⚠️ [WhatsAppBaileys:${this.tenantId}] Session conflict (440 Connection Replaced #${this.consecutive440Count}). Backing off ${Math.round(backoff440Ms / 1000)}s...`
+          );
+          if (!this.manualStopped) {
+            this.reconnectTimer = setTimeout(() => this.start(), backoff440Ms);
+          }
+        } else if (statusCode === 405) {
+          // 405 Connection Failure = WhatsApp rejected client version or handshake!
+          // NEVER wipe creds.json; immediately invalidate cached WA version & back off progressively (no 3s IP storm!).
+          WhatsAppBaileysTransport.invalidateCachedWaVersion();
+          this.consecutiveReconnectFailures++;
+          const backoff405Ms =
+            Math.min(60_000, 5000 * Math.pow(2, Math.min(this.consecutiveReconnectFailures - 1, 4))) +
+            Math.floor(Math.random() * 2000);
+          console.warn(
+            `⚠️ [WhatsAppBaileys:${this.tenantId}] WhatsApp rejected handshake (405 Connection Failure #${this.consecutiveReconnectFailures}). Cleared WA version cache & retrying in ${Math.round(backoff405Ms / 1000)}s...`
+          );
+          if (!this.manualStopped) {
+            this.reconnectTimer = setTimeout(() => this.start({ forceRefreshVersion: true }), backoff405Ms);
+          }
         } else if (shouldReconnect && !this.manualStopped) {
           if (statusCode === DisconnectReason.timedOut && !this.readDiskCredsState().registered) {
             this.currentPairingCode = null;
@@ -1279,7 +1566,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             this.currentPairingCode = null;
             this.pairingCodeExpiresAt = null;
           }
-          this.reconnectTimer = setTimeout(() => this.start(), 3000);
+          this.consecutiveReconnectFailures++;
+          const backoffMs =
+            Math.min(45_000, 3000 * Math.pow(2, Math.min(this.consecutiveReconnectFailures - 1, 4))) +
+            Math.floor(Math.random() * 1500);
+          this.reconnectTimer = setTimeout(() => this.start(), backoffMs);
         }
       } else if (connection === 'open') {
         const botId = this.socket?.user?.id || '';
@@ -1309,6 +1600,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
         this.connected = true;
         this.sessionExpired = false;
+        this.consecutiveReconnectFailures = 0;
+        this.consecutive440Count = 0;
+        this.lastDisconnectCode = null;
+        this.lastDisconnectReason = null;
         this.currentQR = null;
         this.currentPairingCode = null;
         this.pairingCodeExpiresAt = null;

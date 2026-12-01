@@ -2324,6 +2324,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       pairingCodeExpiresAt: pairingInfo.expiresAt,
       pairingSecondsLeft: pairingInfo.secondsLeft,
       pairingError: pairingInfo.error,
+      waVersion: isBaileys
+        ? (transport as WhatsAppBaileysTransport).lastWaVersionUsed?.join('.') ||
+          WhatsAppBaileysTransport.getCachedWaVersion()?.join('.') ||
+          null
+        : null,
+      lastDisconnectCode: isBaileys ? (transport as WhatsAppBaileysTransport).lastDisconnectCode : null,
       botNumber,
       contacts: stats,
       dmTraces: isBaileys ? (transport as WhatsAppBaileysTransport).getDmTraces().slice(0, 10) : [],
