@@ -193,6 +193,24 @@ export class CloudStateSync {
     }
   }
 
+  /**
+   * Ephemeral Signal Double Ratchet & group SenderKey files MUST NEVER be snapshotted or restored
+   * across Render deploys/container restarts. Because cloud snapshots lag behind per-message ratchet
+   * advances, restoring an outdated `session-*.json` or `sender-key-*.json` rewinds the Signal chain
+   * and causes recipients to see "Waiting for this message. This may take a while."
+   * Skipping them forces Baileys to negotiate a spotless fresh X3DH `pkmsg` / SKDM on first message,
+   * while durable identity/prekeys (`creds.json`, `pre-key-*`, `app-state-sync-*`, `outbound-retry-cache.json`)
+   * remain fully preserved.
+   */
+  public static isEphemeralSignalRatchetFile(filename: string): boolean {
+    return (
+      filename.endsWith('.tmp') ||
+      filename.startsWith('session-') ||
+      filename.startsWith('sender-key-') ||
+      filename.startsWith('sender-key-memory-')
+    );
+  }
+
   private readAuthDirBundle(authDir: string): Buffer | null {
     if (!fs.existsSync(authDir)) return null;
     const credsPath = path.join(authDir, 'creds.json');
@@ -210,10 +228,7 @@ export class CloudStateSync {
 
     const bundle: Record<string, string> = {};
     for (const file of fs.readdirSync(authDir)) {
-      if (
-        file.endsWith('.tmp') ||
-        file.startsWith('sender-key-memory-')
-      ) {
+      if (CloudStateSync.isEphemeralSignalRatchetFile(file)) {
         continue;
       }
       const full = path.join(authDir, file);
@@ -280,6 +295,7 @@ export class CloudStateSync {
             for (const [name, content] of Object.entries(bundle)) {
               const safeName = path.basename(name);
               if (!safeName || safeName === '.' || safeName === '..') continue;
+              if (CloudStateSync.isEphemeralSignalRatchetFile(safeName)) continue;
               this.writeFileAtomic(path.join(authDir, safeName), content);
             }
             restoredCount++;

@@ -1,8 +1,10 @@
 import makeWASocket, {
   Browsers,
+  CacheStore,
   DisconnectReason,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  makeCacheableSignalKeyStore,
   useMultiFileAuthState,
   proto,
   WASocket,
@@ -45,6 +47,49 @@ export interface DmTraceEntry {
   chatId: string;
   detail: string;
   messageId?: string;
+}
+
+/**
+ * Lightweight bounded TTL cache implementing Baileys' `CacheStore` interface
+ * so `msgRetryCounterCache` survives socket reconnects cleanly without unbounded growth.
+ */
+class BoundedTtlCache implements CacheStore {
+  private readonly store: Map<string, { value: unknown; expiresAt: number }> = new Map();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(ttlMs: number = 3_600_000, maxEntries: number = 2000) {
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+  }
+
+  public get<T>(key: string): T | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return undefined;
+    }
+    return entry.value as T;
+  }
+
+  public set<T>(key: string, value: T): void {
+    this.store.delete(key);
+    this.store.set(key, { value, expiresAt: Date.now() + this.ttlMs });
+    while (this.store.size > this.maxEntries) {
+      const oldest = this.store.keys().next().value;
+      if (oldest === undefined) break;
+      this.store.delete(oldest);
+    }
+  }
+
+  public del(key: string): void {
+    this.store.delete(key);
+  }
+
+  public flushAll(): void {
+    this.store.clear();
+  }
 }
 
 export interface BaileysTransportOptions {
@@ -127,6 +172,17 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   /** Watchdog timer that auto-flushes Baileys 6.7.x's event buffer if it ever stays stuck in buffering mode. */
   private bufferWatchdogInterval: NodeJS.Timeout | null = null;
   private consecutiveBufferTicks: number = 0;
+  /** Persistent retry-counter cache shared across socket reconnects so Signal retries never loop or drop. */
+  private msgRetryCounterCache: BoundedTtlCache = new BoundedTtlCache(3_600_000, 2000);
+  /** Short-TTL (3m) group metadata cache so group encryption & SKDM retries never stall or drop participants. */
+  private groupMetadataCache: Map<string, { metadata: any; fetchedAt: number }> = new Map();
+  /** Universal disk-persisted outbound message cache so Signal retry receipts NEVER get `undefined` ("Waiting for this message"). */
+  private outboundRetryMessages: Map<string, { message: proto.IMessage; remoteJid?: string; storedAt: number }> = new Map();
+  /** In-flight outbound message resolvers to eliminate race conditions if a retry receipt arrives before sendMessage resolves. */
+  private inFlightOutboundMessages: Map<string, { promise: Promise<proto.IMessage | undefined>; resolve: (msg: proto.IMessage | undefined) => void }> = new Map();
+  /** Tracks per-(msgId:participant) retry counts so retry #2+ proactively purges corrupted Signal sessions before assertSessions. */
+  private outboundRetryAttempts: Map<string, { count: number; lastAt: number }> = new Map();
+  private outboundRetryPersistTimer: NodeJS.Timeout | null = null;
 
   constructor(authDirOrOptions: string | BaileysTransportOptions = './baileys_auth_info') {
     if (typeof authDirOrOptions === 'string') {
@@ -155,6 +211,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       statusReactor: this.statusReactor,
       broadcast: this.broadcast,
     });
+    this.loadOutboundRetryCacheFromDisk();
   }
 
   public getStatusTelemetry(): StatusEngineTelemetry {
@@ -679,6 +736,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
   public async stopWithoutLogout(): Promise<void> {
     this.manualStopped = true;
+    this.flushOutboundRetryCacheSync();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -717,6 +775,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       }
     } catch {}
     this.purgeAuthFilesForFreshPairing(true);
+    this.outboundRetryMessages.clear();
+    this.outboundRetryAttempts.clear();
+    this.groupMetadataCache.clear();
+    this.msgRetryCounterCache.flushAll();
+    if (this.outboundRetryPersistTimer) {
+      clearTimeout(this.outboundRetryPersistTimer);
+      this.outboundRetryPersistTimer = null;
+    }
     this.connected = false;
     botPeerRegistry.unregisterOwnIdentity(this.tenantId);
     this.sessionExpired = true;
@@ -797,8 +863,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         const bundle = JSON.parse(jsonStr);
         for (const [filename, content] of Object.entries(bundle)) {
           if (
-            filename.startsWith('sender-key-status@broadcast') ||
-            filename.startsWith('sender-key-memory-status@broadcast') ||
+            filename.startsWith('sender-key-') ||
+            filename.startsWith('sender-key-memory-') ||
             filename.startsWith('session-')
           ) {
             continue;
@@ -866,6 +932,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     if (!this.botStartTime) {
       this.botStartTime = Math.floor(Date.now() / 1000);
     }
+    // Reload disk-persisted outbound retry cache (in case CloudStateSync restored it before start)
+    this.loadOutboundRetryCacheFromDisk();
+
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
     const waVersion = await this.resolveLatestWaVersion();
 
@@ -873,7 +942,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     this.socket = makeWASocket({
       ...(waVersion ? { version: waVersion } : {}),
-      auth: state,
+      auth: {
+        creds: state.creds,
+        // Cache Signal keys in memory to prevent concurrent disk ratchet races ("Waiting for this message")
+        keys: makeCacheableSignalKeyStore(state.keys, logger),
+      },
       printQRInTerminal: false, // We handle QR with qrcode-terminal
       logger,
       browser: Browsers.ubuntu('Chrome'),
@@ -882,6 +955,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       shouldIgnoreJid: () => false, // NEVER ignore status@broadcast or any contact JID
       markOnlineOnConnect: true, // Ensure WhatsApp marks companion available and streams status@broadcast events
       emitOwnEvents: false, // Prevents Baileys 6.7.x sendMessage -> upsertMessage -> ev.buffer() stuck-buffer trap
+      msgRetryCounterCache: this.msgRetryCounterCache,
+      maxMsgRetryCount: 5,
+      cachedGroupMetadata: async (jid: string) => this.getCachedGroupMetadata(jid),
       getMessage: async (key) => this.getMessageForRetry(key),
     });
 
@@ -1269,9 +1345,13 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         this.socket?.presenceSubscribe?.('status@broadcast').catch(() => {});
         // Check phone Read-Receipts privacy setting so !info / !statusinfo warns immediately if Read Receipts are OFF
         this.statusEngine.checkReadReceiptsPrivacy(this.socket).catch(() => {});
-        // Sync socket.user.lid into authState.creds.me.lid if missing so Baileys 6.7.x LID replies never crash
+        // Sync & persist socket.user.lid into authState.creds.me.lid if missing so Baileys 6.7.x LID replies
+        // and @lid retry receipts from our own phone NEVER fail `isNodeFromMe` or crash on `me.lid.split(':')`!
         if (botLid && (this.socket as any)?.authState?.creds?.me && !(this.socket as any).authState.creds.me.lid) {
           (this.socket as any).authState.creds.me.lid = botLid;
+          try {
+            this.socket?.ev?.emit?.('creds.update', { me: (this.socket as any).authState.creds.me });
+          } catch {}
         }
 
         // Flush any events buffered during initial connect/offline sync
@@ -1438,6 +1518,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     this.socket.ev.on('groups.update', (updates: any[]) => {
       if (Array.isArray(updates) && updates.length > 0) {
+        for (const u of updates) {
+          if (u?.id) this.groupMetadataCache.delete(String(u.id));
+        }
         this.whatsappManager.recordDiscoveredGroups(updates, true);
       }
     });
@@ -1614,6 +1697,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     // ─── Group Participants Updates (Auto-Welcome / Auto-Guard / Views Group Auto-Capture) ───
     this.socket.ev.on('group-participants.update', async ({ id, participants, action }: any) => {
       try {
+        if (id) this.groupMetadataCache.delete(String(id));
         if (action === 'add') {
           if (this.whatsappManager.isAutoGroupManaged(id)) {
             await this.whatsappManager.handleAutoWelcome(id, participants, this);
@@ -2580,6 +2664,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
   public async stop(): Promise<void> {
     this.connected = false;
+    this.flushOutboundRetryCacheSync();
     botPeerRegistry.unregisterOwnIdentity(this.tenantId);
     this.statusEngine.disposeTimers();
     this.whatsappManager.getPollQuiz().disposeTimersOnly();
@@ -2674,6 +2759,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       upload: sock.waUploadToServer,
     });
     const messageId = generateMessageIDV2(sock.user?.id);
+    // Cache BEFORE transmitting on the wire so instant retry receipts NEVER miss!
+    this.cacheOutboundRetryMessage(messageId, protoMsg, cleanTarget);
     let timer: NodeJS.Timeout | undefined;
     const relayPromise = sock.relayMessage(cleanTarget, protoMsg, {
       messageId,
@@ -3187,6 +3274,174 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.trimBoundedMap(this.sentStatusMessages, 50);
   }
 
+  private getOutboundRetryCachePath(): string {
+    return path.join(this.authDir, 'outbound-retry-cache.json');
+  }
+
+  private loadOutboundRetryCacheFromDisk(): void {
+    try {
+      const cachePath = this.getOutboundRetryCachePath();
+      if (!fs.existsSync(cachePath)) return;
+      const raw = fs.readFileSync(cachePath, 'utf8');
+      const entries = JSON.parse(raw);
+      if (!Array.isArray(entries)) return;
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      for (const entry of entries) {
+        if (!entry?.id || !entry?.protoB64) continue;
+        const storedAt = Number(entry.storedAt || 0);
+        if (storedAt > 0 && storedAt < cutoff) continue;
+        try {
+          const decoded = proto.Message.decode(Buffer.from(String(entry.protoB64), 'base64'));
+          this.outboundRetryMessages.set(String(entry.id), {
+            message: decoded,
+            remoteJid: entry.remoteJid ? String(entry.remoteJid) : undefined,
+            storedAt: storedAt || Date.now(),
+          });
+        } catch {}
+      }
+      this.trimBoundedMap(this.outboundRetryMessages, 400);
+    } catch {}
+  }
+
+  public flushOutboundRetryCacheSync(): void {
+    if (this.outboundRetryPersistTimer) {
+      clearTimeout(this.outboundRetryPersistTimer);
+      this.outboundRetryPersistTimer = null;
+    }
+    try {
+      if (!fs.existsSync(this.authDir) || this.outboundRetryMessages.size === 0) return;
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      const all = Array.from(this.outboundRetryMessages.entries()).slice(-300);
+      const serialized: Array<{ id: string; remoteJid?: string; storedAt: number; protoB64: string }> = [];
+      for (const [id, entry] of all) {
+        if (entry.storedAt < cutoff) continue;
+        try {
+          const encoded = proto.Message.encode(proto.Message.fromObject(entry.message as any)).finish();
+          serialized.push({
+            id,
+            ...(entry.remoteJid ? { remoteJid: entry.remoteJid } : {}),
+            storedAt: entry.storedAt,
+            protoB64: Buffer.from(encoded).toString('base64'),
+          });
+        } catch {}
+      }
+      const cachePath = this.getOutboundRetryCachePath();
+      const tmpPath = `${cachePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(serialized), 'utf8');
+      fs.renameSync(tmpPath, cachePath);
+    } catch {}
+  }
+
+  private schedulePersistOutboundRetryCache(): void {
+    if (this.outboundRetryPersistTimer) return;
+    this.outboundRetryPersistTimer = setTimeout(() => {
+      this.outboundRetryPersistTimer = null;
+      this.flushOutboundRetryCacheSync();
+    }, 750);
+    if (typeof this.outboundRetryPersistTimer.unref === 'function') {
+      this.outboundRetryPersistTimer.unref();
+    }
+  }
+
+  private registerInFlightOutboundMessage(id: string): void {
+    if (!id || this.inFlightOutboundMessages.has(id)) return;
+    let resolveFn: (msg: proto.IMessage | undefined) => void = () => {};
+    const promise = new Promise<proto.IMessage | undefined>((resolve) => {
+      resolveFn = resolve;
+    });
+    this.inFlightOutboundMessages.set(id, { promise, resolve: resolveFn });
+    this.trimBoundedMap(this.inFlightOutboundMessages, 200);
+  }
+
+  private resolveInFlightOutboundMessage(id: string, msg: proto.IMessage | undefined): void {
+    if (!id) return;
+    const inflight = this.inFlightOutboundMessages.get(id);
+    if (inflight) {
+      this.inFlightOutboundMessages.delete(id);
+      inflight.resolve(msg);
+    }
+  }
+
+  public cacheOutboundRetryMessage(id: string, message: proto.IMessage | undefined, remoteJid?: string): void {
+    if (!id || !message || remoteJid === 'status@broadcast') {
+      this.resolveInFlightOutboundMessage(id, undefined);
+      return;
+    }
+    const protoType = (message as any)?.protocolMessage?.type;
+    if (
+      protoType === proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION ||
+      protoType === proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_SHARE
+    ) {
+      this.resolveInFlightOutboundMessage(id, undefined);
+      return;
+    }
+    this.outboundRetryMessages.delete(id);
+    this.outboundRetryMessages.set(id, {
+      message,
+      remoteJid,
+      storedAt: Date.now(),
+    });
+    this.trimBoundedMap(this.outboundRetryMessages, 400);
+    this.resolveInFlightOutboundMessage(id, message);
+    this.schedulePersistOutboundRetryCache();
+  }
+
+  private async getCachedGroupMetadata(jid: string): Promise<any | undefined> {
+    if (!jid || !jid.endsWith('@g.us')) return undefined;
+    const cached = this.groupMetadataCache.get(jid);
+    if (cached && Date.now() - cached.fetchedAt < 180_000) {
+      return cached.metadata;
+    }
+    try {
+      const sock: any = this.socket;
+      if (sock && typeof sock.groupMetadata === 'function') {
+        const meta = await sock.groupMetadata(jid);
+        if (meta && Array.isArray(meta.participants)) {
+          this.groupMetadataCache.set(jid, { metadata: meta, fetchedAt: Date.now() });
+          this.trimBoundedMap(this.groupMetadataCache, 300);
+          return meta;
+        }
+      }
+    } catch {}
+    return cached?.metadata;
+  }
+
+  private async healSessionBeforeRepeatedRetry(participantJid: string, remoteJid?: string | null): Promise<void> {
+    const sock: any = this.socket;
+    const sigRepo = sock?.signalRepository;
+    const keys = sock?.authState?.keys;
+    if (!keys?.set) return;
+
+    if (participantJid && sigRepo && typeof sigRepo.jidToSignalProtocolAddress === 'function') {
+      try {
+        const signalId = String(sigRepo.jidToSignalProtocolAddress(participantJid));
+        if (signalId) {
+          await keys.set({ session: { [signalId]: null } });
+          const safeFile = path.join(this.authDir, `session-${signalId.replace(/\//g, '__').replace(/:/g, '-')}.json`);
+          if (fs.existsSync(safeFile)) {
+            try { fs.unlinkSync(safeFile); } catch {}
+          }
+          console.warn(
+            `🩹 [Retry Self-Heal:${this.tenantId}] Purged corrupted Signal session "${signalId}" before repeated retry so WhatsApp establishes a fresh pkmsg session.`
+          );
+        }
+      } catch {}
+    }
+
+    // For groups on repeated retry #2+, also mint a fresh SenderKey (iteration 0) + SKDM so stuck members decrypt immediately
+    if (remoteJid && remoteJid.endsWith('@g.us')) {
+      try {
+        await keys.set({ 'sender-key-memory': { [remoteJid]: null } });
+        const meId = String(sock?.authState?.creds?.me?.id || sock?.user?.id || '');
+        if (meId && sigRepo && typeof sigRepo.jidToSignalProtocolAddress === 'function') {
+          const meAddr = String(sigRepo.jidToSignalProtocolAddress(meId));
+          const senderKeyName = `${remoteJid}::${meAddr}`;
+          await keys.set({ 'sender-key': { [senderKeyName]: null } });
+        }
+      } catch {}
+    }
+  }
+
   private isOwnerParticipantJid(jid: string, socket: any = this.socket): boolean {
     const reqUser = String(jid || '').split('@')[0]?.split(':')[0]?.replace(/\D/g, '');
     if (!reqUser) {
@@ -3209,19 +3464,79 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
   /**
    * Provides stored message payloads to Baileys on Signal retry receipts,
-   * including recently sent `status@broadcast` payloads so owner/contact
-   * retry requests are never dropped silently.
+   * including disk-persisted outbound messages, in-flight sends (zero race condition),
+   * and `status@broadcast` payloads — preventing "Waiting for this message. This may take a while."
+   * On retry attempt #2+ for a non-status participant, proactively purges the corrupted Signal
+   * session right BEFORE Baileys' `assertSessions([participant], true)` so a spotless fresh
+   * X3DH `pkmsg` session is negotiated immediately.
    */
-  public async getMessageForRetry(key: { id?: string | null; remoteJid?: string | null }): Promise<proto.IMessage | undefined> {
-    if (!key?.id) {
+  public async getMessageForRetry(key: {
+    id?: string | null;
+    remoteJid?: string | null;
+    participant?: string | null;
+  }): Promise<proto.IMessage | undefined> {
+    const msgId = key?.id ? String(key.id) : '';
+    if (!msgId) {
       return undefined;
     }
     if (key.remoteJid === 'status@broadcast') {
-      return this.sentStatusMessages.get(key.id)?.message;
+      return this.sentStatusMessages.get(msgId)?.message;
     }
-    if (this.rawMessages.has(key.id)) {
-      return this.rawMessages.get(key.id)?.message;
+
+    let found: proto.IMessage | undefined =
+      this.outboundRetryMessages.get(msgId)?.message ||
+      this.rawMessages.get(msgId)?.message;
+
+    // Eliminate race condition if a fast <receipt type="retry"> arrived before sendMessage() resolved
+    if (!found && this.inFlightOutboundMessages.has(msgId)) {
+      const inflight = this.inFlightOutboundMessages.get(msgId);
+      if (inflight) {
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          found = await Promise.race([
+            inflight.promise,
+            new Promise<undefined>((resolve) => {
+              timer = setTimeout(() => resolve(undefined), 3000);
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
     }
+
+    const participant = String(key.participant || key.remoteJid || '').trim();
+    const attemptKey = `${msgId}:${participant}`;
+    const prevAttempt = this.outboundRetryAttempts.get(attemptKey);
+    const attemptCount = prevAttempt && Date.now() - prevAttempt.lastAt < 600_000 ? prevAttempt.count + 1 : 1;
+    this.outboundRetryAttempts.set(attemptKey, { count: attemptCount, lastAt: Date.now() });
+    this.trimBoundedMap(this.outboundRetryAttempts, 500);
+
+    if (found) {
+      if (attemptCount >= 2 && participant) {
+        await this.healSessionBeforeRepeatedRetry(participant, key.remoteJid);
+      }
+      console.log(
+        `🔄 [Retry Resend:${this.tenantId}] Fulfilling Signal retry #${attemptCount} for msg=${msgId} (chat=${key.remoteJid || '?'}, participant=${participant || '?'})`
+      );
+      this.recordDmTrace(
+        'retry_resend',
+        String(key.remoteJid || participant || '?'),
+        `Re-encrypted retry #${attemptCount} cleanly`,
+        msgId
+      );
+      return found;
+    }
+
+    console.warn(
+      `⚠️ [Retry Miss:${this.tenantId}] No cached payload for msg=${msgId} (chat=${key.remoteJid || '?'}, participant=${participant || '?'})`
+    );
+    this.recordDmTrace(
+      'retry_miss',
+      String(key.remoteJid || participant || '?'),
+      `Retry #${attemptCount} missed cache`,
+      msgId
+    );
     return undefined;
   }
 
@@ -3282,6 +3597,48 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
    */
   public installSignalAndSendGuards(socket: any): void {
     if (!socket) return;
+
+    // Universally wrap `socket.sendMessage` so 100% of outbound messages from EVERY service
+    // (transport, whatsappManager, statusReactor, pollQuiz, sendContactCard, welcomes, broadcasts)
+    // pre-register an in-flight ID BEFORE transmitting and persist into `outbound-retry-cache.json`
+    // immediately — eliminating "Waiting for this message. This may take a while." on Signal retries!
+    if (typeof socket.sendMessage === 'function' && !(socket.sendMessage as any).__cardosoRetryWrapped) {
+      const origSendMessage = socket.sendMessage.bind(socket);
+      const wrappedSendMessage = async (jid: string, content: any, options?: any) => {
+        const isStatus = jid === 'status@broadcast';
+        const preId = !isStatus
+          ? String(options?.messageId || generateMessageIDV2(socket?.user?.id))
+          : (options?.messageId ? String(options.messageId) : undefined);
+        const nextOpts = preId ? { ...(options || {}), messageId: preId } : options;
+
+        if (preId && !isStatus) {
+          this.registerInFlightOutboundMessage(preId);
+        }
+        try {
+          const result = nextOpts !== undefined
+            ? await origSendMessage(jid, content, nextOpts)
+            : await origSendMessage(jid, content);
+          const finalId = result?.key?.id ? String(result.key.id) : preId;
+          if (!isStatus && finalId && result?.message) {
+            this.cacheOutboundRetryMessage(finalId, result.message, jid);
+            this.cacheRawMessage(result);
+            if (preId && preId !== finalId) {
+              this.resolveInFlightOutboundMessage(preId, result.message);
+            }
+          } else if (preId && !isStatus) {
+            this.resolveInFlightOutboundMessage(preId, undefined);
+          }
+          return result;
+        } catch (err) {
+          if (preId && !isStatus) {
+            this.resolveInFlightOutboundMessage(preId, undefined);
+          }
+          throw err;
+        }
+      };
+      (wrappedSendMessage as any).__cardosoRetryWrapped = true;
+      socket.sendMessage = wrappedSendMessage;
+    }
 
     // Guard Baileys' executeUSyncQuery (called directly via sock.executeUSyncQuery inside getUSyncDevices):
     // When replying to a brand-new @lid or a number with a broken linked device, USyncDeviceProtocol.parser
@@ -3440,6 +3797,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           // setting it to '' makes `''.split(':')[0] || user` safely fall back to `user`!
           if (jid.endsWith('@lid') && socket?.authState?.creds?.me && socket.authState.creds.me.lid == null) {
             socket.authState.creds.me.lid = '';
+          }
+          // Cache non-status relayed messages BEFORE wire transmission so instant retries NEVER miss!
+          if (options?.messageId && message) {
+            this.cacheOutboundRetryMessage(String(options.messageId), message, jid);
           }
           return origRelay(jid, message, options);
         }
