@@ -93,6 +93,20 @@ async function runTests(): Promise<void> {
   assert(PhotoEditorService.isPhotoEditRequest('edit this photo and make it studio portrait', true), 'Matches English edit request');
   assert(PhotoEditorService.isPhotoEditRequest('عدل الصورة وجمّل الإضاءة', true), 'Matches Arabic edit request');
   assert(PhotoEditorService.isPhotoEditRequest('hadda madow iyo caddaan ka dhig', { hasRecentImage: true }), 'Matches iterative follow-up on recent chat photo');
+  assert(PhotoEditorService.isPhotoEditRequest('sawirk background bluer gali', { hasDirectImage: true }), 'Matches user exact typo "sawirk background bluer gali"');
+  assert(PhotoEditorService.isPhotoEditRequest('inta kale ka sax', { hasDirectImage: true, isReplyingToEditedPhoto: true }), 'Matches iterative reply "inta kale ka sax" on edited photo');
+  assert(PhotoEditorService.isPhotoEditRequest('dhabarka dambe blur gali', { hasRecentImage: true }), 'Matches "dhabarka dambe blur gali" on recent photo');
+  assert(
+    !PhotoEditorService.isPhotoEditRequest('mahadsanid walaal waa qurux badan', {
+      hasDirectImage: true,
+      isReplyingToEditedPhoto: true,
+    }),
+    'Pure praise reply "mahadsanid walaal waa qurux badan" on edited photo does NOT falsely re-edit'
+  );
+  assert(
+    PhotoEditorService.isEditedPhotoCaption('Waa kan sawirkaagii oo la qurxiyay walaal! ✨📸\nHaddii aad rabto wax kale oo laga beddelo, sawirkan reply ku qabo oo ii sheeg.'),
+    'Recognizes bot edited-photo caption across restarts'
+  );
 
   // Strict negatives: MUST NOT hijack vision Q&A, receipts, or text-to-image!
   assert(!PhotoEditorService.isPhotoEditRequest('waa maxay sawirkan?', { hasDirectImage: true }), 'Does NOT hijack ordinary Somali vision question "waa maxay sawirkan?"');
@@ -119,6 +133,12 @@ async function runTests(): Promise<void> {
 
   const brightEnhanced = await PhotoEditorService.enhancePhotoLocallyWithFfmpeg(sampleJpeg, 'image/jpeg', 'iftiin gali wuu madow yahay');
   assert(Boolean(brightEnhanced && brightEnhanced.preset === 'brighten' && brightEnhanced.buffer.length > 1000), 'Real FFmpeg brighten preset succeeded');
+
+  const blurEnhanced = await PhotoEditorService.enhancePhotoLocallyWithFfmpeg(sampleJpeg, 'image/jpeg', 'sawirk background bluer gali');
+  assert(
+    Boolean(blurEnhanced && blurEnhanced.preset === 'portrait_blur' && blurEnhanced.buffer.length > 1000 && blurEnhanced.buffer[0] === 0xff && blurEnhanced.buffer[1] === 0xd8),
+    `Real FFmpeg portrait_blur background bokeh succeeded (${blurEnhanced?.buffer.length} bytes)`
+  );
 
   // ─── 3. Gemini Native Image Editing REST API: payload, 429 key rotation, 404 model failover ───
   const fetchedCalls: Array<{ url: string; body: any }> = [];
@@ -308,7 +328,53 @@ async function runTests(): Promise<void> {
       'DM edited photo reply has valid image Buffer and quotes original message'
     );
 
-    // 5c. DM: Iterative follow-up WITHOUT re-attaching photo ("hadda madow iyo caddaan ka dhig")!
+    // 5c. DM: Iterative Round #2 reply to edited photo ("sawirk background bluer gali") -> MUST send actual IMAGE, NEVER text-only!
+    const textCountBeforeRound2 = sentTextReplies.length;
+    await router.handleIncomingMessage(
+      {
+        id: 'dm_reply_blur_round2',
+        senderId: DM_JID,
+        chatId: DM_JID,
+        isGroup: false,
+        isMentioned: true,
+        isReplyingToEditedPhoto: true,
+        quotedText: sentMediaReplies[0]?.media?.caption,
+        content: 'sawirk background bluer gali',
+        senderName: 'Safa Mohamed',
+        rawTimestamp: Date.now(),
+      },
+      mockTransport
+    );
+    assert(
+      sentMediaReplies.length === 2 && sentTextReplies.length === textCountBeforeRound2,
+      'Round #2 reply "sawirk background bluer gali" sent back a REAL edited PHOTO (zero text-only fallback!)'
+    );
+    assert(
+      Boolean(sentMediaReplies[1]?.media?.caption && /blur/i.test(sentMediaReplies[1].media.caption)),
+      `Round #2 blur photo caption accurately confirms background blur: "${sentMediaReplies[1]?.media?.caption}"`
+    );
+
+    // 5c2. DM: Iterative Round #3 reply ("inta kale ka sax") -> MUST ALSO send actual IMAGE!
+    await router.handleIncomingMessage(
+      {
+        id: 'dm_reply_fix_round3',
+        senderId: DM_JID,
+        chatId: DM_JID,
+        isGroup: false,
+        isMentioned: true,
+        quotedText: sentMediaReplies[1]?.media?.caption,
+        content: 'inta kale ka sax oo timaha yara hagaaji',
+        senderName: 'Safa Mohamed',
+        rawTimestamp: Date.now(),
+      },
+      mockTransport
+    );
+    assert(
+      sentMediaReplies.length === 3 && sentTextReplies.length === textCountBeforeRound2,
+      'Round #3 reply "inta kale ka sax oo timaha yara hagaaji" sent back a REAL edited PHOTO!'
+    );
+
+    // 5c3. DM: Iterative follow-up WITHOUT quoting ("hadda madow iyo caddaan ka dhig")!
     await router.handleIncomingMessage(
       {
         id: 'dm_followup_bw_1',
@@ -322,7 +388,7 @@ async function runTests(): Promise<void> {
       },
       mockTransport
     );
-    assert(sentMediaReplies.length === 2, 'Iterative follow-up without re-attaching edited the cached recent photo!');
+    assert(sentMediaReplies.length === 4, 'Iterative follow-up without re-attaching edited the cached recent photo!');
 
     // 5d. DM Burst: Captionless photo followed 30ms later by "sawirkan ii quruxi" -> merges into ONE single edited photo!
     const mediaCountBeforeBurst = sentMediaReplies.length;

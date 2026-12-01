@@ -12,6 +12,7 @@ export type PhotoEditEngine = 'gemini_ai' | 'ffmpeg_studio';
 
 export type LocalStudioPreset =
   | 'studio_beautify'
+  | 'portrait_blur'
   | 'brighten'
   | 'bw_portrait'
   | 'cinematic_warm'
@@ -23,6 +24,10 @@ export interface PhotoEditDetectionContext {
   hasDirectImage?: boolean;
   /** User recently shared/received a photo in this same chat (follow-up without quoting) */
   hasRecentImage?: boolean;
+  /** User directly replied/quoted a photo previously edited by this bot (iterative multi-turn editing!) */
+  isReplyingToEditedPhoto?: boolean;
+  /** Optional caption/text of the quoted message being replied to */
+  quotedText?: string;
 }
 
 export interface PhotoEditInput {
@@ -73,16 +78,25 @@ const PAYMENT_RECEIPT_PATTERN =
   /\b(?:zaad|edahab|e-?dahab|evc|evc\s*plus|sahal|premier\s*wallet|waafi|rasiid|rasiidka|rasiidkan|receipt|invoice|payment|paid|lacag\s*bixin|lacagtaan\s*diray|lacag\s*diray|waxaan\s*soo\s*diray\s*lacag)\b/i;
 
 const EXPLICIT_EDIT_VERB_PATTERN =
-  /(?:qurux(?:i|in|iy|iya|iyo|san)?|hagaaj(?:i|in|iy|iya|iyo)?|edit(?:\s*(?:garee|garay|ii\s*samee|iiga\s*samee|samee|this|my|the|photo|pic|image))?|retouch|beautif(?:y|ied)|enhance|upscale|photoshop|remaster|sharpen|denoise|color\s*grade|filter\s*saar|studio\s*(?:ka\s*dhig|portrait|photo)|passport\s*photo|background(?:-?ka)?\s*(?:ka\s*)?(?:beddel|badal|badel|ka\s*saar|saar|change|replace|remove)|(?:change|replace|remove)\s+(?:the\s+)?background|gadaal(?:ka)?\s*(?:ka\s*)?(?:beddel|badal|badel|ka\s*saar|saar)|dharka\s*(?:ka\s*)?(?:beddel|badal|badel)|(?:suit|suud|shaadh|khamiis|koofiyad|ookiyaale|muraayad|xijaab|dirac|guntiino|koodh|jaakad)\s*(?:madow|cad|buluug|cas|cagaar|qurux\s*badan)?\s*(?:ii\s*)?(?:gali|geli|saar|u\s*gali|u\s*geli|xidh)|put\s+(?:me|him|her|us|them)\s+in\b|عدّ?ل\s*الصورة|جمّ?ل\s*الصورة|حسّ?ن\s*الصورة|غيّ?ر\s*الخلفية|احذف\s*الخلفية|أزل\s*الخلفية)/i;
+  /(?:qurux(?:i|in|iy|iya|iyo|san)?|hagaaj(?:i|in|iy|iya|iyo)?|edit(?:\s*(?:garee|garay|ii\s*samee|iiga\s*samee|samee|this|my|the|photo|pic|image))?|retouch|beautif(?:y|ied)|enhance|upscale|photoshop|remaster|sharpen|denoise|color\s*grade|filter\s*saar|bokeh|\b(?:blur|bluer|bluur|baluur)(?:red|ry)?\b|studio\s*(?:ka\s*dhig|portrait|photo)|passport\s*photo|(?:background|bg|dhabar(?:ka)?\s*dambe|gadaal(?:ka)?|gadaasha)(?:-?ka)?\s*(?:ka\s*)?(?:beddel|badal|badel|ka\s*saar|saar|blur|bluer|bluur|baluur|bokeh|gali|geli|ka\s*dhig|madoowee|caddee|qari|change|replace|remove|soften)|(?:change|replace|remove|blur|soften)\s+(?:the\s+)?background|dharka\s*(?:ka\s*)?(?:beddel|badal|badel)|(?:suit|suud|shaadh|khamiis|koofiyad|ookiyaale|muraayad|xijaab|dirac|guntiino|koodh|jaakad)\s*(?:madow|cad|buluug|cas|cagaar|qurux\s*badan)?\s*(?:ii\s*)?(?:gali|geli|saar|u\s*gali|u\s*geli|xidh)|put\s+(?:me|him|her|us|them)\s+in\b|(?:inta(?:\s+kale)?|wax(?:\s+yar)?|qaybta(?:\s+kale)?|halkan|halkaa|meeshan|midabka|iftiin(?:ka)?|wejiga|timaha|garka)\s*(?:ka\s*(?:sax|badal|beddel|bedel|saar|dhig|hagaaji|quruxi)|ii\s*(?:sax|badal|beddel|hagaaji|quruxi))|عدّ?ل\s*الصورة|جمّ?ل\s*الصورة|حسّ?ن\s*الصورة|غيّ?ر\s*الخلفية|احذف\s*الخلفية|أزل\s*الخلفية|عزل\s*الخلفية)/i;
 
 const EXPLICIT_EDIT_COMMAND_PATTERN =
-  /^(?:[!./#@](?:edit|quruxi|qurux|hagaaji|retouch|beautify|enhance))\b/i;
+  /^(?:[!./#@](?:edit|quruxi|qurux|hagaaji|retouch|beautify|enhance|blur))\b/i;
 
 const GENERIC_VISION_QUESTION_PATTERN =
   /(?:🖼️\s*\[sawir|waa\s+maxay\s+sawir|maxaa\s+ku\s+jira|ii\s+akhri|iigu\s+akhri|ii\s+tarjun|ii\s+turjun|sheeg\s+waxa\s+ku\s+jira|sharax\s+sawir|what\s+is\s+(?:in\s+)?this\s+(?:photo|image|pic)|describe\s+this|read\s+this\s+(?:photo|image|screenshot)|explain\s+this\s+(?:photo|image|screenshot))/i;
 
+const PURE_BLUR_ONLY_PATTERN =
+  /(?:blur|bluer|bluur|baluur|bokeh|عزل\s*الخلفية|ضبابية)/i;
+
 const GENERATIVE_SCENE_EDIT_PATTERN =
-  /(?:background|gadaal|xeeb|beach|badda|buur|mountain|magaalo|city|dubai|berbera|hargeysa|hargeisa|muqdisho|london|paris|masjid|masaajid|office|xafiis|suit|suud|dhar|dharka|shaadh|khamiis|jaakad|koodh|koofiyad|ookiyaale|glasses|muraayad|xijaab|dirac|cartoon|anime|pixar|3d|oil\s*painting|sketch|ka\s*saar\s+(?:qof|dad|qoraal|watermark|background|gadaal)|remove\s+(?:person|people|text|watermark|background|object)|put\s+me\s+in|wear(?:ing)?|change\s+(?:background|clothes|outfit|shirt|hair|sky)|replace\s+background|خلفية|كارتون|انمي|ملابس|بدلة)/i;
+  /(?:xeeb|beach|badda|buur|mountain|magaalo|city|dubai|berbera|hargeysa|hargeisa|muqdisho|london|paris|masjid|masaajid|office|xafiis|suit|suud|dhar|dharka|shaadh|khamiis|jaakad|koodh|koofiyad|ookiyaale|glasses|muraayad|xijaab|dirac|cartoon|anime|pixar|3d|oil\s*painting|sketch|ka\s*saar\s+(?:qof|dad|qoraal|watermark|background|gadaal)|remove\s+(?:person|people|text|watermark|background|object)|put\s+me\s+in|wear(?:ing)?|(?:background|bg|dhabar(?:ka)?\s*dambe|gadaal(?:ka)?)(?:-?ka)?\s*(?:ka\s*)?(?:beddel|badal|badel|ka\s*saar|replace|change|remove)|change\s+(?:background|clothes|outfit|shirt|hair|sky)|replace\s+background|خلفية\s*(?:بحر|مدينة|مكتب|شاطئ)|كارتون|انمي|ملابس|بدلة)/i;
+
+const PURE_PRAISE_OR_CLOSURE_PATTERN =
+  /^(?:mahadsanid|waad\s+mahadsan\s*tahay|waad\s+ku\s+mahadsan\s*tahay|shukran|jazaakallahu|jazakallah|khayr|thanks|thank\s*you|thx|ok|okay|haye|walaal|wll|sxb|saaxiib|abaayo|bro|aad|buu|bay|u|waa\s+fiican(?:\s+yahay)?|waa\s+qurux(?:\s+badan)?(?:\s+yahay)?|qurux\s+badan(?:\s+yahay)?|masha\s*allah|mashallah|alla\s+qurux|wow|nice|cool|awesome|great|love\s+it|perfect|alx|fiican|yahay|tahay|haha|kkkk|kk|👍|🔥|❤️|😍|👏|😂|🙏|✨|\s|[!.،?])+$/i;
+
+const NON_EDIT_META_QUESTION_PATTERN =
+  /^(?:sidee\s+baad\s+u\s+samaysay|app\s+kee|barnaamij\s+kee|waa\s+maxay\s+app|imisa\s+qof|yaa\s+ku\s+sameeyay|how\s+did\s+you\s+do\s+that|what\s+app\s+did\s+you\s+use)\b/i;
 
 function isValidImageBuffer(buf: Buffer | null | undefined): buf is Buffer {
   if (!buf || buf.length < 256) return false;
@@ -110,12 +124,40 @@ function extensionForMime(mimeType: string): string {
 
 export class PhotoEditorService {
   /**
+   * Detects whether a quoted message caption was generated by CARDOSO AI's photo editor
+   * so iterative replies ("inta kale ka sax", "background bluer gali") ALWAYS stay in photo-edit mode
+   * even across server restarts!
+   */
+  public static isEditedPhotoCaption(caption?: string): boolean {
+    const clean = String(caption || '').toLowerCase().trim();
+    if (!clean) return false;
+    return (
+      clean.includes('oo la qurxiyay') ||
+      clean.includes('oo kuu qurxiyay') ||
+      clean.includes('sawirkan reply ku qabo') ||
+      clean.includes('kuugu qurxiyay') ||
+      clean.includes('kaaga qurxiyay') ||
+      clean.includes('blur kaaga dhigay') ||
+      clean.includes('blur kuugu galiyay') ||
+      clean.includes('iftiinka iyo tayada kuu qurxiyay') ||
+      clean.includes('iftiinka iyo tayada ayaan kuu hagaajiyay') ||
+      clean.includes('here is your edited photo') ||
+      clean.includes('here is your enhanced photo') ||
+      clean.includes('enhanced your photo') ||
+      clean.includes('enhanced the lighting') ||
+      clean.includes('صورتك بعد التعديل') ||
+      clean.includes('تحسين الإضاءة')
+    );
+  }
+
+  /**
    * Determines whether an incoming message is requesting photo editing / beautification / retouching.
    *
    * Safeguards:
    * - Never hijacks Business/Education Zaad/eDahab payment receipt verification screenshots.
    * - Never hijacks ordinary vision questions ("waa maxay sawirkan?", "ii akhri sawirkan").
    * - Never hijacks text-to-image generation prompts ("@sawir libaax duurka jooga") when no edit verb is present.
+   * - ALWAYS handles iterative replies to an edited photo (round #2, #3, #4+) unless pure thanks/compliment!
    */
   public static isPhotoEditRequest(
     text: string,
@@ -131,7 +173,7 @@ export class PhotoEditorService {
 
     const lower = clean.toLowerCase();
 
-    // 1. Explicit photo-edit commands (!edit, @edit, !quruxi, @quruxi, !hagaaji)
+    // 1. Explicit photo-edit commands (!edit, @edit, !quruxi, @quruxi, !hagaaji, !blur)
     if (EXPLICIT_EDIT_COMMAND_PATTERN.test(lower)) {
       return true;
     }
@@ -141,16 +183,33 @@ export class PhotoEditorService {
       return false;
     }
 
-    // 3. Never hijack pure vision questions or the default captionless-photo placeholder
+    // 3. Never hijack pure vision questions, pure compliments/thanks, or the default captionless-photo placeholder
     if (GENERIC_VISION_QUESTION_PATTERN.test(lower) && !EXPLICIT_EDIT_VERB_PATTERN.test(lower)) {
       return false;
+    }
+    if (PURE_PRAISE_OR_CLOSURE_PATTERN.test(lower)) {
+      return false;
+    }
+
+    // 3b. ITERATIVE PHOTO EDITING: User directly replied/quoted a photo the bot just edited!
+    //     Unless they only wrote praise/thanks/closure ("mahadsanid", "waa qurux", "ok") or a meta question,
+    //     treat ANY follow-up tweak ("background bluer gali", "inta kale ka sax", "timaha hagaaji",
+    //     "shaadhka buluug", "dhabarka dambe madoowee") as an immediate photo edit!
+    const replyingToEdited = Boolean(
+      ctx.isReplyingToEditedPhoto || PhotoEditorService.isEditedPhotoCaption(ctx.quotedText)
+    );
+    if (replyingToEdited && (ctx.hasDirectImage || ctx.hasRecentImage)) {
+      if (PURE_PRAISE_OR_CLOSURE_PATTERN.test(lower) || NON_EDIT_META_QUESTION_PATTERN.test(lower)) {
+        return false;
+      }
+      return true;
     }
 
     // 4. Strong standalone photo-edit requests (work WITH OR WITHOUT an attached photo,
     //    so if a user asks "sawir i quruxi" without attaching a photo yet, we politely ask them
     //    to send the photo instead of mistakenly calling Pollinations text-to-image!)
     const hasPhotoNoun =
-      /\b(?:sawir(?:ka|kan|kaas|kayga|keyga|kaan|kiisa|keeda|keenna)?|photo|pic|picture|image|selfie|portrait|صورة|الصورة|صورتي)\b/i.test(
+      /\b(?:sawir(?:k|ka|kan|kaas|kayga|keyga|kaan|kiisa|keeda|keenna)?|photo|pic|picture|image|selfie|portrait|صورة|الصورة|صورتي)\b/i.test(
         lower
       );
 
@@ -160,10 +219,10 @@ export class PhotoEditorService {
 
     // Somali natural edit phrases referencing a photo even without repeating "edit"
     if (
-      /(?:sawir(?:ka|kan|kaas|kayga|keyga)?\s+(?:i|ii|iiga|noo|nooga|u)?\s*(?:qurux|quruxi|qurxin|hagaaji|hagaajin|caddee|caddeey|nadiifi|beddel|badal|ka\s*beddel|ka\s*saar|ka\s*dhig|iftiin|hd|4k|studio|cartoon|anime|blur|filter|si\s+qurux\s+badan))/i.test(
+      /(?:sawir(?:k|ka|kan|kaas|kayga|keyga)?\s+(?:i|ii|iiga|noo|nooga|u)?\s*(?:qurux|quruxi|qurxin|hagaaji|hagaajin|caddee|caddeey|nadiifi|beddel|badal|badel|ka\s*beddel|ka\s*badal|ka\s*bedel|ka\s*sax|ii\s*sax|ka\s*saar|ka\s*dhig|iftiin|hd|4k|studio|cartoon|anime|blur|bluer|bluur|bokeh|background|dhabar|filter|si\s+qurux\s+badan))/i.test(
         lower
       ) ||
-      /(?:(?:ii|i|iiga|noo)\s*(?:quruxi|qurux|hagaaji|edit\s*garee|caddee)\s+sawir(?:ka|kan|kaas|kayga|keyga)?)/i.test(
+      /(?:(?:ii|i|iiga|noo)\s*(?:quruxi|qurux|hagaaji|sax|edit\s*garee|caddee|badal|beddel)\s+sawir(?:k|ka|kan|kaas|kayga|keyga)?)/i.test(
         lower
       ) ||
       /(?:edit\s+(?:this|my|the)\s+(?:photo|pic|picture|image|selfie)|beautify\s+(?:this|my|the)\s+(?:photo|pic|picture|image|selfie)|enhance\s+(?:this|my|the)\s+(?:photo|pic|picture|image|selfie)|retouch\s+(?:this|my|the)\s+(?:photo|pic|picture|image|selfie)|fix\s+(?:this|my|the)\s+(?:photo|pic|picture|image|selfie))/i.test(
@@ -181,19 +240,19 @@ export class PhotoEditorService {
 
       // Concise Somali/English/Arabic photo-editing captions placed directly on or replying to a photo
       if (
-        /(?:(?:i|ii|iiga|noo|nooga)?\s*(?:quruxi|qurux|hagaaji|caddee|caddeey|nadiifi|sii\s*quruxi|sii\s*hagaaji|sii\s*caddee))/i.test(
+        /(?:(?:i|ii|iiga|noo|nooga)?\s*(?:quruxi|qurux|hagaaji|caddee|caddeey|nadiifi|madoowee|qafiifi|sii\s*quruxi|sii\s*hagaaji|sii\s*caddee))/i.test(
           lower
         ) ||
-        /(?:^|\s)(?:edit|retouch|beautify|enhance|upscale|sharpen|brighten|lighten|hd|4k|cinematic|vintage|cartoon|anime|portrait|studio|filter)\b/i.test(
+        /(?:^|\s)(?:edit|retouch|beautify|enhance|upscale|sharpen|brighten|lighten|blur|bluer|bluur|baluur|bokeh|hd|4k|cinematic|vintage|cartoon|anime|portrait|studio|filter|crop|zoom|background|bg)\b/i.test(
           lower
         ) ||
-        /(?:ka\s*dhig\b|ka\s*beddel\b|ka\s*badal\b|ka\s*saar\b|(?:ii|i|iiga|u)\s*(?:gali|geli|saar|ku\s*dar)\b|iftiin\s*(?:gali|geli|ku\s*dar|sii|ka\s*dhig)|madow\s+iyo\s+cadd?aan|si\s+qurux\s+badan\s+u\s+samee|sidaan\s+ku\s+dhaho\s+u\s+samee|sidaas\s+u\s+samee|sidaas\s+ka\s+dhig)/i.test(
+        /(?:ka\s*dhig\b|kadhig\b|ka\s*beddel\b|kabeddel\b|ka\s*badal\b|kabadal\b|ka\s*bedel\b|kabedel\b|ka\s*sax\b|kasax\b|ii\s*sax\b|i\s*sax\b|ka\s*saar\b|kasaar\b|\b(?:gali|geli|saar|ku\s*dar)\b|dhabar(?:ka)?\s*dambe|gadaal(?:ka)?|gadaasha|iftiin\s*(?:gali|geli|ku\s*dar|sii|ka\s*dhig)|madow\s+iyo\s+cadd?aan|mar\s+kale\s+(?:samee|hagaaji|quruxi)|si\s+qurux\s+badan\s+u\s+samee|sidaan\s+ku\s+dhaho\s+u\s+samee|sidaas\s+u\s+samee|sidaas\s+ka\s+dhig)/i.test(
           lower
         ) ||
-        /(?:make\s+(?:it|me|this)\s+|turn\s+(?:it|me|this)\s+into\s+|add\s+(?:a\s+|an\s+|some\s+)?|remove\s+(?:the\s+)?|black\s+and\s+white|b&w\b|fix\s+(?:the\s+)?lighting|color\s*correct)/i.test(
+        /(?:make\s+(?:it|me|this)\s+|turn\s+(?:it|me|this)\s+into\s+|add\s+(?:a\s+|an\s+|some\s+)?|remove\s+(?:the\s+)?|black\s+and\s+white|b&w\b|fix\s+(?:the\s+)?(?:lighting|this|it)|color\s*correct)/i.test(
           lower
         ) ||
-        /(?:عدّ?ل|جمّ?ل|حسّ?ن|خلفية|أبيض\s*وأسود|كارتون|انمي|ستوديو|اضاءة|إضاءة|تعديل)/i.test(lower)
+        /(?:عدّ?ل|جمّ?ل|حسّ?ن|خلفية|أبيض\s*وأسود|كارتون|انمي|ستوديو|اضاءة|إضاءة|تعديل|ضبابية|عزل)/i.test(lower)
       ) {
         return true;
       }
@@ -205,10 +264,10 @@ export class PhotoEditorService {
         return true;
       }
       if (
-        /(?:^(?:quruxi|i\s*quruxi|ii\s*quruxi|i\s*qurux|ii\s*qurux|hagaaji|ii\s*hagaaji|edit\s*garee|caddee|iftiin\s*gali|madow\s+iyo\s+cadd?aan\s+ka\s+dhig|studio\s+ka\s+dhig|cartoon\s+ka\s+dhig|anime\s+ka\s+dhig|hd\s+ka\s+dhig)\b)/i.test(
+        /(?:^(?:quruxi|i\s*quruxi|ii\s*quruxi|i\s*qurux|ii\s*qurux|hagaaji|ii\s*hagaaji|edit\s*garee|caddee|blur|bluer|bokeh|background|dhabar(?:ka)?\s*dambe|inta\s*(?:kale\s*)?ka\s*(?:sax|badal|beddel)|wax\s*(?:yar\s*)?ka\s*(?:sax|badal|beddel)|iftiin\s*gali|madow\s+iyo\s+cadd?aan\s+ka\s+dhig|studio\s+ka\s+dhig|cartoon\s+ka\s+dhig|anime\s+ka\s+dhig|hd\s+ka\s+dhig)\b)/i.test(
           lower
         ) ||
-        /(?:hadda\s+(?:background|gadaal|iftiin|suit|suud|dhar|midab|quruxi|hagaaji|caddee|madow\s+iyo\s+cadd?aan|cartoon|anime|studio))/i.test(
+        /(?:hadda\s+(?:background|dhabar|gadaal|blur|bluer|bokeh|iftiin|suit|suud|dhar|midab|quruxi|hagaaji|caddee|madow\s+iyo\s+cadd?aan|cartoon|anime|studio|ka\s*sax|ka\s*badal|ka\s*beddel))/i.test(
           lower
         )
       ) {
@@ -248,6 +307,9 @@ export class PhotoEditorService {
   public static selectStudioPreset(instruction: string): LocalStudioPreset {
     const lower = (instruction || '').toLowerCase();
 
+    if (PURE_BLUR_ONLY_PATTERN.test(lower)) {
+      return 'portrait_blur';
+    }
     if (/(?:madow\s+iyo\s+cadd?aan|black\s*(?:and|&)\s*white|\bb&w\b|monochrome|grayscale|greyscale|أبيض\s*وأسود)/i.test(lower)) {
       return 'bw_portrait';
     }
@@ -468,7 +530,7 @@ export class PhotoEditorService {
     // Smart gentle HD upscale for low-resolution WhatsApp images while preserving aspect ratio
     const hdScale = "scale='if(lt(iw,720),min(1280,iw*1.5),min(1920,iw))':-2:flags=lanczos";
 
-    const filterByPreset: Record<LocalStudioPreset, string> = {
+    const filterByPreset: Record<Exclude<LocalStudioPreset, 'portrait_blur'>, string> = {
       bw_portrait: `${hdScale},hqdn3d=1.2:1.2:3:3,hue=s=0,eq=contrast=1.18:brightness=0.03:gamma=1.03,unsharp=5:5:0.95:3:3:0.35,vignette=angle=PI/5`,
       cinematic_warm: `${hdScale},hqdn3d=1.2:1.2:3:3,colorbalance=rs=0.06:gs=0.02:bs=-0.05:rm=0.04:bm=-0.04,eq=contrast=1.10:saturation=1.18:brightness=0.02,unsharp=5:5:0.85:3:3:0.35,vignette=angle=PI/5.5`,
       cool_studio: `${hdScale},hqdn3d=1.2:1.2:3:3,colorbalance=rs=-0.04:gs=0.01:bs=0.07:bm=0.04,eq=contrast=1.12:saturation=1.15:brightness=0.02,unsharp=5:5:0.85:3:3:0.35,vignette=angle=PI/5.5`,
@@ -477,28 +539,53 @@ export class PhotoEditorService {
       studio_beautify: `${hdScale},hqdn3d=1.3:1.3:3:3,eq=contrast=1.09:brightness=0.03:saturation=1.16:gamma=1.05,colorbalance=rs=0.025:gs=0.01:bs=-0.015,unsharp=5:5:0.9:3:3:0.35,vignette=angle=PI/7`,
     };
 
+    // Real feathered DSLR portrait bokeh filter: keeps center subject sharp while strongly blurring background!
+    const portraitBlurFilterComplex = [
+      `[0:v]${hdScale},hqdn3d=1.2:1.2:3:3,eq=contrast=1.08:brightness=0.03:saturation=1.14:gamma=1.04,unsharp=5:5:0.85:3:3:0.35,split=2[sharp][bgraw]`,
+      `[bgraw]gblur=sigma=14[blurred]`,
+      `[sharp]format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255*clip(1.45-1.35*hypot((X-W/2)/(W*0.38),(Y-H*0.46)/(H*0.44)),0,1)'[fg]`,
+      `[blurred][fg]overlay=0:0:format=auto,format=yuv420p[out]`,
+    ].join(';');
+
     try {
       await fs.promises.writeFile(inPath, imageBuffer);
 
-      await execFileAsync(
-        ffmpegPath,
-        [
-          '-y',
-          '-hide_banner',
-          '-loglevel',
-          'error',
-          '-i',
-          inPath,
-          '-vf',
-          filterByPreset[preset],
-          '-frames:v',
-          '1',
-          '-q:v',
-          '2',
-          outPath,
-        ],
-        { timeout: 15_000, windowsHide: true }
-      );
+      const ffmpegArgs =
+        preset === 'portrait_blur'
+          ? [
+              '-y',
+              '-hide_banner',
+              '-loglevel',
+              'error',
+              '-i',
+              inPath,
+              '-filter_complex',
+              portraitBlurFilterComplex,
+              '-map',
+              '[out]',
+              '-frames:v',
+              '1',
+              '-q:v',
+              '2',
+              outPath,
+            ]
+          : [
+              '-y',
+              '-hide_banner',
+              '-loglevel',
+              'error',
+              '-i',
+              inPath,
+              '-vf',
+              filterByPreset[preset],
+              '-frames:v',
+              '1',
+              '-q:v',
+              '2',
+              outPath,
+            ];
+
+      await execFileAsync(ffmpegPath, ffmpegArgs, { timeout: 18_000, windowsHide: true });
 
       const enhancedBuffer = await fs.promises.readFile(outPath);
       if (isValidImageBuffer(enhancedBuffer)) {
@@ -566,6 +653,20 @@ export class PhotoEditorService {
         : 'Waa kan sawirkaagii oo aan iftiinka, midabka iyo tayada kaaga qurxiyay walaal ✨📸 (qaybta AI ee beddelka background/dharka ayaa hadda yara mashquul ah, daqiiqad kadib mar kale iiga soo dir si aan beddelkaas buuxa kuugu sameeyo).';
     }
 
+    if (params.studioPreset === 'portrait_blur') {
+      if (lang === 'en') {
+        return isStealth
+          ? 'Added background blur to your photo ✨'
+          : 'Here is your edited photo with soft portrait background blur! ✨📸\nReply to this photo anytime if you want any extra tweaks.';
+      }
+      if (lang === 'ar') {
+        return 'تفضل صورتك بعد عزل وضبابية الخلفية! ✨📸\nيمكنك الرد على هذه الصورة إذا أردت أي تعديل إضافي.';
+      }
+      return isStealth
+        ? 'Waa kan sawirkii oo background-ka blur kuugu galiyay walaal ✨'
+        : 'Waa kan sawirkaagii oo aan dhabarka dambe (background-ka) blur kaaga dhigay walaal! ✨📸\nHaddii aad rabto wax kale oo laga saxo, sawirkan reply ku qabo oo ii sheeg.';
+    }
+
     if (lang === 'en') {
       return isStealth
         ? 'Enhanced your photo ✨'
@@ -576,7 +677,7 @@ export class PhotoEditorService {
     }
     return isStealth
       ? 'Waa kan sawirkii oo iftiinka iyo tayada kuu qurxiyay walaal ✨'
-      : 'Waa kan sawirkaagii oo aan iftiinka, midabka iyo tayada HD kuugu qurxiyay walaal! ✨📸';
+      : 'Waa kan sawirkaagii oo aan iftiinka, midabka iyo tayada HD kuugu qurxiyay walaal! ✨📸\nHaddii aad rabto wax kale oo laga saxo, sawirkan reply ku qabo oo ii sheeg.';
   }
 
   /**

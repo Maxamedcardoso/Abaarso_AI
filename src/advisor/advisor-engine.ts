@@ -42,6 +42,7 @@ export interface ProcessMessageInput {
   forbidVoiceReply?: boolean;
   hasCardosoMention?: boolean;
   isDirectGroupTag?: boolean;
+  isReplyingToEditedPhoto?: boolean;
   quotedText?: string;
   isSticker?: boolean;
   rawContent?: string;
@@ -113,7 +114,7 @@ export class StudentAdvisorEngine {
   private getRecentChatImage(chatId: string): { dataBase64: string; mimeType: string } | undefined {
     const entry = this.recentChatImages.get(chatId);
     if (!entry) return undefined;
-    const TTL_MS = 15 * 60 * 1000; // 15 minutes
+    const TTL_MS = 60 * 60 * 1000; // 60 minutes (supports multi-round iterative photo editing)
     if (Date.now() - entry.savedAt > TTL_MS) {
       this.recentChatImages.delete(chatId);
       return undefined;
@@ -430,11 +431,16 @@ export class StudentAdvisorEngine {
     }
     const recentImage = !directImage ? this.getRecentChatImage(chatId) : undefined;
     const isStealthGroup = Boolean(isGroup && input.isDirectGroupTag);
+    const isReplyingToEditedPhoto = Boolean(
+      input.isReplyingToEditedPhoto || PhotoEditorService.isEditedPhotoCaption(input.quotedText)
+    );
 
     if (
       PhotoEditorService.isPhotoEditRequest(content, {
         hasDirectImage: Boolean(directImage),
         hasRecentImage: Boolean(recentImage),
+        isReplyingToEditedPhoto,
+        quotedText: input.quotedText,
       })
     ) {
       const sourceImage = directImage || recentImage;

@@ -22,6 +22,7 @@ import fs from 'fs';
 import zlib from 'zlib';
 import { IMessagingTransport, IncomingMessage, OutgoingMessageOptions, OutgoingMedia } from './transport.interface.js';
 import { MediaProcessorService } from '../services/media-processor.service.js';
+import { PhotoEditorService } from '../services/photo-editor.service.js';
 import {
   VoiceReplyService,
   generateSpeechWaveform,
@@ -145,6 +146,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   private lastActivityTimestamp: number | null = null;
   private rawMessages: Map<string, any> = new Map();
   private botSentMessageIds: Set<string> = new Set();
+  /** Bounded cache of bot-sent image buffers keyed by sent msgId so replying to an edited photo ALWAYS recovers exact full-res bytes! */
+  private sentImageBuffers: Map<string, { dataBase64: string; mimeType: string; isEditedPhoto: boolean }> = new Map();
   /** Short-lived (8s) per-chat echo cache for fromMe messages ONLY — never drops other people's messages! */
   private recentSentTexts: Map<string, number> = new Map();
   private outboundQueue: OutboundQueue = new OutboundQueue(200, 400, 35_000);
@@ -2635,8 +2638,18 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       msg.message.videoMessage?.contextInfo ||
       undefined;
 
-    // Support Quoted Media (including when user quotes a View Once 1️⃣ voice note, photo, or video!)
+    // Support Quoted Media (including when user quotes a bot-edited photo, View Once 1️⃣ voice note, photo, or video!)
     const quotedStanzaIdForMedia = contextInfoRaw?.stanzaId || '';
+    const cachedSentImage = quotedStanzaIdForMedia ? this.sentImageBuffers.get(quotedStanzaIdForMedia) : undefined;
+    if (!mediaAttachment && cachedSentImage) {
+      mediaAttachment = {
+        type: 'image',
+        mimeType: cachedSentImage.mimeType,
+        dataBase64: cachedSentImage.dataBase64,
+      };
+      console.log(`📎 [Quoted Bot Photo] Recovered exact full-res sent photo from memory (id=${quotedStanzaIdForMedia}, edited=${cachedSentImage.isEditedPhoto}).`);
+    }
+
     const cachedOriginalMsg = quotedStanzaIdForMedia ? this.rawMessages.get(quotedStanzaIdForMedia) : undefined;
     const quotedUnwrapped = contextInfoRaw?.quotedMessage
       ? MediaProcessorService.unwrapMessage(contextInfoRaw.quotedMessage)
@@ -2917,6 +2930,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
     const cleanIncomingText = stripCardosoPeerMark(text);
 
+    const isReplyingToEditedPhoto = Boolean(
+      cachedSentImage?.isEditedPhoto ||
+      PhotoEditorService.isEditedPhotoCaption(quotedText)
+    );
+
     const incoming: IncomingMessage = {
       id: msg.key.id || `baileys_${Date.now()}`,
       senderId,
@@ -2938,6 +2956,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       groupMentions: groupMentions.length > 0 ? groupMentions : undefined,
       isMassMention: isMassMention || undefined,
       isDirectPersonalTag: isDirectPersonalTag || undefined,
+      isReplyingToEditedPhoto: isReplyingToEditedPhoto || undefined,
       media: mediaAttachment,
     };
 
@@ -3450,10 +3469,19 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           this.markMessageReadIfNeeded(rawQuoted);
         }
 
-        // Track bot-sent media IDs so students can quote or reply to them in groups
+        // Track bot-sent media IDs so students can quote or reply to them in groups & iterative photo edits
         if (sentMediaMsg?.key?.id) {
           if (deliveryChatId !== 'status@broadcast') {
             this.cacheRawMessage(sentMediaMsg);
+            if (media.type === 'image' && Buffer.isBuffer(media.dataBuffer) && media.dataBuffer.length > 0) {
+              this.sentImageBuffers.delete(sentMediaMsg.key.id);
+              this.sentImageBuffers.set(sentMediaMsg.key.id, {
+                dataBase64: media.dataBuffer.toString('base64'),
+                mimeType: media.mimeType || 'image/jpeg',
+                isEditedPhoto: PhotoEditorService.isEditedPhotoCaption(media.caption),
+              });
+              this.trimBoundedMap(this.sentImageBuffers, 50);
+            }
           }
           this.botSentMessageIds.add(sentMediaMsg.key.id);
           if (this.botSentMessageIds.size > 500) {
