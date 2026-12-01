@@ -2410,15 +2410,15 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       const members: GroupDmMember[] = [];
       for (const p of rawParticipants) {
         const rawId = String(p?.id || p?.jid || '').trim();
-        const rawPhone = String(p?.phoneNumber || '').trim();
+        const rawPhone = String(p?.phoneNumber || p?.pn || '').trim();
         const rawLid = String(p?.lid || (rawId.endsWith('@lid') ? rawId : '')).trim();
 
         let targetJid = '';
         let altKey: string | undefined;
 
-        if (rawPhone) {
+        if (rawPhone && !rawPhone.endsWith('@lid')) {
           const digits = rawPhone.split('@')[0].split(':')[0].replace(/\D/g, '');
-          if (digits.length >= 7) {
+          if (digits.length >= 9 && digits.length <= 13) {
             targetJid = `${digits}@s.whatsapp.net`;
             if (rawLid) altKey = normalizeGroupMemberKey(rawLid);
           }
@@ -2426,7 +2426,7 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
 
         if (!targetJid && rawId.endsWith('@s.whatsapp.net')) {
           const digits = rawId.split('@')[0].split(':')[0].replace(/\D/g, '');
-          if (digits.length >= 7) {
+          if (digits.length >= 9 && digits.length <= 13) {
             targetJid = `${digits}@s.whatsapp.net`;
             if (rawLid && rawLid !== rawId) altKey = normalizeGroupMemberKey(rawLid);
           }
@@ -2439,7 +2439,7 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
               const pnJid = await lidMapping.getPNForLID(rawId);
               if (pnJid && !String(pnJid).endsWith('@lid')) {
                 const digits = String(pnJid).split('@')[0].split(':')[0].replace(/\D/g, '');
-                if (digits.length >= 7) {
+                if (digits.length >= 9 && digits.length <= 13) {
                   targetJid = `${digits}@s.whatsapp.net`;
                 }
               }
@@ -2466,7 +2466,16 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
         const key = normalizeGroupMemberKey(targetJid);
         if (!key) continue;
 
-        const savedName = this.broadcast.getContactName(targetJid) || (typeof p?.notify === 'string' ? p.notify : undefined);
+        const nameCandidates = [
+          this.broadcast.getContactName(targetJid),
+          rawLid ? this.broadcast.getContactName(rawLid) : undefined,
+          typeof p?.notify === 'string' ? p.notify : undefined,
+          typeof p?.name === 'string' ? p.name : undefined,
+        ];
+        const savedName = nameCandidates
+          .map((n) => String(n || '').trim())
+          .find((n) => n.length >= 2 && !/^\+?\d{10,}$/.test(n) && !n.includes('@lid'));
+
         members.push({
           jid: targetJid,
           key,

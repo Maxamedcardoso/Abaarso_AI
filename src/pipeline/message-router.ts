@@ -2060,10 +2060,29 @@ SHURUUCDA DUGSIIYA:
     }
 
     // ─── 1d.1. Interactive WhatsApp Poll & Autonomous AI Quiz Poll (!poll) ───
-    if (/^[!./#]?poll(?:\s+([\s\S]*))?$/i.test(lowerText)) {
+    // 1) Natural conversational request from a regular user ("poll samee", "codbixin samee", "poll noo samee"):
+    //    NEVER expose an admin-block bot error! Reply warmly like a real human: "Waayahay, waan samayn doonaa walaal."
+    const strippedForPollTalk = lowerText.replace(/@\S+/g, '').trim();
+    const isNaturalPollRequest =
+      !/^[!./#]/.test(lowerText) &&
+      /\b(?:poll|codbixin|codeyn)\b/i.test(strippedForPollTalk) &&
+      /\b(?:samee|sameey|samay|noo\s+samee|inoo\s+samee|ii\s+samee|soo\s+dir|dhig|soo\s+dhig|fur|abuur)\b/i.test(strippedForPollTalk);
+    if (isNaturalPollRequest && !isAdminUser) {
+      if (!message.isGroup || message.isMentioned) {
+        await transport.sendMessage(message.chatId, 'Waayahay, waan samayn doonaa walaal.', {
+          replyToMessageId: message.id,
+        });
+        return { handled: true, reason: 'Natural poll request acknowledged like a human' };
+      }
+      return { handled: false, reason: 'Unmentioned group poll talk ignored' };
+    }
+
+    const hasExplicitPollPrefix = /^[!./#]poll(?:\s+([\s\S]*))?$/i.test(lowerText);
+    const hasBarePollCommand = /^poll(?:\s+([\s\S]*))?$/i.test(lowerText);
+    if (hasExplicitPollPrefix || (hasBarePollCommand && isAdminUser)) {
       if (!isAdminUser && !(await this.whatsappManager.isParticipantGroupAdmin(message.chatId, message.senderId))) {
-        await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Codbixinta waxaa abuuri kara Admins-ka oo kaliya!');
-        return { handled: true, reason: 'unauthorized poll attempt' };
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute !poll in ${message.chatId} — staying 100% silent.`);
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
 
       const rawArgs = text.replace(/^[!./#]?poll\s*/i, '').trim();
@@ -2111,21 +2130,35 @@ SHURUUCDA DUGSIIYA:
           return { handled: true, reason: 'poll members resolution failed' };
         }
 
-        const lines = resolved.members.map((m, idx) => {
-          const phone = m.jid.endsWith('@s.whatsapp.net') ? `+${m.jid.split('@')[0].split(':')[0]}` : m.jid;
-          const label = m.name && m.name.trim() && m.name.trim() !== phone ? `*${m.name.trim()}* — \`${phone}\`` : `\`${phone}\``;
-          return `${idx + 1}. ${label}`;
-        });
+        const verifiedMemberLines: string[] = [];
+        let hiddenLidCount = 0;
+        for (const m of resolved.members) {
+          const isRealPn = m.jid.endsWith('@s.whatsapp.net');
+          const digits = isRealPn ? m.jid.split('@')[0].split(':')[0].replace(/\D/g, '') : '';
+          const validPhone = digits.length >= 9 && digits.length <= 13 ? `+${digits}` : '';
+          const cleanName = (m.name || '').trim();
+          if (!validPhone && !cleanName) {
+            hiddenLidCount++;
+            continue;
+          }
+          const label = cleanName && cleanName !== validPhone
+            ? (validPhone ? `*${cleanName}* — \`${validPhone}\`` : `*${cleanName}* _(Privacy/LID)_`)
+            : `\`${validPhone}\``;
+          verifiedMemberLines.push(`${verifiedMemberLines.length + 1}. ${label}`);
+        }
+        if (hiddenLidCount > 0) {
+          verifiedMemberLines.push(`\n_🔒 ${hiddenLidCount} xubin oo kale WhatsApp Privacy (LID) ayay ku qarsan yihiin._`);
+        }
 
         // Deliver privately to the requesting Admin's DM so phone numbers aren't dumped publicly into the group!
         const adminDmTarget = message.senderId.includes('@')
           ? message.senderId
           : `${message.senderId.replace(/\D/g, '')}@s.whatsapp.net`;
         const chunkSize = 70;
-        const totalChunks = Math.ceil(lines.length / chunkSize);
+        const totalChunks = Math.max(1, Math.ceil(verifiedMemberLines.length / chunkSize));
         let dmDelivered = false;
         for (let c = 0; c < totalChunks; c++) {
-          const slice = lines.slice(c * chunkSize, (c + 1) * chunkSize);
+          const slice = verifiedMemberLines.slice(c * chunkSize, (c + 1) * chunkSize);
           const header =
             c === 0
               ? `📋 *LIISKA XUBNAHA GROUP-KA — ${resolved.groupName}*\n👥 Wadarta: *${resolved.members.length} xubin*\n\n`
@@ -2199,11 +2232,32 @@ SHURUUCDA DUGSIIYA:
               (m) => !selfKeys.has(m.key) && (!m.altKey || !selfKeys.has(m.altKey))
             );
             const pool = nonSelf.length >= 2 ? nonSelf : resolved.members;
-            groupMembers = pool.map((m) => ({
-              jid: m.jid,
-              phone: m.jid.endsWith('@s.whatsapp.net') ? m.jid.split('@')[0].split(':')[0].replace(/\D/g, '') : '',
-              name: m.name,
-            }));
+            const resolvedPool: PollMemberCandidate[] = [];
+            for (const m of pool) {
+              let effectiveJid = m.jid;
+              // Try transport's live LID -> PN cache if member is still @lid!
+              if (effectiveJid.endsWith('@lid') && typeof (transport as any)?.resolveDeliverableChatId === 'function') {
+                try {
+                  const mapped = await (transport as any).resolveDeliverableChatId(effectiveJid);
+                  if (mapped && String(mapped).endsWith('@s.whatsapp.net')) {
+                    effectiveJid = String(mapped);
+                  }
+                } catch {}
+              }
+              const rawDigits = effectiveJid.endsWith('@s.whatsapp.net')
+                ? effectiveJid.split('@')[0].split(':')[0].replace(/\D/g, '')
+                : '';
+              const verifiedPhone = rawDigits.length >= 9 && rawDigits.length <= 13 ? rawDigits : '';
+              const resolvedName =
+                m.name ||
+                (verifiedPhone ? this.broadcast.getContactName(`${verifiedPhone}@s.whatsapp.net`) : undefined);
+              resolvedPool.push({
+                jid: effectiveJid,
+                phone: verifiedPhone,
+                name: resolvedName,
+              });
+            }
+            groupMembers = resolvedPool;
           }
         }
 
@@ -2230,10 +2284,10 @@ SHURUUCDA DUGSIIYA:
     }
 
     // ─── 1d.2. Smart Night Curfew / Quiet Hours (!curfew) ────────────────────
-    if (/^[!./#]?(?:curfew|hurdo|nasasho)\b/i.test(lowerText)) {
+    if (/^[!./#](?:curfew|hurdo|nasasho)\b/i.test(lowerText) || (isAdminUser && /^(?:curfew|hurdo|nasasho)\b/i.test(lowerText))) {
       if (!isAdminUser && !(await this.whatsappManager.isParticipantGroupAdmin(message.chatId, message.senderId))) {
-        await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admins-ka oo kaliya!');
-        return { handled: true, reason: 'unauthorized curfew attempt' };
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute !curfew in ${message.chatId} — staying 100% silent.`);
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
       const parts = lowerText.replace(/^[!./#]?(?:curfew|hurdo|nasasho)\s*/i, '').trim().split(/\s+/);
       const sub = parts[0];
@@ -2274,10 +2328,10 @@ SHURUUCDA DUGSIIYA:
     }
 
     // ─── 1d.2b. Autonomous Daily Member Auto-Add (!autoadd) ────────────────────
-    if (/^[!./#]?(?:autoadd|kudar|ku-dar)\b/i.test(lowerText)) {
+    if (/^[!./#](?:autoadd|kudar|ku-dar)\b/i.test(lowerText) || (isAdminUser && /^(?:autoadd|kudar|ku-dar)\b/i.test(lowerText))) {
       if (!isAdminUser && !(await this.whatsappManager.isParticipantGroupAdmin(message.chatId, message.senderId))) {
-        await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admins-ka oo kaliya!');
-        return { handled: true, reason: 'unauthorized autoadd attempt' };
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute !autoadd in ${message.chatId} — staying 100% silent.`);
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
 
       const match = text.match(/^[!./#]?(?:autoadd|kudar|ku-dar)(?:\s+(on|off|run|status))?(?:\s+(\d+))?$/i);
@@ -2338,11 +2392,11 @@ SHURUUCDA DUGSIIYA:
     }
 
     // ─── 1d.3. Anti-Delete / Ghost Hunter (!ghost / !deleted) ─────────────────
-    if (/^[!./#]?(?:ghost|deleted|tirtiray|la_tirtiray)\b/i.test(lowerText) && message.isGroup) {
+    if ((/^[!./#](?:ghost|deleted|tirtiray|la_tirtiray)\b/i.test(lowerText) || (isAdminUser && /^(?:ghost|deleted|tirtiray|la_tirtiray)\b/i.test(lowerText))) && message.isGroup) {
       const isSenderAdmin = isAdminUser || (await this.whatsappManager.isParticipantGroupAdmin(message.chatId, message.senderId));
       if (!isSenderAdmin) {
-        await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Ghost Messages waxaa arki kara Admins-ka oo kaliya!');
-        return { handled: true, reason: 'unauthorized ghost view attempt' };
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute !ghost in ${message.chatId} — staying 100% silent.`);
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
       const revokedList = this.whatsappManager.getRevokedMessages(message.chatId);
       if (revokedList.length === 0) {
@@ -2419,11 +2473,11 @@ SHURUUCDA DUGSIIYA:
     }
 
     // ─── 1d.7. Inactive Members Audit (!inactive [days]) ─────────────────────
-    if (/^[!./#]?(?:inactive|maqna|aamus|dadmaqna)\b/i.test(lowerText) && message.isGroup) {
+    if ((/^[!./#](?:inactive|maqna|aamus|dadmaqna)\b/i.test(lowerText) || (isAdminUser && /^(?:inactive|maqna|dadmaqna)\b/i.test(lowerText))) && message.isGroup) {
       const isSenderAdmin = isAdminUser || (await this.whatsappManager.isParticipantGroupAdmin(message.chatId, message.senderId));
       if (!isSenderAdmin) {
-        await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admins-ka oo kaliya!');
-        return { handled: true, reason: 'unauthorized inactive check' };
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute !inactive in ${message.chatId} — staying 100% silent.`);
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
       const daysArg = parseInt(lowerText.replace(/^[!./#]?(?:inactive|maqna|aamus|dadmaqna)\s*/i, '').trim(), 10);
       const days = isNaN(daysArg) || daysArg < 1 ? 30 : daysArg;
@@ -2451,11 +2505,11 @@ SHURUUCDA DUGSIIYA:
     }
 
     // ─── 1d.8. Scheduled Announcement (!schedule / !jadwal) ──────────────────
-    if (/^[!./#]?(?:schedule|jadwal|war|announcement)\b/i.test(lowerText) && message.isGroup) {
+    if ((/^[!./#](?:schedule|jadwal|war|announcement)\b/i.test(lowerText) || (isAdminUser && /^(?:schedule|jadwal|announcement)\b/i.test(lowerText))) && message.isGroup) {
       const isSenderAdmin = isAdminUser || (await this.whatsappManager.isParticipantGroupAdmin(message.chatId, message.senderId));
       if (!isSenderAdmin) {
-        await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admins-ka oo kaliya!');
-        return { handled: true, reason: 'unauthorized schedule attempt' };
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute !schedule in ${message.chatId} — staying 100% silent.`);
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
       const rawSchedArgs = text.replace(/^[!./#]?(?:schedule|jadwal|war|announcement)\s*/i, '').trim();
 
@@ -3818,30 +3872,19 @@ SHURUUCDA DUGSIIYA:
       return { handled: true, reason: 'react executed' };
     }
 
-    // ─── 1k-pre. `!info` / `!errors` are admin-only (explicit prefix required so normal "info" chat is untouched) ──
+    // ─── 1k-pre. `!info` / `!errors` are admin-only — stay 100% SILENT for non-admins (never blow human cover!) ──
     if (/^[!./#](?:info|botinfo|errors?|khalad(?:aad)?|health)\b/i.test(lowerText) && !isAdminUser) {
-      console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute admin command "${text}" in ${message.chatId}`);
-      if (!message.isGroup) {
-        await transport.sendMessage(
-          message.chatId,
-          '⛔ *[CARDOSO AI — AMNI]*: Amarkan waxaa isticmaali kara oo kaliya Mulkiilaha WhatsApp-ka (Admin-ka). Fadlan adigu su\'aalahaaga caadiga ah i weydii! 😊'
-        );
-      }
+      console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute admin command "${text}" in ${message.chatId} — staying 100% silent.`);
       return { handled: true, reason: 'Unauthorized admin command blocked' };
     }
 
-    // ─── 1k. Security Guard: Reject any management/admin command from unauthorized users ──
-    if (
-      /^[!./#]?(?:view|status|post-status|sheeko|status-ai|deletet?status|tirtirstatus|statusdelete|autoview|statusreact|statuscomment|statusmode|statuscooldown|statusinfo|statusviews|statusviewers|daawadeyaasha|daawadayaasha|tagall|dhammaan|kick|ka-saar|promote|dalacsii|demote|hoos-u-dhig|mute|xidh|unmute|fur|grouplink|link|linkmode|link-mode|groupinfo|setname|setbio|setstatus|setpp|setpfp|block|unblock|reject|unreject|inreject|autoreply|delete|tirtir|reply|send|cod|maamul|on|off)\b/i.test(lowerText) &&
-      !isAdminUser
-    ) {
-      console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute admin command "${text}" in ${message.chatId}`);
-      if (!message.isGroup) {
-        await transport.sendMessage(
-          message.chatId,
-          '⛔ *[CARDOSO AI — AMNI]*: Amarkan waxaa isticmaali kara oo kaliya Mulkiilaha WhatsApp-ka (Admin-ka). Fadlan adigu su\'aalahaaga caadiga ah i weydii! 😊'
-        );
-      }
+    // ─── 1k. Stealth Security Guard: Silently ignore ALL admin commands from unauthorized users (NEVER reply "Admin-ka keliya"!) ──
+    const isUnauthorizedPrefixedAdminCmd =
+      /^[!./#](?:view|status|post-status|sheeko|status-ai|deletet?status|tirtirstatus|statusdelete|autoview|statusreact|statuscomment|statusmode|statuscooldown|statusinfo|statusviews|statusviewers|daawadeyaasha|daawadayaasha|tagall|dhammaan|kick|ka-saar|promote|dalacsii|demote|hoos-u-dhig|mute|xidh|unmute|fur|grouplink|link|linkmode|link-mode|groupinfo|setname|setbio|setstatus|setpp|setpfp|block|unblock|reject|unreject|inreject|autoreply|delete|tirtir|reply|send|cod|maamul|on|off|ban|unban|admin|restart|broadcast|fariin|barasho|contacts|liis|jooji|dar|add|kudar|shub|import|load-contacts|bclist|bc|views-group)\b/i.test(lowerText);
+    const isUnauthorizedExplicitAdminSyntax =
+      /^(?:view\s+(?:on|off|status)|(?:ai\s+)?(?:on|off)\s+groups?|groups?\s+(?:on|off)|(?:statusreact|statuscomment|statusmode|statuscooldown|statusinfo|statusviews|autoview|linkmode|link-mode|grouplink|groupinfo|setname|setbio|setstatus|setpp|setpfp|autoreply|maamul|tagall)\b)/i.test(lowerText);
+    if ((isUnauthorizedPrefixedAdminCmd || isUnauthorizedExplicitAdminSyntax) && !isAdminUser) {
+      console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried to execute admin command "${text}" in ${message.chatId} — staying 100% silent.`);
       return { handled: true, reason: 'Unauthorized admin command blocked' };
     }
 
@@ -3897,9 +3940,7 @@ SHURUUCDA DUGSIIYA:
     // 2a-group-stop. Immediate Stop Command for Group Private DM Broadcast (!jooji-group / 1jooji-group)
     if (/^(?:[!./#1])?jooji[-_\s]?group$/i.test(lowerText.trim())) {
       if (!isAdminUser) {
-        if (!message.isGroup) {
-          await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admin-ka oo keliya.');
-        }
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried !jooji-group — staying 100% silent.`);
         return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
       const stopRes = this.whatsappManager.getGroupDmBroadcast().stopActiveBatch();
@@ -3913,9 +3954,7 @@ SHURUUCDA DUGSIIYA:
     // 2a-group-dm. Group Private DM Broadcast Command (!dir-group <Magaca Group-ka> | <Fariinta>)
     if (/^[!./#1]dir[-_]?group(?:\s+([\s\S]*))?$/i.test(text.trim())) {
       if (!isAdminUser) {
-        if (!message.isGroup) {
-          await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admin-ka oo keliya.');
-        }
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried !dir-group — staying 100% silent.`);
         return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
 
@@ -4212,16 +4251,16 @@ SHURUUCDA DUGSIIYA:
       return { handled: true, reason: 'Direct broadcast initiated' };
     }
 
-    // 2j. Guard: never let !fariin / !barasho / !broadcast fall through to Gemini AI (where AI might reply "waa la kaydiyay")
-    if (/^!(?:broadcast|fariin|barasho|contacts|liis|jooji|dar|shub)\b/i.test(lowerText)) {
+    // 2j. Guard: never let !fariin / !barasho / !broadcast fall through to Gemini AI (silent for non-admins!)
+    if (/^[!./#](?:broadcast|fariin|barasho|contacts|liis|jooji|dar|shub)\b/i.test(lowerText)) {
       if (!isAdminUser) {
-        await transport.sendMessage(message.chatId, '⛔ *[CARDOSO AI]*: Amarkan waxaa isticmaali kara Admin-ka oo keliya.');
-      } else {
-        await transport.sendMessage(
-          message.chatId,
-          'ℹ️ *[CARDOSO AI]*: Fadlan qor fariinta ka dib `!fariin`, tusaale:\n`!fariin Salaan dhammaan, waxaan haynaa ogeysiis.`'
-        );
+        console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried "${text}" — staying 100% silent.`);
+        return { handled: true, reason: 'Unauthorized admin command blocked' };
       }
+      await transport.sendMessage(
+        message.chatId,
+        'ℹ️ *[CARDOSO AI]*: Fadlan qor fariinta ka dib `!fariin`, tusaale:\n`!fariin Salaan dhammaan, waxaan haynaa ogeysiis.`'
+      );
       return { handled: true, reason: 'Broadcast command fallback guard' };
     }
 
@@ -4448,6 +4487,18 @@ SHURUUCDA DUGSIIYA:
         );
         return { handled: true, reason: 'Link campaign: unsaved contact prompted for status link' };
       }
+    }
+
+    // Catch-all stealth guard: non-admin prefix commands (!cmd, .cmd, /cmd, #cmd) other than explicitly
+    // public commands (!cardoso, !views, !tirtir, !clear, !join, !salaad, !eedan, !help, !code, !run, !leaderboard, !transcribe)
+    // stay 100% SILENT so regular users NEVER see bot/admin rejection messages!
+    if (
+      !isAdminUser &&
+      /^[!./#][a-zA-Z0-9_-]+/i.test(text) &&
+      !/^[!./#](?:cardoso|views|vcf|tirtir|clear|join|salaad|eedan|athan|help|code|run|koodh|leaderboard|xididka|guulaha|transcribe|rogcodka|podcast|pdf|buug|guide)\b/i.test(text)
+    ) {
+      console.log(`⛔ [Security Block] Unauthorized non-admin prefix command "${text}" from ${message.senderId} — staying 100% silent.`);
+      return { handled: true, reason: 'Unauthorized admin command blocked' };
     }
 
     // AI Master Toggle: If AI is disabled via !off, do not generate AI responses
@@ -4860,12 +4911,8 @@ SHURUUCDA DUGSIIYA:
   ): Promise<{ handled: boolean; reason?: string }> {
     if (!this.viewsHub) return { handled: false };
     if (!isAdminUser) {
-      await transport.sendMessage(
-        message.chatId,
-        '⚠️ Amarka `!views-group` waa mid u gaar ah Admin-ka. Adigu qor `!views` si aad ugu biirto Views Hub!',
-        { replyToMessageId: message.id }
-      );
-      return { handled: true, reason: 'Views group admin-only guard' };
+      console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried !views-group in ${message.chatId} — staying 100% silent.`);
+      return { handled: true, reason: 'Unauthorized admin command blocked' };
     }
 
     const match = message.content.trim().match(/^[!./#]views-group(?:\s+(\S+))?/i);

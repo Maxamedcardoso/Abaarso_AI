@@ -162,9 +162,32 @@ export function isKaftanTopic(topic: string): boolean {
 }
 
 export function isMemberSpotlightTopic(topic: string): boolean {
-  return /(?:^|\b)(?:xubnaha|dadka|members?|kooxda|asxaabta|kaftan[\s-]?(?:group|koox)|xubnaha[\s-]?group|dadka[\s-]?group)(?:\b|$)/i.test(
+  return /(?:^|\b)(?:xubnaha|xubahana|xubnahan|xubno|xubin|dadka|dadkan|members?|kooxda|kooxdan|groupka|group-ka|asxaabta|asxaab|dhalinyarada|kaftan[\s-]?(?:group|koox)|xubnaha[\s-]?group|dadka[\s-]?group)(?:\b|$)/i.test(
     topic || ''
   );
+}
+
+/**
+ * Validates that a candidate phone string is a real E.164 phone number (9-13 digits)
+ * and NOT a 14-15 digit WhatsApp `@lid` internal identifier or malformed/repeated digits.
+ */
+export function isVerifiedRealPhoneNumber(raw?: string): boolean {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 9 || digits.length > 13) return false;
+  if (/^0{3,}/.test(digits)) return false;
+  if (/^(\d)\1{6,}$/.test(digits)) return false;
+  return true;
+}
+
+/**
+ * Validates that a member's display name is an authentic human label (never a raw LID or bare digits).
+ */
+export function isValidMemberDisplayName(name?: string): boolean {
+  const clean = String(name || '').trim();
+  if (clean.length < 2) return false;
+  if (clean.includes('@lid') || clean.includes('@s.whatsapp.net')) return false;
+  if (/^\+?[\d\s\-().]{8,}$/.test(clean)) return false;
+  return true;
 }
 
 export function sha256Hex(text: string): string {
@@ -390,15 +413,37 @@ export async function generateMemberSpotlightQuestions(
 ): Promise<QuizPollQuestion[]> {
   const safeCount = Math.min(Math.max(count || DEFAULT_QUIZ_QUESTION_COUNT, 1), MAX_QUIZ_QUESTION_COUNT);
 
-  // Deduplicate members cleanly by phone/jid
-  const uniqueMembers: PollMemberCandidate[] = [];
+  // STRICT REAL-MEMBER SANITIZER:
+  // Only include authentic group members who have EITHER a real human display name OR a verified
+  // real E.164 phone number (9-13 digits). NEVER include nameless `@lid` 14-15 digit IDs as fake phone numbers!
+  const namedMembers: PollMemberCandidate[] = [];
+  const phoneOnlyMembers: PollMemberCandidate[] = [];
   const seenKeys = new Set<string>();
   for (const m of members) {
-    const key = (m.phone || m.jid || '').trim();
-    if (!key || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    uniqueMembers.push(m);
+    const cleanPhone = !String(m.jid || '').endsWith('@lid') && isVerifiedRealPhoneNumber(m.phone)
+      ? String(m.phone).replace(/\D/g, '')
+      : (isVerifiedRealPhoneNumber(m.phone) && m.phone !== String(m.jid || '').split('@')[0].split(':')[0] ? String(m.phone).replace(/\D/g, '') : '');
+    const cleanName = isValidMemberDisplayName(m.name) ? String(m.name).trim() : '';
+
+    // Skip unresolved nameless @lid or invalid-number entries completely!
+    if (!cleanName && !cleanPhone) continue;
+
+    const dedupeKey = (cleanPhone || cleanName.toLowerCase() || m.jid || '').trim();
+    if (!dedupeKey || seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+
+    const sanitized: PollMemberCandidate = {
+      jid: m.jid,
+      phone: cleanPhone,
+      name: cleanName || undefined,
+    };
+    if (cleanName) {
+      namedMembers.push(sanitized);
+    } else {
+      phoneOnlyMembers.push(sanitized);
+    }
   }
+  const uniqueMembers: PollMemberCandidate[] = [...namedMembers, ...phoneOnlyMembers];
   if (uniqueMembers.length < 2) return [];
 
   let questionTitles: string[] = [];
@@ -438,11 +483,20 @@ export async function generateMemberSpotlightQuestions(
     }
   }
 
-  // WhatsApp allows up to 12 poll options; 4–8 members per poll looks super crisp and readable
+  // WhatsApp allows up to 12 poll options; 4–8 real members per poll looks super crisp and readable
   const optionsPerPoll = Math.min(Math.max(uniqueMembers.length, 2), 8);
 
   return questionTitles.slice(0, safeCount).map((qText, idx) => {
-    const picked = shuffleArray(uniqueMembers).slice(0, optionsPerPoll);
+    // Prefer real named members first, filling remaining slots with verified real-phone members
+    const prioritizedPool = [...shuffleArray(namedMembers), ...shuffleArray(phoneOnlyMembers)];
+    const picked = prioritizedPool.slice(0, optionsPerPoll);
+    // Detect duplicate display names within this poll so we only append a real-phone suffix when needed
+    const nameFreq = new Map<string, number>();
+    for (const m of picked) {
+      const nk = (m.name || '').trim().toLowerCase();
+      if (nk) nameFreq.set(nk, (nameFreq.get(nk) || 0) + 1);
+    }
+
     const labelCounts = new Map<string, number>();
     const options: string[] = [];
     const optionMemberJids: string[] = [];
@@ -451,9 +505,13 @@ export async function generateMemberSpotlightQuestions(
     for (const m of picked) {
       const phoneLabel = m.phone ? `+${m.phone}` : '';
       const cleanName = (m.name || '').trim();
-      let label = cleanName && cleanName !== phoneLabel
-        ? (phoneLabel ? `${cleanName} (${phoneLabel.slice(-6)})` : cleanName)
-        : (phoneLabel || m.jid.split('@')[0]);
+      const hasDuplicateName = Boolean(cleanName && (nameFreq.get(cleanName.toLowerCase()) || 0) > 1);
+      // Clean authentic display: Name (with real last-4 phone ONLY if duplicate name), OR verified real +phone!
+      // NEVER falls back to raw `@lid` digits!
+      let label = cleanName
+        ? (hasDuplicateName && phoneLabel ? `${cleanName} (••${phoneLabel.slice(-4)})` : cleanName)
+        : phoneLabel;
+      if (!label) continue;
       label = label.slice(0, 85);
       // Guarantee unique option strings for SHA-256 matching
       const lowerKey = label.toLowerCase();
