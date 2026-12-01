@@ -45,6 +45,10 @@ export class AIOrchestrator {
     return this.geminiProvider;
   }
 
+  public getGeminiApiKeys(): string[] {
+    return this.geminiProvider.getApiKeys();
+  }
+
   public getFallbackProvider(): LlamaProvider {
     return this.llamaProvider;
   }

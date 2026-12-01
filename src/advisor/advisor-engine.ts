@@ -10,6 +10,7 @@ import { ReminderService, reminderService } from '../services/reminder.service.j
 import { MessageMedia, OutgoingMedia } from '../transports/transport.interface.js';
 import { UserProfiler } from '../services/user-profiler.service.js';
 import { ImageGeneratorService } from '../services/image-generator.service.js';
+import { PhotoEditorService } from '../services/photo-editor.service.js';
 import { VoiceReplyService } from '../services/voice-reply.service.js';
 import { ResponseCacheService } from '../services/response-cache.service.js';
 import { EmotionDetector } from './emotion-detector.js';
@@ -68,6 +69,8 @@ export class StudentAdvisorEngine {
   private ownerDisplayName?: string;
   private isAwayMode?: () => boolean;
   private planGuard?: PlanGuard;
+  /** Bounded per-chat recent photo cache (15-min TTL) so follow-up "sawirkan ii quruxi" works even without quoting */
+  private recentChatImages = new Map<string, { dataBase64: string; mimeType: string; savedAt: number }>();
 
   constructor(memory: IStudentMemory, ai: AIOrchestrator, options?: AdvisorEngineOptions) {
     this.memory = memory;
@@ -91,6 +94,31 @@ export class StudentAdvisorEngine {
     if (ownerDisplayName !== undefined) {
       this.ownerDisplayName = ownerDisplayName;
     }
+  }
+
+  private rememberChatImage(chatId: string, dataBase64: string, mimeType: string = 'image/jpeg'): void {
+    if (!chatId || !dataBase64) return;
+    this.recentChatImages.delete(chatId);
+    this.recentChatImages.set(chatId, {
+      dataBase64,
+      mimeType,
+      savedAt: Date.now(),
+    });
+    if (this.recentChatImages.size > 40) {
+      const oldestKey = this.recentChatImages.keys().next().value;
+      if (oldestKey) this.recentChatImages.delete(oldestKey);
+    }
+  }
+
+  private getRecentChatImage(chatId: string): { dataBase64: string; mimeType: string } | undefined {
+    const entry = this.recentChatImages.get(chatId);
+    if (!entry) return undefined;
+    const TTL_MS = 15 * 60 * 1000; // 15 minutes
+    if (Date.now() - entry.savedAt > TTL_MS) {
+      this.recentChatImages.delete(chatId);
+      return undefined;
+    }
+    return { dataBase64: entry.dataBase64, mimeType: entry.mimeType };
   }
 
   /**
@@ -389,8 +417,110 @@ export class StudentAdvisorEngine {
       };
     }
 
+    // 5.55. Remember any incoming photo in short-lived per-chat cache & handle Photo Editing / Beautification!
+    //       Supports: (a) photo + caption ("sawir i quruxi", "background-ka xeeb ka dhig"),
+    //       (b) reply/quote to an existing photo in DM or Group (when @tagged or @cardoso),
+    //       (c) follow-up edit ("sawirkan ii quruxi" right after sending a photo, or iterative tweaks!).
+    const directImage =
+      media?.type === 'image' && media.dataBase64
+        ? { dataBase64: media.dataBase64, mimeType: media.mimeType || 'image/jpeg' }
+        : undefined;
+    if (directImage) {
+      this.rememberChatImage(chatId, directImage.dataBase64, directImage.mimeType);
+    }
+    const recentImage = !directImage ? this.getRecentChatImage(chatId) : undefined;
+    const isStealthGroup = Boolean(isGroup && input.isDirectGroupTag);
+
+    if (
+      PhotoEditorService.isPhotoEditRequest(content, {
+        hasDirectImage: Boolean(directImage),
+        hasRecentImage: Boolean(recentImage),
+      })
+    ) {
+      const sourceImage = directImage || recentImage;
+      if (!sourceImage) {
+        const askPhotoReply = PhotoEditorService.buildMissingPhotoPrompt(lang, isStealthGroup);
+        await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'user', content, languageDetected: lang, timestamp });
+        await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'model', content: askPhotoReply, languageDetected: lang, timestamp: Date.now() });
+        return {
+          replyText: askPhotoReply,
+          studentId: student.studentId,
+          intent: 'image_edit',
+          language: lang,
+          latencyMs: Date.now() - startTime,
+        };
+      }
+
+      if (this.planGuard) {
+        const imgCheck = this.planGuard.checkFeature('image');
+        if (!imgCheck.allowed) {
+          return {
+            replyText: `⏳ ${imgCheck.reason}`,
+            studentId: student.studentId,
+            intent: 'image_edit',
+            language: lang,
+            latencyMs: Date.now() - startTime,
+          };
+        }
+      }
+
+      const geminiKeys =
+        typeof (this.ai as any).getGeminiApiKeys === 'function'
+          ? (this.ai as any).getGeminiApiKeys()
+          : [];
+
+      const edited = await PhotoEditorService.editPhoto({
+        imageBase64: sourceImage.dataBase64,
+        mimeType: sourceImage.mimeType,
+        instruction: content,
+        language: lang,
+        apiKeys: geminiKeys,
+        isStealthGroup,
+      });
+
+      if (edited) {
+        this.planGuard?.recordUsage('image');
+        // Cache the newly edited image so iterative follow-up edits ("hadda iftiin yar ku dar") build on it!
+        this.rememberChatImage(chatId, edited.buffer.toString('base64'), edited.mimeType);
+        await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'user', content, languageDetected: lang, timestamp });
+        await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'model', content: edited.caption, languageDetected: lang, timestamp: Date.now() });
+
+        return {
+          replyText: edited.caption,
+          studentId: student.studentId,
+          intent: 'image_edit',
+          language: lang,
+          latencyMs: Date.now() - startTime,
+          replyMedia: {
+            type: 'image',
+            dataBuffer: edited.buffer,
+            mimeType: edited.mimeType,
+            caption: edited.caption,
+          },
+        };
+      }
+
+      const failReply =
+        lang === 'en'
+          ? 'Could not process that photo right now — please resend the photo clearly and try again.'
+          : lang === 'ar'
+            ? 'تعذرت معالجة هذه الصورة الآن — أرسلها مرة أخرى من فضلك وحاول مجدداً.'
+            : 'Sawirkaas lama furi karin hadda walaal — fadlan sawirka mar kale ii soo dir si aan kuugu qurxiyo.';
+
+      return {
+        replyText: failReply,
+        studentId: student.studentId,
+        intent: 'image_edit',
+        language: lang,
+        latencyMs: Date.now() - startTime,
+      };
+    }
+
     // 5.6. Handle Image Generation request ("@sawir...", "!sawir...", "ii samee sawir...")
-    if (ImageGeneratorService.isImageRequest(content)) {
+    //      Do NOT hijack a message that directly attaches a photo (e.g. "sawirkan maxaa ku jira?")
+    //      unless the user explicitly triggered text-to-image with @sawir / !sawir / @image / !image.
+    const explicitTextToImageTrigger = /^(?:@?sawir|!sawir|@?image|!image)\b/i.test(content.trim());
+    if ((!directImage || explicitTextToImageTrigger) && ImageGeneratorService.isImageRequest(content)) {
       const prompt = ImageGeneratorService.extractPrompt(content);
 
       // If user typed only "@sawir" without a description, guide them warmly with examples
@@ -568,11 +698,11 @@ export class StudentAdvisorEngine {
     // In stealth human group tag mode (no @cardoso), never dump a bot command menu into a group!
     if (intentResult.intent === 'help' && !(isGroup && input.isDirectGroupTag)) {
       if (lang === 'so') {
-        const helpText = `*🌟 CARDOSO AI — La-Taliyahaaga Caqliga*\nWaxaad i weydiin kartaa wax kasta — xoriyad buuxda!\n• Su'aalo, talo, sharaxaad mawduuc kasta ah.\n• Sayniska, xisaabta, taariikhda, diinta, teknoolajiyada, caafimaadka, xiriirka, iwm.\n• 🎙️ Codadka, 🖼️ Sawirrada, iyo 📄 Dukumentiyada — waan akhriyaa!\n• 🌐 Baadhi tooska ah wararka, cayaaraha, sarifka lacagta, iwm.\n• ⏰ Xasuusin-dejin (dheh "i xasuusi 30 daqiiqo gudahood").\n• Af-Soomaali, Ingiriis, Carabi — waxaan kuu qabsadaa.\n\n*Awaamiirta:*\n• \`!tirtir\` ama \`!clear\` — Si aad u tirtirto dhammaan xogtaada wada-hadalka.`;
+        const helpText = `*🌟 CARDOSO AI — La-Taliyahaaga Caqliga*\nWaxaad i weydiin kartaa wax kasta — xoriyad buuxda!\n• Su'aalo, talo, sharaxaad mawduuc kasta ah.\n• Sayniska, xisaabta, taariikhda, diinta, teknoolajiyada, caafimaadka, xiriirka, iwm.\n• 🎙️ Codadka, 🖼️ Sawirrada (eegista & qurxinta/edit-ka sawirrada), iyo 📄 Dukumentiyada — waan akhriyaa oo waxaan kuu qurxiyaa sawirrada!\n• 🌐 Baadhi tooska ah wararka, cayaaraha, sarifka lacagta, iwm.\n• ⏰ Xasuusin-dejin (dheh "i xasuusi 30 daqiiqo gudahood").\n• Af-Soomaali, Ingiriis, Carabi — waxaan kuu qabsadaa.\n\n*Awaamiirta:*\n• \`!tirtir\` ama \`!clear\` — Si aad u tirtirto dhammaan xogtaada wada-hadalka.`;
         return { replyText: helpText, studentId: student.studentId, intent: 'help', language: lang, latencyMs: Date.now() - startTime };
       }
       if (lang === 'en') {
-        const helpText = `*🌟 CARDOSO AI — Your Intelligent Assistant*\nI can help you with anything — ask me freely!\n• Questions, advice, explanations on any topic.\n• Science, math, history, religion, technology, health, relationships, and more.\n• 🎙️ Voice notes, 🖼️ images, and 📄 documents — I can read them!\n• 🌐 Live web search for news, sports scores, exchange rates and more.\n• ⏰ Set reminders (say "remind me in 30 minutes to study").\n• Somali, English, Arabic, French — I adapt to you.\n\n*Commands:*\n• \`!tirtir\` or \`!clear\` — Delete your conversation history.`;
+        const helpText = `*🌟 CARDOSO AI — Your Intelligent Assistant*\nI can help you with anything — ask me freely!\n• Questions, advice, explanations on any topic.\n• Science, math, history, religion, technology, health, relationships, and more.\n• 🎙️ Voice notes, 🖼️ images (viewing & photo editing/beautifying), and 📄 documents — I can read & edit them!\n• 🌐 Live web search for news, sports scores, exchange rates and more.\n• ⏰ Set reminders (say "remind me in 30 minutes to study").\n• Somali, English, Arabic, French — I adapt to you.\n\n*Commands:*\n• \`!tirtir\` or \`!clear\` — Delete your conversation history.`;
         return { replyText: helpText, studentId: student.studentId, intent: 'help', language: lang, latencyMs: Date.now() - startTime };
       }
       if (lang === 'ar') {

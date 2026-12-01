@@ -2414,9 +2414,17 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       return;
     }
 
-    // Detect bot triggers: '@cardoso', '!cardoso', short voice trigger '@cod'/'!cod', image trigger '@sawir'/'!sawir', or broadcast commands
+    // Detect bot triggers: '@cardoso', '!cardoso', short voice trigger '@cod'/'!cod', image trigger '@sawir'/'!sawir', photo-edit trigger '@edit'/'!edit'/'!quruxi', or broadcast commands
     const hasVoiceCommand = lowerText.includes('@cod') || lowerText.startsWith('!cod') || /\b@cod\b/i.test(lowerText);
     const hasImageCommand = lowerText.includes('@sawir') || lowerText.startsWith('!sawir') || lowerText.includes('@image') || lowerText.startsWith('!image') || /\b@sawir\b/i.test(lowerText);
+    const hasEditCommand =
+      lowerText.includes('@edit') ||
+      lowerText.startsWith('!edit') ||
+      lowerText.includes('@quruxi') ||
+      lowerText.startsWith('!quruxi') ||
+      lowerText.includes('@hagaaji') ||
+      lowerText.startsWith('!hagaaji') ||
+      /\b@(?:edit|quruxi|hagaaji)\b/i.test(lowerText);
     const hasBroadcastCommand =
       lowerText.startsWith('!fariin') ||
       lowerText.startsWith('!barasho') ||
@@ -2460,6 +2468,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       isPrefixCommand ||
       hasVoiceCommand ||
       hasImageCommand ||
+      hasEditCommand ||
       hasBroadcastCommand ||
       isContactsDoc;
 

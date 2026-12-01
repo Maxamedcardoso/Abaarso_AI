@@ -645,18 +645,22 @@ SHURUUCDA DUGSIIYA:
   private isBatchableConversationMessage(message: IncomingMessage, hasActiveBurst: boolean = false): boolean {
     if (message.isFromMe) return false;
     if (message.isSticker) return false;
-    if ((message as any).media) return false;
+    const msgMedia = (message as any).media;
+    const text = (message.content || '').trim();
+    // Allow a captionless non-View-Once image to pause briefly in the human burst window so if the
+    // user sends a photo and immediately types "sawirkan ii quruxi" 1-3s later, both combine cleanly into 1 reply!
+    const isCaptionlessImage = Boolean(msgMedia && msgMedia.type === 'image' && !msgMedia.isViewOnce && !text);
+    if (msgMedia && !isCaptionlessImage) return false;
     if (message.isStoryReply) return false;
     // In groups: allow follow-up lines from the SAME sender who JUST tagged the bot (active burst)
     // even if they didn't re-tag the bot on line #2!
     if (message.isGroup && !message.isMentioned && !hasActiveBurst) return false;
-    const text = (message.content || '').trim();
-    if (!text || text.length > 500) return false;
+    if (!isCaptionlessImage && (!text || text.length > 500)) return false;
     if (text.startsWith('🏷️ [WhatsApp Sticker')) return false;
-    // Never batch explicit slash/bang commands or direct media-generation triggers (@cod / @sawir / @image)
-    if (/^[!./#]/.test(text)) return false;
-    if (/^@(?:cod|sawir|image)\b/i.test(text)) return false;
-    if (/^(?:views|vcf|status\s*views)$/i.test(text)) return false;
+    // Never batch explicit slash/bang commands or direct media-generation triggers (@cod / @sawir / @image / @edit)
+    if (text && /^[!./#]/.test(text)) return false;
+    if (text && /^@(?:cod|sawir|image|edit|quruxi|hagaaji)\b/i.test(text)) return false;
+    if (text && /^(?:views|vcf|status\s*views)$/i.test(text)) return false;
     // Never buffer messages coming from another bot
     const peerCheck = checkBotPeerIncoming({
       tenantId: this.tenantId,
@@ -788,11 +792,13 @@ SHURUUCDA DUGSIIYA:
       new Set(msgs.flatMap((m) => (Array.isArray(m.mentionedJids) ? m.mentionedJids : [])))
     );
     const firstWithQuote = msgs.find((m) => Boolean(m.quotedMessageId || m.quotedText));
+    const latestWithMedia = [...msgs].reverse().find((m) => Boolean((m as any).media));
     const mergedMessage: IncomingMessage =
       msgs.length === 1
         ? latest
         : {
             ...latest,
+            media: (latest as any).media || (latestWithMedia as any)?.media,
             isMentioned: msgs.some((m) => Boolean(m.isMentioned)),
             isDirectPersonalTag: msgs.some((m) => Boolean(m.isDirectPersonalTag)),
             isMassMention: msgs.every((m) => Boolean(m.isMassMention)),
@@ -4374,8 +4380,23 @@ SHURUUCDA DUGSIIYA:
     const hasCardosoText = lowerText.includes('@cardoso');
     const hasVoiceCommand = !hasCardosoText && (lowerText.includes('@cod') || lowerText.startsWith('!cod') || /\b@cod\b/i.test(lowerText));
     const hasImageCommand = lowerText.includes('@sawir') || lowerText.startsWith('!sawir') || lowerText.includes('@image') || lowerText.startsWith('!image') || /\b@sawir\b/i.test(lowerText);
-    const hasPrefix = lowerText.startsWith('!cardoso') || lowerText.startsWith('!cod') || lowerText.startsWith('!sawir') || lowerText.startsWith(this.config.messaging.prefix.toLowerCase());
-    const hasMention = message.isMentioned || routerDirectTag.isMentioned || hasCardosoText || hasVoiceCommand || hasImageCommand;
+    const hasEditCommand =
+      lowerText.includes('@edit') ||
+      lowerText.startsWith('!edit') ||
+      lowerText.includes('@quruxi') ||
+      lowerText.startsWith('!quruxi') ||
+      lowerText.includes('@hagaaji') ||
+      lowerText.startsWith('!hagaaji') ||
+      /\b@(?:edit|quruxi|hagaaji)\b/i.test(lowerText);
+    const hasPrefix =
+      lowerText.startsWith('!cardoso') ||
+      lowerText.startsWith('!cod') ||
+      lowerText.startsWith('!sawir') ||
+      lowerText.startsWith('!edit') ||
+      lowerText.startsWith('!quruxi') ||
+      lowerText.startsWith('!hagaaji') ||
+      lowerText.startsWith(this.config.messaging.prefix.toLowerCase());
+    const hasMention = message.isMentioned || routerDirectTag.isMentioned || hasCardosoText || hasVoiceCommand || hasImageCommand || hasEditCommand;
     const isMediaWithNoText = !text && !!(message as any).media;
 
     // Stealth Human Group Tag Mode: user was tagged/mentioned as a normal person (NOT via @cardoso / !commands)
@@ -4384,6 +4405,7 @@ SHURUUCDA DUGSIIYA:
       !hasCardosoText &&
       !hasVoiceCommand &&
       !hasImageCommand &&
+      !hasEditCommand &&
       !hasPrefix &&
       (message.isDirectPersonalTag || routerDirectTag.isMentioned || message.isMentioned)
     );
@@ -4398,13 +4420,21 @@ SHURUUCDA DUGSIIYA:
 
     // Clean prefix and mention from query
     let queryText = text;
-    for (const p of ['!cardoso', '@cardoso', '!cod', '@cod', '!sawir', '@sawir', '!image', '@image', this.config.messaging.prefix]) {
+    for (const p of ['!cardoso', '@cardoso', '!cod', '@cod', '!sawir', '@sawir', '!image', '@image', '!edit', '@edit', '!quruxi', '@quruxi', '!hagaaji', '@hagaaji', this.config.messaging.prefix]) {
       if (queryText.toLowerCase().startsWith(p.toLowerCase())) {
         queryText = queryText.slice(p.length).trim();
       }
     }
-    // Also strip inline mentions like "@cardoso", "@cod", "@sawir"
-    queryText = queryText.replace(/@cardoso\b/gi, '').replace(/@cod\b/gi, '').replace(/@sawir\b/gi, '').replace(/@image\b/gi, '').trim();
+    // Also strip inline mentions like "@cardoso", "@cod", "@sawir", "@edit"
+    queryText = queryText
+      .replace(/@cardoso\b/gi, '')
+      .replace(/@cod\b/gi, '')
+      .replace(/@sawir\b/gi, '')
+      .replace(/@image\b/gi, '')
+      .replace(/@edit\b/gi, '')
+      .replace(/@quruxi\b/gi, '')
+      .replace(/@hagaaji\b/gi, '')
+      .trim();
 
     // Strip raw self-tag tokens (@25263..., @063..., @<botLid>) in group chats so AI sees clean human text
     if (message.isGroup) {
@@ -4428,8 +4458,11 @@ SHURUUCDA DUGSIIYA:
       }
     }
 
-    // If user initiated with @sawir or !sawir, preserve image command context
-    if (hasImageCommand) {
+    // If user initiated with @edit / !edit / @quruxi / !quruxi / @hagaaji / !hagaaji, preserve photo-edit context
+    if (hasEditCommand) {
+      queryText = queryText ? `sawirkan ii quruxi: ${queryText}` : 'sawirkan ii quruxi';
+    } else if (hasImageCommand) {
+      // If user initiated with @sawir or !sawir, preserve image command context
       if (!queryText) {
         queryText = '@sawir';
       } else {
@@ -4495,7 +4528,7 @@ SHURUUCDA DUGSIIYA:
     if (
       !isAdminUser &&
       /^[!./#][a-zA-Z0-9_-]+/i.test(text) &&
-      !/^[!./#](?:cardoso|views|vcf|tirtir|clear|join|salaad|eedan|athan|help|code|run|koodh|leaderboard|xididka|guulaha|transcribe|rogcodka|podcast|pdf|buug|guide)\b/i.test(text)
+      !/^[!./#](?:cardoso|views|vcf|tirtir|clear|join|salaad|eedan|athan|help|code|run|koodh|leaderboard|xididka|guulaha|transcribe|rogcodka|podcast|pdf|buug|guide|edit|quruxi|qurux|hagaaji|sawir|image)\b/i.test(text)
     ) {
       console.log(`⛔ [Security Block] Unauthorized non-admin prefix command "${text}" from ${message.senderId} — staying 100% silent.`);
       return { handled: true, reason: 'Unauthorized admin command blocked' };
@@ -4590,7 +4623,10 @@ SHURUUCDA DUGSIIYA:
         });
         if (sent === false) {
           console.warn('[Router] Image upload failed, notifying user with fallback');
-          delivered = await transport.sendMessage(message.chatId, `⚠️ ${advisorResult.replyText}\n\n*(Cilad yar oo xidhiidhka ah ayaa ku timid soo diridda sawirka, fadlan mar kale tijaabi)*`, {
+          const uploadFailText = isStealthGroupTag
+            ? 'Sawirku diriddiisa cilad yar baa ku timid walaal, bal mar kale ii soo dir.'
+            : `⚠️ ${advisorResult.replyText}\n\n*(Cilad yar oo xidhiidhka ah ayaa ku timid soo diridda sawirka, fadlan mar kale tijaabi)*`;
+          delivered = await transport.sendMessage(message.chatId, uploadFailText, {
             replyToMessageId: message.id,
           });
         }

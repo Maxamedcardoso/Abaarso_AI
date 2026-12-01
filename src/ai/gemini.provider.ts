@@ -49,6 +49,10 @@ export class GeminiProvider implements IAIProvider {
     return this.clients.length > 0;
   }
 
+  public getApiKeys(): string[] {
+    return [...this.apiKeys];
+  }
+
   public get currentClient(): GoogleGenerativeAI | null {
     return this.clients[this.currentKeyIndex] || null;
   }
