@@ -23,6 +23,7 @@ import zlib from 'zlib';
 import { IMessagingTransport, IncomingMessage, OutgoingMessageOptions, OutgoingMedia } from './transport.interface.js';
 import { MediaProcessorService } from '../services/media-processor.service.js';
 import { PhotoEditorService } from '../services/photo-editor.service.js';
+import { SignalRetryHandler, resolveGroupMeLid } from '../services/signal-retry-handler.js';
 import {
   VoiceReplyService,
   generateSpeechWaveform,
@@ -194,6 +195,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   /** Tracks per-(msgId:participant) retry counts so retry #2+ proactively purges corrupted Signal sessions before assertSessions. */
   private outboundRetryAttempts: Map<string, { count: number; lastAt: number }> = new Map();
   private outboundRetryPersistTimer: NodeJS.Timeout | null = null;
+  private lastSessionCloudSyncAt: number = 0;
+  private preKeyHealthInterval: NodeJS.Timeout | null = null;
+  private signalRetryHandler: SignalRetryHandler;
 
   constructor(authDirOrOptions: string | BaileysTransportOptions = './baileys_auth_info') {
     if (typeof authDirOrOptions === 'string') {
@@ -221,6 +225,21 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       whatsappManager: this.whatsappManager,
       statusReactor: this.statusReactor,
       broadcast: this.broadcast,
+    });
+    this.signalRetryHandler = new SignalRetryHandler({
+      tenantId: this.tenantId,
+      authDir: this.authDir,
+      getCachedMessage: (key) => this.lookupCachedOutboundMessage(key),
+      getCachedGroupMetadata: (jid) => this.getCachedGroupMetadata(jid),
+      getAlternateJid: (jid) => this.getFallbackAlternateChatId(jid),
+      checkAndIncrementRetryCounter: (msgId, participant, maxRetries = 5) => {
+        const cacheKey = `${msgId}:${participant}`;
+        const prev = this.msgRetryCounterCache.get<number>(cacheKey) || 0;
+        const next = prev + 1;
+        this.msgRetryCounterCache.set(cacheKey, next);
+        return { allowed: prev < maxRetries, count: next };
+      },
+      onTrace: (stage, chatId, detail, msgId) => this.recordDmTrace(stage, chatId, detail, msgId),
     });
     this.loadOutboundRetryCacheFromDisk();
   }
@@ -795,6 +814,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       clearInterval(this.bufferWatchdogInterval);
       this.bufferWatchdogInterval = null;
     }
+    if (this.preKeyHealthInterval) {
+      clearInterval(this.preKeyHealthInterval);
+      this.preKeyHealthInterval = null;
+    }
     this.connected = false;
     botPeerRegistry.unregisterOwnIdentity(this.tenantId);
     this.currentQR = null;
@@ -1109,9 +1132,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         const bundle = JSON.parse(jsonStr);
         for (const [filename, content] of Object.entries(bundle)) {
           if (
-            filename.startsWith('sender-key-') ||
-            filename.startsWith('sender-key-memory-') ||
-            filename.startsWith('session-')
+            filename.startsWith('sender-key-status@broadcast') ||
+            filename.startsWith('sender-key-memory-status@broadcast')
           ) {
             continue;
           }
@@ -1475,6 +1497,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           clearInterval(this.bufferWatchdogInterval);
           this.bufferWatchdogInterval = null;
         }
+        if (this.preKeyHealthInterval) {
+          clearInterval(this.preKeyHealthInterval);
+          this.preKeyHealthInterval = null;
+        }
         this.consecutiveBufferTicks = 0;
         this.whatsappManager.setSocket(null);
         if (this.manualStopped || this.suppressCloseReconnect) {
@@ -1655,6 +1681,18 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
         // Flush any events buffered during initial connect/offline sync
         this.statusEngine.scheduleOfflineBufferFlush(this.socket);
+
+        // Keep WhatsApp server prekeys topped up on connect and every 6h so recipients NEVER fail X3DH session negotiation!
+        (this.socket as any)?.uploadPreKeysToServerIfRequired?.().catch(() => {});
+        if (this.preKeyHealthInterval) clearInterval(this.preKeyHealthInterval);
+        this.preKeyHealthInterval = setInterval(() => {
+          if (this.connected && this.socket) {
+            (this.socket as any)?.uploadPreKeysToServerIfRequired?.().catch(() => {});
+          }
+        }, 6 * 60 * 60 * 1000);
+        if (typeof this.preKeyHealthInterval.unref === 'function') {
+          this.preKeyHealthInterval.unref();
+        }
 
         // Stuck-buffer watchdog: Baileys 6.7.x ev.createBufferedFunction activates ev.buffer() without auto-flush.
         // If ev.isBuffering() ever stays stuck true for 2 consecutive 2.5s ticks (~5s), force-flush immediately so
@@ -3025,6 +3063,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       clearInterval(this.bufferWatchdogInterval);
       this.bufferWatchdogInterval = null;
     }
+    if (this.preKeyHealthInterval) {
+      clearInterval(this.preKeyHealthInterval);
+      this.preKeyHealthInterval = null;
+    }
     if (this.socket) {
       this.socket.end(undefined);
       this.socket = null;
@@ -3746,6 +3788,58 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.trimBoundedMap(this.outboundRetryMessages, 400);
     this.resolveInFlightOutboundMessage(id, message);
     this.schedulePersistOutboundRetryCache();
+    this.scheduleSessionCloudSync();
+  }
+
+  /**
+   * Throttled (every 20s max) notification to CloudStateSync so newly established pairwise
+   * Signal `session-*.json` files and `outbound-retry-cache.json` persist safely across Render restarts.
+   */
+  private scheduleSessionCloudSync(): void {
+    if (!this.onCredsSaved) return;
+    const now = Date.now();
+    if (now - this.lastSessionCloudSyncAt < 20_000) return;
+    this.lastSessionCloudSyncAt = now;
+    try {
+      this.onCredsSaved();
+    } catch {}
+  }
+
+  /**
+   * Pure cache lookup (including in-flight send wait up to 8s) used by `SignalRetryHandler`.
+   */
+  private async lookupCachedOutboundMessage(key: {
+    id?: string | null;
+    remoteJid?: string | null;
+    participant?: string | null;
+  }): Promise<proto.IMessage | undefined> {
+    const msgId = key?.id ? String(key.id) : '';
+    if (!msgId) return undefined;
+    if (key.remoteJid === 'status@broadcast') {
+      return this.sentStatusMessages.get(msgId)?.message;
+    }
+
+    let found: proto.IMessage | undefined =
+      this.outboundRetryMessages.get(msgId)?.message ||
+      this.rawMessages.get(msgId)?.message;
+
+    if (!found && this.inFlightOutboundMessages.has(msgId)) {
+      const inflight = this.inFlightOutboundMessages.get(msgId);
+      if (inflight) {
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          found = await Promise.race([
+            inflight.promise,
+            new Promise<undefined>((resolve) => {
+              timer = setTimeout(() => resolve(undefined), 8000);
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+    }
+    return found;
   }
 
   public async getCachedGroupMetadata(jid: string): Promise<any | undefined> {
@@ -3858,7 +3952,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           found = await Promise.race([
             inflight.promise,
             new Promise<undefined>((resolve) => {
-              timer = setTimeout(() => resolve(undefined), 3000);
+              timer = setTimeout(() => resolve(undefined), 8000);
             }),
           ]);
         } finally {
@@ -3959,6 +4053,41 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
    */
   public installSignalAndSendGuards(socket: any): void {
     if (!socket) return;
+
+    // 0. Install spec-compliant `<receipt type="retry">` handler (fixes Baileys 6.7.x's broken `fromMe`
+    //    drop, ignored inline `<keys>` prekey bundles, missing `count` on `<enc>`, and LID group retries!)
+    this.signalRetryHandler.installOnSocket(socket);
+
+    // 0b. Fix Baileys 6.7.x `messages-send.js:358` LID-group SenderKey bug:
+    //     When sending to a modern `addressingMode === 'lid'` group, Baileys passes our PN `meId` instead
+    //     of our LID `meLid` into `encryptGroupMessage`, causing every group member to see
+    //     "Waiting for this message. This may take a while."! Switching `meId` -> `resolveGroupMeLid(meId, meLid)`
+    //     aligns SenderKeyName with WhatsApp's `addressing_mode="lid"` delivery!
+    if (
+      socket.signalRepository?.encryptGroupMessage &&
+      !(socket.signalRepository.encryptGroupMessage as any).__cardosoLidFixed
+    ) {
+      const sigRepo = socket.signalRepository;
+      const origEncryptGroup = sigRepo.encryptGroupMessage.bind(sigRepo);
+      const wrappedEncryptGroup = async (args: { group: string; meId: string; data: Uint8Array }) => {
+        if (args?.group && args.group.endsWith('@g.us')) {
+          const cachedMeta =
+            this.groupMetadataCache.get(args.group)?.metadata ||
+            (await this.getCachedGroupMetadata(args.group));
+          const isLidGroup = cachedMeta?.addressingMode === 'lid';
+          const meLid = String(socket?.authState?.creds?.me?.lid || (socket?.user as any)?.lid || '').trim();
+          if (isLidGroup && meLid) {
+            const effectiveMeId = resolveGroupMeLid(args.meId, meLid);
+            if (effectiveMeId !== args.meId) {
+              return origEncryptGroup({ ...args, meId: effectiveMeId });
+            }
+          }
+        }
+        return origEncryptGroup(args);
+      };
+      (wrappedEncryptGroup as any).__cardosoLidFixed = true;
+      sigRepo.encryptGroupMessage = wrappedEncryptGroup;
+    }
 
     // Universally wrap `socket.sendMessage` so 100% of outbound messages from EVERY service
     // (transport, whatsappManager, statusReactor, pollQuiz, sendContactCard, welcomes, broadcasts)

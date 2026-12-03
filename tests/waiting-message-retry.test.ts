@@ -1,11 +1,13 @@
+import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
-import { proto } from '@whiskeysockets/baileys';
+import { encodeBigEndian, proto } from '@whiskeysockets/baileys';
 import { WhatsAppBaileysTransport } from '../src/transports/whatsapp-baileys.js';
 import { WhatsAppManagerService } from '../src/services/whatsapp-manager.service.js';
 import { CloudSnapshotRow, CloudStateSync, ICloudSnapshotStore } from '../src/tenants/cloud-state-sync.js';
+import { resolveGroupMeLid } from '../src/services/signal-retry-handler.js';
 
 let passed = 0;
 let failed = 0;
@@ -222,7 +224,7 @@ async function runWaitingMessageRetryTests(): Promise<void> {
       'New transport instance after server restart recovers outbound messages from outbound-retry-cache.json'
     );
 
-    // ─── Test 5: CloudStateSync NEVER backs up or restores stale session-* / sender-key-* ratchets! ───
+    // ─── Test 5: CloudStateSync preserves working Signal sessions & group keys across Render restarts while excluding status@broadcast & .tmp! ───
     const cloudDir = path.join(tmpRoot, 'cloud_root');
     const ownerAuth = path.join(cloudDir, 'owner_auth');
     fs.mkdirSync(ownerAuth, { recursive: true });
@@ -230,10 +232,13 @@ async function runWaitingMessageRetryTests(): Promise<void> {
     fs.writeFileSync(path.join(ownerAuth, 'pre-key-42.json'), JSON.stringify({ private: 'abc', public: 'def' }));
     fs.writeFileSync(path.join(ownerAuth, 'app-state-sync-key-1.json'), JSON.stringify({ keyData: 'xyz' }));
     fs.writeFileSync(path.join(ownerAuth, 'outbound-retry-cache.json'), fs.readFileSync(cacheFilePath, 'utf8'));
-    // Ephemeral ratchets that MUST NOT be snapshotted (otherwise rewinding them causes "Waiting for this message")
-    fs.writeFileSync(path.join(ownerAuth, 'session-252634999888.0.json'), '{"staleRatchet":1}');
-    fs.writeFileSync(path.join(ownerAuth, 'sender-key-120363000111222@g.us--252634111222--1.json'), '{"staleGroupKey":1}');
-    fs.writeFileSync(path.join(ownerAuth, 'sender-key-memory-120363000111222@g.us.json'), '{"staleMem":1}');
+    // Active Signal sessions & group keys that MUST survive Render deploys (preventing mass cold-boot Waiting-for-message!)
+    fs.writeFileSync(path.join(ownerAuth, 'session-252634999888.0.json'), '{"activeRatchet":1}');
+    fs.writeFileSync(path.join(ownerAuth, 'sender-key-120363000111222@g.us--252634111222--1.json'), '{"activeGroupKey":1}');
+    // Ephemeral status@broadcast & .tmp files that MUST stay excluded
+    fs.writeFileSync(path.join(ownerAuth, 'sender-key-status@broadcast--252634111222--1.json'), '{"statusKey":1}');
+    fs.writeFileSync(path.join(ownerAuth, 'sender-key-memory-status@broadcast.json'), '{"statusMem":1}');
+    fs.writeFileSync(path.join(ownerAuth, 'creds.json.tmp'), '{"temp":1}');
 
     const store = new MemorySnapshotStore();
     const syncUpload = new CloudStateSync({
@@ -255,27 +260,17 @@ async function runWaitingMessageRetryTests(): Promise<void> {
       Boolean(uploadedBundle['creds.json']) &&
         Boolean(uploadedBundle['pre-key-42.json']) &&
         Boolean(uploadedBundle['app-state-sync-key-1.json']) &&
-        Boolean(uploadedBundle['outbound-retry-cache.json']),
-      'CloudStateSync preserves durable creds, pre-keys, app-state keys & outbound-retry-cache.json'
+        Boolean(uploadedBundle['outbound-retry-cache.json']) &&
+        Boolean(uploadedBundle['session-252634999888.0.json']) &&
+        Boolean(uploadedBundle['sender-key-120363000111222@g.us--252634111222--1.json']),
+      'CloudStateSync preserves durable creds, pre-keys, outbound-retry-cache & working Signal sessions/group keys across deploys'
     );
     assert(
-      !uploadedBundle['session-252634999888.0.json'] &&
-        !uploadedBundle['sender-key-120363000111222@g.us--252634111222--1.json'] &&
-        !uploadedBundle['sender-key-memory-120363000111222@g.us.json'],
-      'CloudStateSync excludes ephemeral session-*, sender-key-* & sender-key-memory-* files from snapshot'
+      !uploadedBundle['sender-key-status@broadcast--252634111222--1.json'] &&
+        !uploadedBundle['sender-key-memory-status@broadcast.json'] &&
+        !uploadedBundle['creds.json.tmp'],
+      'CloudStateSync excludes transient .tmp and status@broadcast sender-key files from snapshot'
     );
-
-    // Also simulate a LEGACY cloud snapshot that STILL contains old session-* & sender-key-* files!
-    const legacyBundle = {
-      ...uploadedBundle,
-      'session-252634999888.0.json': '{"legacyStaleSession":true}',
-      'sender-key-120363000111222@g.us--252634111222--1.json': '{"legacyStaleSenderKey":true}',
-    };
-    store.rows.set('tenant:owner:auth', {
-      scopeKey: 'tenant:owner:auth',
-      payloadGz: zlib.gzipSync(Buffer.from(JSON.stringify(legacyBundle), 'utf8')),
-      updatedAt: Date.now(),
-    });
 
     // Wipe container disk & restore
     fs.rmSync(ownerAuth, { recursive: true, force: true });
@@ -293,14 +288,237 @@ async function runWaitingMessageRetryTests(): Promise<void> {
     assert(
       fs.existsSync(path.join(ownerAuth, 'creds.json')) &&
         fs.existsSync(path.join(ownerAuth, 'pre-key-42.json')) &&
-        fs.existsSync(path.join(ownerAuth, 'outbound-retry-cache.json')),
-      'CloudStateSync restore brings back durable creds, pre-keys & outbound retry cache'
+        fs.existsSync(path.join(ownerAuth, 'outbound-retry-cache.json')) &&
+        fs.existsSync(path.join(ownerAuth, 'session-252634999888.0.json')) &&
+        fs.existsSync(path.join(ownerAuth, 'sender-key-120363000111222@g.us--252634111222--1.json')),
+      'CloudStateSync restore brings back durable creds, pre-keys, outbound retry cache AND working Signal sessions cleanly'
     );
     assert(
-      !fs.existsSync(path.join(ownerAuth, 'session-252634999888.0.json')) &&
-        !fs.existsSync(path.join(ownerAuth, 'sender-key-120363000111222@g.us--252634111222--1.json')),
-      'CloudStateSync restore filters out legacy stale session-* & sender-key-* files so cold boots always negotiate fresh X3DH pkmsg'
+      !fs.existsSync(path.join(ownerAuth, 'sender-key-status@broadcast--252634111222--1.json')) &&
+        !fs.existsSync(path.join(ownerAuth, 'sender-key-memory-status@broadcast.json')),
+      'CloudStateSync restore keeps status@broadcast sender keys fresh at iteration 0'
     );
+
+    // ─── Test 6: Spec-compliant SignalRetryHandler fixes Baileys 6.7.x broken `fromMe` drop, injects inline `<keys>`, sets `count="2"` on `<enc>` & `<device-identity>`! ───
+    const wsMock = new EventEmitter();
+    let legacyBaileysReceiptCalls = 0;
+    wsMock.on('CB:receipt', () => {
+      legacyBaileysReceiptCalls++;
+    });
+
+    const specSentNodes: any[] = [];
+    const specInjectedBundles: Array<{ jid: string; session: any }> = [];
+    const specClearedSessions: string[] = [];
+    const specGroupEncryptMeIds: string[] = [];
+
+    const specSock: any = {
+      ws: wsMock,
+      user: { id: '252634111222:42@s.whatsapp.net', lid: '999888777666@lid' },
+      authState: {
+        creds: {
+          me: { id: '252634111222:42@s.whatsapp.net', lid: '999888777666@lid' },
+          account: {
+            details: Buffer.from([1, 2, 3, 4]),
+            accountSignatureKey: Buffer.alloc(32, 7),
+            accountSignature: Buffer.alloc(64, 8),
+            deviceSignature: Buffer.alloc(64, 9),
+          },
+        },
+        keys: {
+          set: async (data: any) => {
+            if (data?.session) {
+              for (const [k, v] of Object.entries(data.session)) {
+                if (v === null) specClearedSessions.push(k);
+              }
+            }
+          },
+          transaction: async (fn: () => Promise<void>) => fn(),
+        },
+      },
+      signalRepository: {
+        jidToSignalProtocolAddress: (jid: string) => {
+          const user = jid.split('@')[0].split(':')[0];
+          const dev = jid.includes(':') ? jid.split(':')[1].split('@')[0] : '0';
+          return `${user}.${dev}`;
+        },
+        injectE2ESession: async (args: { jid: string; session: any }) => {
+          specInjectedBundles.push(args);
+        },
+        encryptMessage: async ({ jid }: { jid: string; data: Buffer }) => ({
+          type: 'pkmsg',
+          ciphertext: Buffer.from(`enc-for-${jid}`),
+        }),
+        encryptGroupMessage: async ({ group, meId }: { group: string; meId: string; data: Uint8Array }) => {
+          specGroupEncryptMeIds.push(`${group}::${meId}`);
+          return {
+            ciphertext: Buffer.from('group-skmsg-bytes'),
+            senderKeyDistributionMessage: Buffer.from('group-skdm-bytes'),
+          };
+        },
+      },
+      groupMetadata: async (jid: string) => ({
+        id: jid,
+        addressingMode: jid.includes('lidgrp') ? 'lid' : 'pn',
+        participants: [{ id: '184930294829102@lid' }],
+      }),
+      assertSessions: async () => true,
+      sendNode: async (node: any) => {
+        specSentNodes.push(node);
+      },
+      sendMessage: async (jid: string, _c: any, opts?: any) => ({
+        key: { id: opts?.messageId || 'SPEC_1', remoteJid: jid, fromMe: true },
+        message: { conversation: 'Spec retry payload' },
+      }),
+      relayMessage: async () => 'ok',
+      end: () => {},
+    };
+
+    const transportSpec = new WhatsAppBaileysTransport({
+      authDir,
+      tenantId: 't_spec_retry',
+      whatsappManager: waManager,
+      autoSyncContactsOnEmpty: false,
+      allowEnvSessionRestore: false,
+    });
+    (transportSpec as any).socket = specSock;
+    transportSpec.installSignalAndSendGuards(specSock);
+    transportSpec.cacheOutboundRetryMessage('DM_SPEC_001', { conversation: 'Waad arki kartaa fariintan!' }, '252634777555@s.whatsapp.net');
+    transportSpec.cacheOutboundRetryMessage('GRP_LID_001', { conversation: 'Group LID message!' }, '120363lidgrp@g.us');
+
+    // Emit <receipt type="retry"> WITH `recipient` attr (which Baileys 6.7.24 dropped!) AND inline `<keys>`!
+    wsMock.emit('CB:receipt', {
+      tag: 'receipt',
+      attrs: {
+        id: 'DM_SPEC_001',
+        type: 'retry',
+        from: '252634777555@s.whatsapp.net',
+        recipient: '252634111222@s.whatsapp.net',
+        t: '1700000000',
+      },
+      content: [
+        { tag: 'retry', attrs: { count: '2', id: 'DM_SPEC_001', v: '1' } },
+        { tag: 'registration', attrs: {}, content: encodeBigEndian(12345678, 4) },
+        {
+          tag: 'keys',
+          attrs: {},
+          content: [
+            { tag: 'identity', attrs: {}, content: Buffer.alloc(32, 1) },
+            {
+              tag: 'skey',
+              attrs: {},
+              content: [
+                { tag: 'id', attrs: {}, content: encodeBigEndian(77, 3) },
+                { tag: 'value', attrs: {}, content: Buffer.alloc(32, 2) },
+                { tag: 'signature', attrs: {}, content: Buffer.alloc(64, 3) },
+              ],
+            },
+            {
+              tag: 'key',
+              attrs: {},
+              content: [
+                { tag: 'id', attrs: {}, content: encodeBigEndian(88, 3) },
+                { tag: 'value', attrs: {}, content: Buffer.alloc(32, 4) },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 60));
+
+    assert(legacyBaileysReceiptCalls === 0, 'Spec SignalRetryHandler intercepted DM retry cleanly without double-running Baileys broken listener');
+    assert(specClearedSessions.includes('252634777555.0'), 'Purged stale session before injecting inline <keys> prekey bundle');
+    assert(
+      specInjectedBundles.length === 1 &&
+        specInjectedBundles[0].jid === '252634777555@s.whatsapp.net' &&
+        specInjectedBundles[0].session.registrationId === 12345678 &&
+        specInjectedBundles[0].session.signedPreKey?.keyId === 77 &&
+        specInjectedBundles[0].session.preKey?.keyId === 88,
+      'Directly injected recipient inline <keys> prekey bundle from <receipt type="retry">!'
+    );
+
+    const dmRetryMsgStanza = specSentNodes.find((n) => n?.tag === 'message' && n?.attrs?.id === 'DM_SPEC_001');
+    const dmRetryAckStanza = specSentNodes.find((n) => n?.tag === 'ack' && n?.attrs?.id === 'DM_SPEC_001');
+    const dmEncNode = dmRetryMsgStanza?.content?.find((c: any) => c.tag === 'participants')?.content?.[0]?.content?.[0];
+    const dmDevIdNode = dmRetryMsgStanza?.content?.find((c: any) => c.tag === 'device-identity');
+    assert(
+      Boolean(
+        dmRetryMsgStanza &&
+          dmRetryMsgStanza.attrs.to === '252634777555@s.whatsapp.net' &&
+          dmRetryMsgStanza.attrs.device_fanout === 'false' &&
+          dmEncNode?.attrs?.type === 'pkmsg' &&
+          dmEncNode?.attrs?.count === '2' &&
+          dmDevIdNode &&
+          dmRetryAckStanza?.attrs?.type === 'retry'
+      ),
+      'Sent spec-compliant DM retry stanza with count="2", pkmsg, <device-identity>, device_fanout="false" & <ack>!'
+    );
+
+    // ─── Test 7: Group LID retry + outbound encryptGroupMessage automatically uses `meLid` preserving companion `:42` device ID! ───
+    assert(
+      resolveGroupMeLid('252634111222:42@s.whatsapp.net', '999888777666@lid') === '999888777666:42@lid',
+      'resolveGroupMeLid preserves companion device :42 when me.lid omits device suffix'
+    );
+
+    wsMock.emit('CB:receipt', {
+      tag: 'receipt',
+      attrs: {
+        id: 'GRP_LID_001',
+        type: 'retry',
+        from: '120363lidgrp@g.us',
+        participant: '184930294829102@lid',
+        t: '1700000001',
+      },
+      content: [{ tag: 'retry', attrs: { count: '1', id: 'GRP_LID_001', v: '1' } }],
+    });
+    await new Promise((r) => setTimeout(r, 60));
+
+    const grpRetryStanza = specSentNodes.find((n) => n?.tag === 'message' && n?.attrs?.id === 'GRP_LID_001');
+    const grpSkEnc = grpRetryStanza?.content?.find((c: any) => c.tag === 'enc' && c.attrs?.type === 'skmsg');
+    assert(
+      Boolean(
+        grpRetryStanza &&
+          grpRetryStanza.attrs.to === '120363lidgrp@g.us' &&
+          grpRetryStanza.attrs.participant === '184930294829102@lid' &&
+          grpRetryStanza.attrs.addressing_mode === 'lid' &&
+          grpSkEnc?.attrs?.count === '1' &&
+          specGroupEncryptMeIds.includes('120363lidgrp@g.us::999888777666:42@lid')
+      ),
+      'Group LID retry encrypted SenderKey with meLid (:42@lid) + delivered targeted SKDM + skmsg with count="1" & addressing_mode="lid"!'
+    );
+
+    // ─── Test 8: Outbound encryptGroupMessage wrapper uses meLid for LID groups & keeps PN for PN groups / status@broadcast ───
+    specGroupEncryptMeIds.length = 0;
+    await specSock.signalRepository.encryptGroupMessage({
+      group: '120363lidgrp@g.us',
+      meId: '252634111222:42@s.whatsapp.net',
+      data: Buffer.from('hello lid group'),
+    });
+    await specSock.signalRepository.encryptGroupMessage({
+      group: '120363pngrp@g.us',
+      meId: '252634111222:42@s.whatsapp.net',
+      data: Buffer.from('hello pn group'),
+    });
+    await specSock.signalRepository.encryptGroupMessage({
+      group: 'status@broadcast',
+      meId: '252634111222:42@s.whatsapp.net',
+      data: Buffer.from('hello status'),
+    });
+    assert(
+      specGroupEncryptMeIds[0] === '120363lidgrp@g.us::999888777666:42@lid' &&
+        specGroupEncryptMeIds[1] === '120363pngrp@g.us::252634111222:42@s.whatsapp.net' &&
+        specGroupEncryptMeIds[2] === 'status@broadcast::252634111222:42@s.whatsapp.net',
+      'Outbound encryptGroupMessage automatically uses meLid for LID groups while keeping PN for PN groups & status@broadcast!'
+    );
+
+    // Non-retry receipts (read/delivery) MUST pass straight through to Baileys default handler untouched!
+    wsMock.emit('CB:receipt', {
+      tag: 'receipt',
+      attrs: { id: 'READ_001', type: 'read', from: '252634777555@s.whatsapp.net' },
+    });
+    assert(legacyBaileysReceiptCalls === 1, 'Non-retry receipts (read/delivery) pass straight through to Baileys untouched');
+
+    await transportSpec.stop();
 
     // Verify proto.Message.fromObject roundtrip with rich media/quoted payload
     const richMsg: proto.IMessage = {

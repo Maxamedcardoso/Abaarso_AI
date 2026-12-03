@@ -194,20 +194,19 @@ export class CloudStateSync {
   }
 
   /**
-   * Ephemeral Signal Double Ratchet & group SenderKey files MUST NEVER be snapshotted or restored
-   * across Render deploys/container restarts. Because cloud snapshots lag behind per-message ratchet
-   * advances, restoring an outdated `session-*.json` or `sender-key-*.json` rewinds the Signal chain
-   * and causes recipients to see "Waiting for this message. This may take a while."
-   * Skipping them forces Baileys to negotiate a spotless fresh X3DH `pkmsg` / SKDM on first message,
-   * while durable identity/prekeys (`creds.json`, `pre-key-*`, `app-state-sync-*`, `outbound-retry-cache.json`)
-   * remain fully preserved.
+   * Transient lock/temp files and status@broadcast sender-key files MUST NOT be snapshotted across restarts
+   * (status@broadcast always starts fresh on iteration 0 so story broadcasts never hit sender-key desync).
+   *
+   * IMPORTANT: Working pairwise `session-*.json` and group `sender-key-*.json` files ARE preserved cleanly
+   * across Render deploys (flushed during graceful SIGTERM shutdown after sockets close), preventing mass
+   * cold-boot Signal ratchet wipes ("Waiting for this message") for active contacts! If any single peer's
+   * session ever drifts, `SignalRetryHandler` self-heals that individual device cleanly on retry #1.
    */
   public static isEphemeralSignalRatchetFile(filename: string): boolean {
     return (
       filename.endsWith('.tmp') ||
-      filename.startsWith('session-') ||
-      filename.startsWith('sender-key-') ||
-      filename.startsWith('sender-key-memory-')
+      filename.startsWith('sender-key-status@broadcast') ||
+      filename.startsWith('sender-key-memory-status@broadcast')
     );
   }
 
