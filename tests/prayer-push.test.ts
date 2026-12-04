@@ -310,6 +310,7 @@ async function runPrayerPushTests(): Promise<void> {
       clientJsRes.text.includes('SILENT_WAV_DATA_URI') &&
       clientJsRes.text.includes('playAthanViaWebAudioFallback') &&
       clientJsRes.text.includes('pushSubscriptionMatchesVapid') &&
+      clientJsRes.text.includes('waitForActiveServiceWorkerReg') &&
       clientJsRes.text.includes('inActiveWindow') &&
       clientJsRes.text.includes('visibilitychange'),
       '/pwa/prayer-client.js should expose prayer notification, audio unlock/WebAudio fallback, VAPID resync, active-window trigger, iPhone install sheet & SSE engine'
@@ -437,6 +438,61 @@ async function runPrayerPushTests(): Promise<void> {
     });
     assert(sseReceivedPrayer, 'SSE stream must receive live prayer event');
     console.log('  ✅ PASS: /api/app/prayer-events SSE stream delivers live prayer Adhan triggers');
+
+    // 5. Transient 503 push failure retries cleanly within grace window & VAPID subject normalizes trailing slash
+    const vapidUrlSub = generateVapidKeyPair('https://abaarso-ai.onrender.com/');
+    assert(vapidUrlSub.subject === 'https://abaarso-ai.onrender.com', 'VAPID URL subject must strip trailing slashes');
+
+    let transientFailMode = true;
+    const retryPushSvc = new PrayerPushService({
+      getDatabase: () => memory.getDatabase(),
+      prayerTimesService: new PrayerTimesService(),
+      httpFetcher: async () => {
+        if (transientFailMode) {
+          return { status: 503, ok: false, text: async () => 'Service Unavailable' };
+        }
+        return { status: 201, ok: true };
+      },
+    });
+    retryPushSvc.initialize();
+    retryPushSvc.upsertSubscription({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/retry-device-01',
+      keys: { p256dh: clientPubB64, auth: clientAuthB64 },
+      enabledPrayers: ['dhuhr'],
+    });
+    const decDhuhrMin0 = new Date('2026-12-04T08:57:00.000Z'); // 11:57 EAT
+    const decDhuhrMin1 = new Date('2026-12-04T08:58:00.000Z'); // 11:58 EAT (inside grace)
+    const firstTry = await retryPushSvc.checkAndDispatchDuePrayers(decDhuhrMin0);
+    assert(firstTry.pushAttempted === 1 && firstTry.pushDelivered === 0, '503 failure must not mark subscription sent');
+    transientFailMode = false;
+    const retryTry = await retryPushSvc.checkAndDispatchDuePrayers(decDhuhrMin1);
+    assert(retryTry.pushAttempted === 1 && retryTry.pushDelivered === 1, 'Transient failure must retry & deliver on next tick');
+    const dupAfterRetry = await retryPushSvc.checkAndDispatchDuePrayers(decDhuhrMin1);
+    assert(dupAfterRetry.pushAttempted === 0, 'Successful retry must stay deduplicated afterward');
+    retryPushSvc.removeSubscription('https://fcm.googleapis.com/fcm/send/retry-device-01');
+
+    // 6. PrayerTimesService EAT single-shift check + 3-minute WhatsApp drift grace window
+    const ptSvc = new PrayerTimesService();
+    const eveningUtc = new Date('2026-12-04T19:30:00.000Z'); // 22:30 EAT (same date 2026-12-04)
+    assert(
+      ptSvc.getScheduleForEATDate(ptSvc.getEATDate(eveningUtc)).dateStr === '2026-12-04',
+      'getScheduleForEATDate must NOT double-shift UTC+3 into next day'
+    );
+    const dueLate = ptSvc.checkDuePrayer('120363999@g.us', new Date('2026-12-04T08:59:00.000Z'), 3); // 11:59 EAT (+2 min after 11:57 Duhur)
+    assert(dueLate?.key === 'dhuhr', 'checkDuePrayer 3-min grace window catches 11:57 Duhur even at 11:59 EAT');
+    ptSvc.markPrayerPosted('120363999@g.us', 'dhuhr', new Date('2026-12-04T08:59:00.000Z'));
+    assert(
+      ptSvc.checkDuePrayer('120363999@g.us', new Date('2026-12-04T08:59:30.000Z'), 3) === null,
+      'Marked group prayer stays deduplicated within grace window'
+    );
+
+    // 7. Android manifest/receiver/service resilience contract check
+    const manifestTxt = fs.readFileSync(path.resolve('android-app/AndroidManifest.xml'), 'utf8');
+    const receiverTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/PrayerAlarmReceiver.java'), 'utf8');
+    const serviceTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/AthanPlaybackService.java'), 'utf8');
+    assert(manifestTxt.includes('USE_EXACT_ALARM') && manifestTxt.includes('MY_PACKAGE_REPLACED'), 'AndroidManifest must declare USE_EXACT_ALARM and MY_PACKAGE_REPLACED');
+    assert(receiverTxt.includes('postDirectBackupNotification') && serviceTxt.includes('keepNotificationWithFallbackChime'), 'Android Athan receiver/service must preserve notifications on OEM background or audio errors');
+    console.log('  ✅ PASS: Push retry on transient error, EAT no-double-shift, 3-min WhatsApp grace & Android alarm contracts verified');
 
     console.log('\n🎉 All Prayer Web Push, Adhan Audio & SSE tests passed!\n');
   } finally {

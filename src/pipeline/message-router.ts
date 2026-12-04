@@ -2591,6 +2591,20 @@ SHURUUCDA DUGSIIYA:
       const prayerService = this.whatsappManager.getPrayerTimesService();
       const subArg = lowerText.replace(/^[!./#]?(?:salaad|salaadda|prayer|prayers|eedan|adhan|aadaanka)\s*/i, '').trim();
 
+      // Enable automatic 5-daily prayer notifications & voice note Athan in WhatsApp (`!eedan on` / `!salaad on`)
+      if (/^(?:on|shid|daar|start|enable|notify|notification)$/i.test(subArg) && (!message.isGroup || isAdminUser)) {
+        const res = this.whatsappManager.enablePrayerNotifications(message.chatId);
+        await transport.sendMessage(message.chatId, res.message);
+        return { handled: true, reason: 'WhatsApp automatic prayer notifications enabled' };
+      }
+
+      // Disable automatic WhatsApp prayer notifications (`!eedan off` / `!salaad off`)
+      if (/^(?:off|dami|stop|jooji|disable)$/i.test(subArg) && (!message.isGroup || isAdminUser)) {
+        const res = this.whatsappManager.disablePrayerNotifications(message.chatId);
+        await transport.sendMessage(message.chatId, res.message);
+        return { handled: true, reason: 'WhatsApp automatic prayer notifications disabled' };
+      }
+
       // If user specifically requested playing the Athan (!eedan or !salaad eedan)
       if (/^(?:eedan|adhan|aadaanka|cod)/i.test(subArg) || /^[!./#]?(?:eedan|adhan|aadaanka)$/i.test(lowerText.trim())) {
         const isFajr = /fajr|subax/i.test(subArg);
@@ -2628,8 +2642,11 @@ SHURUUCDA DUGSIIYA:
         return { handled: true, reason: 'Athan and Dua audio broadcasted' };
       }
 
-      // Default: Display today's prayer timetable + countdown to next prayer
-      const summaryText = prayerService.getScheduleSummaryText();
+      // Default: Display today's prayer timetable + auto-notification status
+      const autoOn = this.whatsappManager.isPrayerNotificationsEnabled(message.chatId);
+      const summaryText =
+        prayerService.getScheduleSummaryText() +
+        `\n\n🔔 *Ogeysiiska Tooska ah (Auto Eedan):* ${autoOn ? '✅ SHIDAN (`!eedan off` dami)' : '🛑 DANSAN — qor `!eedan on` si 5-ta salaadood toos laguugu soo diro'}`;
       await transport.sendMessage(message.chatId, summaryText);
       return { handled: true, reason: 'Prayer times schedule displayed' };
     }

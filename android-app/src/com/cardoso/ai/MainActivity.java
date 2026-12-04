@@ -3,6 +3,7 @@ package com.cardoso.ai;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.DownloadManager;
 import android.content.ContentValues;
 import android.content.Context;
@@ -21,6 +22,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -136,6 +138,7 @@ public class MainActivity extends Activity {
         } else {
             loadAppUrl();
         }
+        requestPostNotificationPermissionIfNeeded();
     }
 
     private int dp(int value) {
@@ -525,6 +528,12 @@ public class MainActivity extends Activity {
                 req.deny();
                 Toast.makeText(this, "Ogolaanshaha Camera/Mic ayaa loo baahan yahay Live Call-ka", Toast.LENGTH_LONG).show();
             }
+        } else if (requestCode == NOTIF_PERM_REQ_CODE) {
+            if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                PrayerAlarmReceiver.rescheduleSavedAlarms(getApplicationContext());
+            } else {
+                Toast.makeText(this, "Ogolow Notifications-ka App-ka si Eedanka Salaadda kuu soo dhaco", Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -580,6 +589,20 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void requestExactAlarmPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null && !am.canScheduleExactAlarms()) {
+                    Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    i.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private class CardosoAndroidBridge {
         @JavascriptInterface
         public boolean isNativeAthanSupported() {
@@ -592,6 +615,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     requestPostNotificationPermissionIfNeeded();
+                    requestExactAlarmPermissionIfNeeded();
                     PrayerAlarmReceiver.scheduleAllFromJson(getApplicationContext(), scheduleJson);
                 }
             });
@@ -614,6 +638,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     requestPostNotificationPermissionIfNeeded();
+                    requestExactAlarmPermissionIfNeeded();
                     PrayerAlarmReceiver.precacheAudioFilesAsync(getApplicationContext(), "https://" + APP_HOST);
                     PrayerAlarmReceiver.scheduleTestAthan(getApplicationContext(), prayerKey, delaySeconds);
                 }

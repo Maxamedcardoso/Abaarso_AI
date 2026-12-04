@@ -1,11 +1,17 @@
 package com.cardoso.ai;
 
 import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 
 import org.json.JSONArray;
@@ -27,42 +33,136 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
     private static final String PREFS_NAME = "cardoso_prayer_native_prefs";
     private static final String KEY_SCHEDULE_JSON = "schedule_json";
     private static final String[] PRAYER_KEYS = {"fajr", "dhuhr", "asr", "maghrib", "isha"};
+    private static final int[][][] MONTHLY_TIMES = {
+            {{4,50},{12,5},{15,25},{18,2},{19,12}},
+            {{4,52},{12,8},{15,26},{18,8},{19,16}},
+            {{4,48},{12,5},{15,20},{18,8},{19,16}},
+            {{4,40},{12,0},{15,12},{18,6},{19,15}},
+            {{4,33},{11,57},{15,10},{18,6},{19,17}},
+            {{4,35},{12,0},{15,16},{18,11},{19,23}},
+            {{4,40},{12,4},{15,19},{18,16},{19,27}},
+            {{4,42},{12,4},{15,16},{18,13},{19,22}},
+            {{4,38},{11,58},{15,8},{18,4},{19,12}},
+            {{4,32},{11,52},{15,4},{17,55},{19,4}},
+            {{4,32},{11,51},{15,8},{17,52},{19,3}},
+            {{4,40},{11,57},{15,18},{17,57},{19,8}}
+    };
 
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
 
-        if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || "android.intent.action.QUICKBOOT_POWERON".equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             rescheduleSavedAlarms(context);
             return;
         }
 
         if (ACTION_PRAYER_ALARM.equals(action)) {
+            String prayerKey = intent.getStringExtra("prayerKey");
+            String somaliName = intent.getStringExtra("somaliName");
+            String arabicName = intent.getStringExtra("arabicName");
+            String timeStr = intent.getStringExtra("timeStr");
+            boolean isFajr = intent.getBooleanExtra("isFajr", false);
+            boolean playDua = intent.getBooleanExtra("playDua", true);
+            boolean isTest = intent.getBooleanExtra("isTest", false);
+
             Intent svc = new Intent(context, AthanPlaybackService.class);
             svc.setAction(AthanPlaybackService.ACTION_PLAY);
-            svc.putExtra("prayerKey", intent.getStringExtra("prayerKey"));
-            svc.putExtra("somaliName", intent.getStringExtra("somaliName"));
-            svc.putExtra("arabicName", intent.getStringExtra("arabicName"));
-            svc.putExtra("timeStr", intent.getStringExtra("timeStr"));
-            svc.putExtra("isFajr", intent.getBooleanExtra("isFajr", false));
-            svc.putExtra("playDua", intent.getBooleanExtra("playDua", true));
-            svc.putExtra("isTest", intent.getBooleanExtra("isTest", false));
+            svc.putExtra("prayerKey", prayerKey);
+            svc.putExtra("somaliName", somaliName);
+            svc.putExtra("arabicName", arabicName);
+            svc.putExtra("timeStr", timeStr);
+            svc.putExtra("isFajr", isFajr);
+            svc.putExtra("playDua", playDua);
+            svc.putExtra("isTest", isTest);
             svc.putExtra("baseUrl", intent.getStringExtra("baseUrl"));
 
+            boolean startedSvc = false;
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(svc);
                 } else {
                     context.startService(svc);
                 }
+                startedSvc = true;
             } catch (Exception ignored) {
+                startedSvc = false;
+            }
+
+            if (!startedSvc) {
+                postDirectBackupNotification(context, somaliName, arabicName, timeStr, isTest);
             }
 
             // Automatically reschedule all recurring prayers for the next day
-            if (!intent.getBooleanExtra("isTest", false)) {
+            if (!isTest) {
                 rescheduleSavedAlarms(context);
             }
+        }
+    }
+
+    private static void postDirectBackupNotification(
+            Context context,
+            String somaliName,
+            String arabicName,
+            String timeStr,
+            boolean isTest) {
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String backupChannelId = "cardoso_prayer_alert_backup_v1";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = nm.getNotificationChannel(backupChannelId);
+                if (ch == null) {
+                    ch = new NotificationChannel(
+                            backupChannelId,
+                            "Ogeysiiska Waqtiga Salaadda",
+                            NotificationManager.IMPORTANCE_HIGH
+                    );
+                    ch.setDescription("Ogeysiiska degdegga ah ee salaadda");
+                    ch.enableVibration(true);
+                    ch.setVibrationPattern(new long[]{0, 400, 200, 400, 200, 600});
+                    ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                    nm.createNotificationChannel(ch);
+                }
+            }
+            int pFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) pFlags |= PendingIntent.FLAG_IMMUTABLE;
+            Intent openIntent = new Intent(context, MainActivity.class);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(context, 5301, openIntent, pFlags);
+
+            String prefix = isTest ? "[TIJAABO] " : "";
+            String title = prefix + "Waqtiga Salaadda " + (somaliName != null ? somaliName : "Salaadda")
+                    + (arabicName != null && !arabicName.isEmpty() ? (" (" + arabicName + ")") : "");
+            String body = "Allahu Akbar! Waxaa la gaadhay Salaadda"
+                    + (timeStr != null && !timeStr.isEmpty() ? (" (" + timeStr + " EAT)") : "")
+                    + " — Taabo si aad u maqasho Eedanka.";
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(context, backupChannelId)
+                    : new Notification.Builder(context);
+            b.setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                b.setPriority(Notification.PRIORITY_MAX);
+                b.setDefaults(Notification.DEFAULT_ALL);
+            }
+            nm.notify(4402, b.build());
+
+            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            if (alarmUri != null) {
+                Ringtone rt = RingtoneManager.getRingtone(context, alarmUri);
+                if (rt != null) rt.play();
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -152,8 +252,17 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
                 String key = p.optString("key", "");
                 if (!enabledSet.isEmpty() && !enabledSet.contains(key)) continue;
 
+                int idx = prayerIndex(key);
                 int hour = p.optInt("hour", -1);
                 int minute = p.optInt("minute", -1);
+
+                Calendar nowEat = Calendar.getInstance(eatTz);
+                nowEat.setTimeInMillis(nowMs);
+                int eatMonth = nowEat.get(Calendar.MONTH);
+                if (eatMonth >= 0 && eatMonth < MONTHLY_TIMES.length && idx >= 0 && idx < 5) {
+                    hour = MONTHLY_TIMES[eatMonth][idx][0];
+                    minute = MONTHLY_TIMES[eatMonth][idx][1];
+                }
                 if (hour < 0 || minute < 0) continue;
 
                 Calendar cal = Calendar.getInstance(eatTz);
@@ -166,12 +275,14 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
                     cal.add(Calendar.DAY_OF_YEAR, 1);
                 }
 
+                String resolvedTimeStr = String.format(java.util.Locale.US, "%02d:%02d", hour, minute);
+
                 Intent alarmIntent = new Intent(context, PrayerAlarmReceiver.class);
                 alarmIntent.setAction(ACTION_PRAYER_ALARM);
                 alarmIntent.putExtra("prayerKey", key);
                 alarmIntent.putExtra("somaliName", p.optString("somaliName", key));
                 alarmIntent.putExtra("arabicName", p.optString("arabicName", ""));
-                alarmIntent.putExtra("timeStr", p.optString("timeStr", ""));
+                alarmIntent.putExtra("timeStr", resolvedTimeStr);
                 alarmIntent.putExtra("isFajr", p.optBoolean("isFajr", "fajr".equals(key)));
                 alarmIntent.putExtra("playDua", playDua);
                 alarmIntent.putExtra("isTest", false);
@@ -231,17 +342,20 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
     }
 
     private static void scheduleExactWakeAlarm(Context context, AlarmManager am, long triggerAtMs, PendingIntent pi) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                Intent showIntent = new Intent(context, MainActivity.class);
-                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-                PendingIntent showPi = PendingIntent.getActivity(context, 5200, showIntent, flags);
-                AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMs, showPi);
-                am.setAlarmClock(info, pi);
-                return;
+        boolean canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
+        if (canExact) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    Intent showIntent = new Intent(context, MainActivity.class);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+                    PendingIntent showPi = PendingIntent.getActivity(context, 5200, showIntent, flags);
+                    AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMs, showPi);
+                    am.setAlarmClock(info, pi);
+                    return;
+                }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

@@ -129,10 +129,9 @@ export class PrayerTimesService {
   }
 
   /**
-   * Generates the 5 daily prayer times for a given date in East Africa Time.
+   * Generates the 5 daily prayer times for a Date that is ALREADY in East Africa Time (UTC+3).
    */
-  public getTodaySchedule(customDate?: Date): TodayPrayerSchedule {
-    const eat = this.getEATDate(customDate);
+  public getScheduleForEATDate(eat: Date): TodayPrayerSchedule {
     const month = eat.getMonth();
     const table = PrayerTimesService.MONTHLY_SCHEDULES[month] || PrayerTimesService.MONTHLY_SCHEDULES[0];
 
@@ -154,6 +153,14 @@ export class PrayerTimesService {
   }
 
   /**
+   * Generates the 5 daily prayer times for a given UTC/system Date in East Africa Time.
+   */
+  public getTodaySchedule(customDate?: Date): TodayPrayerSchedule {
+    const eat = this.getEATDate(customDate);
+    return this.getScheduleForEATDate(eat);
+  }
+
+  /**
    * Formats prayer hour and minute to standard HH:MM format.
    */
   public formatTime(hour: number, minute: number): string {
@@ -163,13 +170,12 @@ export class PrayerTimesService {
   }
 
   /**
-   * Checks if a prayer is currently due at the given minute for a group.
+   * Checks if a prayer is currently due (with an optional grace window so timer jitter never misses a minute).
    * Returns the due prayer definition or null if no prayer is due or already notified today.
    */
-  public checkDuePrayer(groupJid: string, customDate?: Date): PrayerDefinition | null {
+  public checkDuePrayer(groupJid: string, customDate?: Date, graceMinutes: number = 3): PrayerDefinition | null {
     const eat = this.getEATDate(customDate);
-    const currentHour = eat.getHours();
-    const currentMinute = eat.getMinutes();
+    const currentTotalMinutes = eat.getHours() * 60 + eat.getMinutes();
 
     const schedule = this.getTodaySchedule(customDate);
     const groupDateKey = `${schedule.dateStr}:${groupJid}`;
@@ -179,8 +185,10 @@ export class PrayerTimesService {
       this.postedPrayers.set(groupDateKey, postedSet);
     }
 
+    const safeGrace = Math.max(0, Math.min(10, Math.floor(graceMinutes)));
     for (const prayer of schedule.prayers) {
-      if (prayer.hour === currentHour && prayer.minute === currentMinute) {
+      const pMin = prayer.hour * 60 + prayer.minute;
+      if (currentTotalMinutes >= pMin && currentTotalMinutes <= pMin + safeGrace) {
         if (!postedSet.has(prayer.key)) {
           return prayer;
         }

@@ -129,7 +129,10 @@ export class WhatsAppManagerService {
   private readonly autoAddStoragePath: string;
   private readonly knownGroupsStoragePath: string;
   private readonly broadcastListsStoragePath: string;
+  private readonly prayerNotifyStoragePath: string;
   private autoManagedGroups: Map<string, { jid: string; name: string; enabledAt: number }> = new Map();
+  private prayerNotifyTargets: Set<string> = new Set();
+  private prayerNotifyOwnerPhone: string = '';
   private knownGroups: Map<string, KnownGroupRecord> = new Map();
   private broadcastLists: Map<string, BroadcastListRecord> = new Map();
   private lastLiveGroupsFetchAt: number = 0;
@@ -145,6 +148,9 @@ export class WhatsAppManagerService {
   private readonly groupDmBroadcast: GroupDmBroadcastService;
   private readonly pollQuiz: PollQuizService;
   private autonomousLoopTimer?: NodeJS.Timeout;
+  private prayerCheckTimer?: NodeJS.Timeout;
+  private prayerBootTimer?: NodeJS.Timeout;
+  private prayerInFlightKeys: Set<string> = new Set();
   private recentGroupMessages: Map<string, { id: string; sender: string; text: string; timestamp: number }[]> = new Map();
   private revokedGroupMessages: Map<string, RevokedGroupMessage[]> = new Map();
 
@@ -158,6 +164,7 @@ export class WhatsAppManagerService {
     this.autoAddStoragePath = path.join(this.authDir, 'auto-add-members-config.json');
     this.knownGroupsStoragePath = path.join(this.authDir, 'discovered-groups-cache.json');
     this.broadcastListsStoragePath = path.join(this.authDir, 'broadcast-lists-cache.json');
+    this.prayerNotifyStoragePath = path.join(this.authDir, 'prayer-notify-config.json');
     this.broadcast = options?.broadcast || broadcastService;
     this.groupDmBroadcast = new GroupDmBroadcastService({ authDir: this.authDir });
     this.pollQuiz = new PollQuizService({ authDir: this.authDir });
@@ -171,6 +178,7 @@ export class WhatsAppManagerService {
     this.loadAutoAddConfig();
     this.loadKnownGroupsCache();
     this.loadBroadcastListsCache();
+    this.loadPrayerNotifyConfig();
   }
 
   public setAdminPhones(phones: string[]): void {
@@ -583,17 +591,19 @@ export class WhatsAppManagerService {
     const phone = this.normalizePhoneDigits(candidatePhone) || this.getConnectedPhone();
     if (!phone) return;
 
-    const existingOwner = this.knownGroupsOwnerPhone || this.autoManagedOwnerPhone || this.broadcastListsOwnerPhone;
+    const existingOwner = this.knownGroupsOwnerPhone || this.autoManagedOwnerPhone || this.broadcastListsOwnerPhone || this.prayerNotifyOwnerPhone;
     const knownConflict = Boolean(this.knownGroupsOwnerPhone && !this.phonesMatchForScope(this.knownGroupsOwnerPhone, phone));
     const autoConflict = Boolean(this.autoManagedOwnerPhone && !this.phonesMatchForScope(this.autoManagedOwnerPhone, phone));
     const bcastConflict = Boolean(this.broadcastListsOwnerPhone && !this.phonesMatchForScope(this.broadcastListsOwnerPhone, phone));
+    const prayerConflict = Boolean(this.prayerNotifyOwnerPhone && !this.phonesMatchForScope(this.prayerNotifyOwnerPhone, phone));
 
-    if (knownConflict || autoConflict || bcastConflict) {
+    if (knownConflict || autoConflict || bcastConflict || prayerConflict) {
       console.log(
         `🔄 [WhatsAppManager] Connected WhatsApp changed (${existingOwner} -> ${phone}). Clearing previous account group caches.`
       );
       this.resetGroupCachesForNewAccount({
         clearAutoManaged: autoConflict,
+        clearPrayerNotify: prayerConflict,
         newOwnerPhone: phone,
       });
       return;
@@ -608,13 +618,20 @@ export class WhatsAppManagerService {
     if (!this.broadcastListsOwnerPhone) {
       this.broadcastListsOwnerPhone = phone;
     }
+    if (!this.prayerNotifyOwnerPhone) {
+      this.prayerNotifyOwnerPhone = phone;
+    }
   }
 
   /**
    * Clears cached groups & broadcast lists when unlinking/switching WhatsApp accounts
    * so the previous number's groups NEVER appear under a newly paired number.
    */
-  public resetGroupCachesForNewAccount(options?: { clearAutoManaged?: boolean; newOwnerPhone?: string }): void {
+  public resetGroupCachesForNewAccount(options?: {
+    clearAutoManaged?: boolean;
+    clearPrayerNotify?: boolean;
+    newOwnerPhone?: string;
+  }): void {
     const nextOwner = this.normalizePhoneDigits(options?.newOwnerPhone);
     this.knownGroups.clear();
     this.broadcastLists.clear();
@@ -632,6 +649,12 @@ export class WhatsAppManagerService {
       this.autoManagedOwnerPhone = nextOwner;
       this.autoManagedLegacyUntagged = false;
       this.saveAutoGroupConfig();
+    }
+
+    if (options?.clearPrayerNotify) {
+      this.prayerNotifyTargets.clear();
+      this.prayerNotifyOwnerPhone = nextOwner;
+      this.savePrayerNotifyConfig();
     }
   }
 
@@ -2108,8 +2131,27 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
   }
 
   public startAutonomousGovernorLoop(transport?: any): void {
+    if (!this.prayerCheckTimer) {
+      this.prayerBootTimer = setTimeout(() => {
+        this.prayerBootTimer = undefined;
+        this.runPrayerNotificationSweep(transport).catch(() => {});
+      }, 3000);
+      if (typeof this.prayerBootTimer.unref === 'function') {
+        this.prayerBootTimer.unref();
+      }
+      // Check every 20 seconds so 60s timer drift NEVER skips a due prayer minute in WhatsApp
+      this.prayerCheckTimer = setInterval(() => {
+        this.runPrayerNotificationSweep(transport).catch((err: any) => {
+          console.warn(`[WhatsAppPrayerLoop] Prayer check error: ${err?.message}`);
+        });
+      }, 20_000);
+      if (typeof this.prayerCheckTimer.unref === 'function') {
+        this.prayerCheckTimer.unref();
+      }
+    }
+
     if (this.autonomousLoopTimer) return;
-    // Check every hour: 1. Curfew transitions (night mute/morning unmute) & 2. Daily topic drops
+    // Check every 60s: Curfew, Daily Topics, Quiz & Scheduled Announcements
     this.autonomousLoopTimer = setInterval(async () => {
       try {
         for (const [groupJid] of this.autoManagedGroups.entries()) {
@@ -2259,9 +2301,9 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
             }
           }
 
-          // 6. Autonomous Islamic Prayer Times, Voice Note Athan & Du'a Engine
+          // 6. Autonomous Islamic Prayer Times, Voice Note Athan & Du'a Engine (with 3-min grace window)
           try {
-            const duePrayer = this.prayerTimes.checkDuePrayer(groupJid);
+            const duePrayer = this.prayerTimes.checkDuePrayer(groupJid, undefined, 3);
             if (duePrayer) {
               await this.broadcastPrayerNotification(groupJid, duePrayer, transport);
             }
@@ -2287,6 +2329,110 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
     }, 60 * 1000); // Runs every 60 seconds for minute-exact prayer times & scheduled announcements
   }
 
+  private loadPrayerNotifyConfig(): void {
+    try {
+      if (!fs.existsSync(this.prayerNotifyStoragePath)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.prayerNotifyStoragePath, 'utf8'));
+      const owner = typeof parsed?.ownerPhone === 'string' ? this.normalizePhoneDigits(parsed.ownerPhone) : '';
+      const credsPhone = this.readDiskCredsPhone();
+      if (credsPhone && owner && !this.phonesMatchForScope(owner, credsPhone)) {
+        this.prayerNotifyOwnerPhone = credsPhone;
+        return;
+      }
+      this.prayerNotifyOwnerPhone = owner;
+      if (Array.isArray(parsed?.targets)) {
+        for (const t of parsed.targets) {
+          if (typeof t === 'string' && t.trim()) {
+            this.prayerNotifyTargets.add(t.trim());
+          }
+        }
+      }
+    } catch (e: any) {
+      console.warn(`[WhatsAppManager] Failed to load prayer notify config: ${e?.message}`);
+    }
+  }
+
+  private savePrayerNotifyConfig(): void {
+    try {
+      const dir = path.dirname(this.prayerNotifyStoragePath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const ownerPhone = this.prayerNotifyOwnerPhone || this.getConnectedPhone();
+      if (ownerPhone) this.prayerNotifyOwnerPhone = ownerPhone;
+      fs.writeFileSync(
+        this.prayerNotifyStoragePath,
+        JSON.stringify(
+          {
+            ownerPhone: ownerPhone || '',
+            updatedAt: Date.now(),
+            targets: Array.from(this.prayerNotifyTargets.values()),
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    } catch (e: any) {
+      console.warn(`[WhatsAppManager] Failed to save prayer notify config: ${e?.message}`);
+    }
+  }
+
+  public enablePrayerNotifications(chatJid: string): { success: boolean; message: string } {
+    const target = String(chatJid || '').trim();
+    if (!target) {
+      return { success: false, message: 'Chat JID lama helin.' };
+    }
+    this.prayerNotifyTargets.add(target);
+    this.savePrayerNotifyConfig();
+    if (this.socket && !this.prayerCheckTimer) {
+      this.startAutonomousGovernorLoop();
+    }
+    return {
+      success: true,
+      message:
+        `🔔 *[OGEYSIISKA EEDANKA & SALAADDA — SHIDAN ✅]*\n\n` +
+        `Hadda wixii ka dambeeya, markay mid kasta oo ka mid ah *5-ta salaadood* waqtigeeda la gaadho (Somaliland EAT), bot-ku wuxuu si toos ah kuugu soo diri doonaa:\n` +
+        `1. Ogeysiiska Salaadda\n` +
+        `2. Codka Eedanka dhabta ah (Voice Note)\n` +
+        `3. Ducada Eedanka kaddib\n\n` +
+        `🔕 Si aad u damiso wakhti kasta qor: \`!eedan off\``,
+    };
+  }
+
+  public disablePrayerNotifications(chatJid: string): { success: boolean; message: string } {
+    const target = String(chatJid || '').trim();
+    this.prayerNotifyTargets.delete(target);
+    this.savePrayerNotifyConfig();
+    return {
+      success: true,
+      message: `🔕 Ogeysiiska tooska ah ee Eedanka Salaadda chat-kan waa laga damiyay. Dib ugu shid wakhti kasta: \`!eedan on\`.`,
+    };
+  }
+
+  public isPrayerNotificationsEnabled(chatJid: string): boolean {
+    const target = String(chatJid || '').trim();
+    return this.prayerNotifyTargets.has(target) || this.autoManagedGroups.has(target);
+  }
+
+  public async runPrayerNotificationSweep(transport?: any, customDate?: Date): Promise<number> {
+    if (!this.socket && !transport?.sendMessage) return 0;
+    const targets = new Set<string>([...this.autoManagedGroups.keys(), ...this.prayerNotifyTargets.values()]);
+    if (targets.size === 0) return 0;
+
+    let sentCount = 0;
+    for (const targetJid of targets) {
+      try {
+        const duePrayer = this.prayerTimes.checkDuePrayer(targetJid, customDate, 3);
+        if (duePrayer) {
+          await this.broadcastPrayerNotification(targetJid, duePrayer, transport);
+          sentCount++;
+        }
+      } catch (err: any) {
+        console.warn(`[WhatsAppPrayerLoop] Error checking/sending prayer notification for ${targetJid}: ${err?.message}`);
+      }
+    }
+    return sentCount;
+  }
+
   /**
    * Broadcasts a complete prayer notification to a group:
    * 1. Reverent title header only (as requested: "CIWAANKA SARE UUN UDAA").
@@ -2298,64 +2444,72 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
     prayer: PrayerDefinition,
     transport?: any
   ): Promise<void> {
-    console.log(`🕌 [Autonomous Governor] Broadcasting Prayer Notification (${prayer.somaliName} / ${prayer.arabicName}) for ${groupJid}...`);
-
-    // 1. Reverent Title Only (as requested by user: "CIWAANKA SARE UUN UDAA")
-    const textReminder = this.prayerTimes.getPrayerReminderText(prayer);
-    if (transport?.sendMessage) {
-      await transport.sendMessage(groupJid, textReminder);
-    } else if (this.socket) {
-      await this.socket.sendMessage(groupJid, { text: textReminder });
-    }
-
-    // 2. Authentic Voice Note Athan (Ogg Opus PTT)
-    try {
-      const athan = await this.prayerTimes.getAthanAudio(prayer.isFajr);
-      if (athan && athan.buffer.length > 0) {
-        if (transport?.sendMedia) {
-          await transport.sendMedia(groupJid, {
-            type: 'audio',
-            dataBuffer: athan.buffer,
-            mimeType: athan.mimeType || 'audio/ogg; codecs=opus',
-            ptt: true,
-          });
-        } else if (this.socket) {
-          await this.socket.sendMessage(groupJid, {
-            audio: athan.buffer,
-            mimetype: athan.mimeType || 'audio/ogg; codecs=opus',
-            ptt: true,
-          });
-        }
-      }
-    } catch (athanErr: any) {
-      console.warn(`[WhatsAppManager] Athan audio delivery error: ${athanErr?.message}`);
-    }
-
-    // 3. Sunnah Du'a Voice Note (Ogg Opus PTT) - No long text wall as requested
-    try {
-      const duaAudio = await this.prayerTimes.getDuaAudio();
-      if (duaAudio && duaAudio.buffer.length > 0) {
-        if (transport?.sendMedia) {
-          await transport.sendMedia(groupJid, {
-            type: 'audio',
-            dataBuffer: duaAudio.buffer,
-            mimeType: duaAudio.mimeType || 'audio/ogg; codecs=opus',
-            ptt: true,
-          });
-        } else if (this.socket) {
-          await this.socket.sendMessage(groupJid, {
-            audio: duaAudio.buffer,
-            mimetype: duaAudio.mimeType || 'audio/ogg; codecs=opus',
-            ptt: true,
-          });
-        }
-      }
-    } catch (duaErr: any) {
-      console.warn(`[WhatsAppManager] Du'a audio delivery error: ${duaErr?.message}`);
-    }
-
-    // 4. Mark as successfully notified for today
+    const todayStr = this.prayerTimes.getTodaySchedule().dateStr;
+    const flightKey = `${todayStr}:${groupJid}:${prayer.key}`;
+    if (this.prayerInFlightKeys.has(flightKey)) return;
+    this.prayerInFlightKeys.add(flightKey);
+    // Mark immediately before sending so parallel 20s ticks never duplicate
     this.prayerTimes.markPrayerPosted(groupJid, prayer.key);
+
+    try {
+      console.log(`🕌 [Autonomous Governor] Broadcasting Prayer Notification (${prayer.somaliName} / ${prayer.arabicName}) for ${groupJid}...`);
+
+      // 1. Reverent Title Only (as requested by user: "CIWAANKA SARE UUN UDAA")
+      const textReminder = this.prayerTimes.getPrayerReminderText(prayer);
+      if (transport?.sendMessage) {
+        await transport.sendMessage(groupJid, textReminder);
+      } else if (this.socket) {
+        await this.socket.sendMessage(groupJid, { text: textReminder });
+      }
+
+      // 2. Authentic Voice Note Athan (Ogg Opus PTT)
+      try {
+        const athan = await this.prayerTimes.getAthanAudio(prayer.isFajr);
+        if (athan && athan.buffer.length > 0) {
+          if (transport?.sendMedia) {
+            await transport.sendMedia(groupJid, {
+              type: 'audio',
+              dataBuffer: athan.buffer,
+              mimeType: athan.mimeType || 'audio/ogg; codecs=opus',
+              ptt: true,
+            });
+          } else if (this.socket) {
+            await this.socket.sendMessage(groupJid, {
+              audio: athan.buffer,
+              mimetype: athan.mimeType || 'audio/ogg; codecs=opus',
+              ptt: true,
+            });
+          }
+        }
+      } catch (athanErr: any) {
+        console.warn(`[WhatsAppManager] Athan audio delivery error: ${athanErr?.message}`);
+      }
+
+      // 3. Sunnah Du'a Voice Note (Ogg Opus PTT) - No long text wall as requested
+      try {
+        const duaAudio = await this.prayerTimes.getDuaAudio();
+        if (duaAudio && duaAudio.buffer.length > 0) {
+          if (transport?.sendMedia) {
+            await transport.sendMedia(groupJid, {
+              type: 'audio',
+              dataBuffer: duaAudio.buffer,
+              mimeType: duaAudio.mimeType || 'audio/ogg; codecs=opus',
+              ptt: true,
+            });
+          } else if (this.socket) {
+            await this.socket.sendMessage(groupJid, {
+              audio: duaAudio.buffer,
+              mimetype: duaAudio.mimeType || 'audio/ogg; codecs=opus',
+              ptt: true,
+            });
+          }
+        }
+      } catch (duaErr: any) {
+        console.warn(`[WhatsAppManager] Du'a audio delivery error: ${duaErr?.message}`);
+      }
+    } finally {
+      this.prayerInFlightKeys.delete(flightKey);
+    }
   }
 
   public getPrayerTimesService(): PrayerTimesService {
@@ -2363,6 +2517,14 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
   }
 
   public stopAutonomousGovernorLoop(): void {
+    if (this.prayerBootTimer) {
+      clearTimeout(this.prayerBootTimer);
+      this.prayerBootTimer = undefined;
+    }
+    if (this.prayerCheckTimer) {
+      clearInterval(this.prayerCheckTimer);
+      this.prayerCheckTimer = undefined;
+    }
     if (this.autonomousLoopTimer) {
       clearInterval(this.autonomousLoopTimer);
       this.autonomousLoopTimer = undefined;

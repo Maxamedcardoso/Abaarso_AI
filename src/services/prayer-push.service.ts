@@ -155,9 +155,17 @@ export function vapidKeyPairFromRaw(publicKeyB64: string, privateKeyB64: string,
 }
 
 function normalizeVapidSubject(raw?: string): string {
-  const clean = String(raw || '').trim();
-  if (clean.startsWith('mailto:') || clean.startsWith('https://')) {
+  const clean = String(raw || '').trim().replace(/\/+$/, '');
+  if (clean.startsWith('mailto:')) {
     return clean;
+  }
+  if (clean.startsWith('https://')) {
+    try {
+      const u = new URL(clean);
+      return `${u.protocol}//${u.host}`;
+    } catch {
+      return clean;
+    }
   }
   return 'mailto:cardoso-ai@abaarso.so';
 }
@@ -291,8 +299,10 @@ export class PrayerPushService {
   private initialized: boolean = false;
   private vapidKeys: VapidKeyPair | null = null;
   private schedulerTimer: NodeJS.Timeout | null = null;
+  private bootCheckTimer: NodeJS.Timeout | null = null;
   private sseListeners: Set<PrayerSseListener> = new Set();
   private lastSseDispatchedKey: string = '';
+  private inFlightDispatchKeys: Set<string> = new Set();
   private lastDispatchedSummary: { prayerKey: PrayerKey; somaliName: string; dateStr: string; sentAt: number; delivered: number } | null = null;
 
   constructor(options: PrayerPushServiceOptions) {
@@ -669,6 +679,7 @@ export class PrayerPushService {
       this.resetFailCount(sub.endpoint);
       return { ok: true, statusCode: response.status };
     } catch (err: any) {
+      console.warn(`⚠️ [PrayerPush] Push request failed (${err?.message || err}) for endpoint ${sub.endpoint.slice(0, 60)}...`);
       this.incrementFailCount(sub.endpoint);
       return { ok: false, statusCode: 0, error: err?.message || 'Push request failed' };
     }
@@ -765,18 +776,24 @@ export class PrayerPushService {
       if (sub.lastSentKey === dedupeKey) continue;
       if (!sub.enabledPrayers.includes(duePrayer.key)) continue;
 
-      // Mark before sending to guarantee at-most-once delivery per minute tick
-      this.markSubscriptionSent(sub.endpoint, dedupeKey);
+      const flightKey = `${sub.endpoint}::${dedupeKey}`;
+      if (this.inFlightDispatchKeys.has(flightKey)) continue;
+      this.inFlightDispatchKeys.add(flightKey);
       pushAttempted++;
 
-      const payload = this.buildPrayerPayload(duePrayer, schedule.dateStr, {
-        playDua: sub.playDua,
-        soundEnabled: sub.soundEnabled,
-        isTest: false,
-      });
-      const res = await this.sendPushToSubscription(sub, payload, 900);
-      if (res.ok) {
-        pushDelivered++;
+      try {
+        const payload = this.buildPrayerPayload(duePrayer, schedule.dateStr, {
+          playDua: sub.playDua,
+          soundEnabled: sub.soundEnabled,
+          isTest: false,
+        });
+        const res = await this.sendPushToSubscription(sub, payload, 900);
+        if (res.ok) {
+          this.markSubscriptionSent(sub.endpoint, dedupeKey);
+          pushDelivered++;
+        }
+      } finally {
+        this.inFlightDispatchKeys.delete(flightKey);
       }
     }
 
@@ -844,6 +861,17 @@ export class PrayerPushService {
 
   public startScheduler(intervalMs: number = 20_000): void {
     if (this.schedulerTimer) return;
+    if (!this.bootCheckTimer) {
+      this.bootCheckTimer = setTimeout(() => {
+        this.bootCheckTimer = null;
+        this.checkAndDispatchDuePrayers().catch((err: any) => {
+          console.warn(`[PrayerPush] Startup tick warning: ${err?.message || err}`);
+        });
+      }, 2500);
+      if (typeof this.bootCheckTimer.unref === 'function') {
+        this.bootCheckTimer.unref();
+      }
+    }
     this.schedulerTimer = setInterval(() => {
       this.checkAndDispatchDuePrayers().catch((err: any) => {
         console.warn(`[PrayerPush] Scheduler tick warning: ${err?.message || err}`);
@@ -856,6 +884,10 @@ export class PrayerPushService {
   }
 
   public stopScheduler(): void {
+    if (this.bootCheckTimer) {
+      clearTimeout(this.bootCheckTimer);
+      this.bootCheckTimer = null;
+    }
     if (this.schedulerTimer) {
       clearInterval(this.schedulerTimer);
       this.schedulerTimer = null;

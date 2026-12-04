@@ -11,6 +11,9 @@ import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -29,6 +32,7 @@ public class AthanPlaybackService extends Service {
     private boolean playDuaNext = true;
     private boolean playingDuaStage = false;
     private String baseUrl = "https://abaarso-ai.onrender.com";
+    private Notification lastNotification;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -56,12 +60,12 @@ public class AthanPlaybackService extends Service {
         playingDuaStage = false;
 
         ensureNotificationChannel();
-        Notification notification = buildNotification(somaliName, arabicName, timeStr, isTest);
+        lastNotification = buildNotification(somaliName, arabicName, timeStr, isTest);
 
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            startForeground(NOTIFICATION_ID, lastNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
-            startForeground(NOTIFICATION_ID, notification);
+            startForeground(NOTIFICATION_ID, lastNotification);
         }
 
         acquireWakeLock();
@@ -176,14 +180,41 @@ public class AthanPlaybackService extends Service {
             mediaPlayer.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override
                 public boolean onError(MediaPlayer mp, int what, int extra) {
-                    stopPlaybackAndSelf();
+                    keepNotificationWithFallbackChime();
                     return true;
                 }
             });
             mediaPlayer.prepareAsync();
         } catch (Exception e) {
-            stopPlaybackAndSelf();
+            keepNotificationWithFallbackChime();
         }
+    }
+
+    private void keepNotificationWithFallbackChime() {
+        releasePlayer();
+        try {
+            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            if (alarmUri != null) {
+                Ringtone rt = RingtoneManager.getRingtone(getApplicationContext(), alarmUri);
+                if (rt != null) rt.play();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            stopForeground(false);
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && lastNotification != null) {
+                nm.notify(NOTIFICATION_ID, lastNotification);
+            }
+        } catch (Exception ignored) {
+        }
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception ignored) {
+            }
+        }
+        stopSelf();
     }
 
     private void acquireWakeLock() {

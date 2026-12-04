@@ -225,7 +225,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   const prayerPushService = new PrayerPushService({
     getDatabase: () => getOwnerRefs().memory.getDatabase(),
     prayerTimesService,
-    onDataChanged: () => tenantManager?.markTenantDirty('owner', ['db'], false),
+    onDataChanged: () => tenantManager?.markTenantDirty('owner', ['db'], true),
   });
   try {
     prayerPushService.initialize();
@@ -639,7 +639,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   app.get('/api/app/prayer-times', (_req: Request, res: Response) => {
     const nowMs = Date.now();
     const eat = prayerTimesService.getEATDate(new Date(nowMs));
-    const schedule = prayerTimesService.getTodaySchedule(eat);
+    const schedule = prayerTimesService.getScheduleForEATDate(eat);
     const nowSeconds = eat.getHours() * 3600 + eat.getMinutes() * 60 + eat.getSeconds();
     let nextPrayer = schedule.prayers.find((p) => p.hour * 3600 + p.minute * 60 > nowSeconds);
     let nextPrayerSecondsRemaining = 0;

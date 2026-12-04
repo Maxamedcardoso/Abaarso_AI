@@ -67,6 +67,7 @@ export function getPrayerClientJS(): string {
     volume: 1.0,
     pushSubscribed: false,
     pushEndpoint: '',
+    pushError: '',
     vapidPublicKey: '',
     subscriberCount: 0,
     dateStr: '',
@@ -358,7 +359,11 @@ export function getPrayerClientJS(): string {
     if (badge) {
       badge.className = 'athan-status-pill ' + (isDenied ? 'denied' : (isOn ? 'on' : 'off'));
       if (isDenied) badge.textContent = 'Notifications Waa Xanniban';
-      else if (isOn) badge.textContent = hasNativeAndroidAthan() ? 'Shidan (Android Native + Web)' : (prayerState.pushSubscribed ? 'Shidan (Web Push + Cod)' : 'Shidan (Cod + Ogeysiis)');
+      else if (isOn) {
+        badge.textContent = hasNativeAndroidAthan()
+          ? 'Shidan (Android Native + Web)'
+          : (prayerState.pushSubscribed ? 'Shidan (Web Push + Cod)' : 'Shidan (Tab Furan · Push Sugaya)');
+      }
       else badge.textContent = 'Waa Dansan Yahay';
     }
 
@@ -373,7 +378,15 @@ export function getPrayerClientJS(): string {
     }
 
     if (subEl) {
-      subEl.textContent = 'Web Push Subscribers: ' + (prayerState.subscriberCount || 0) + (prayerState.pushSubscribed ? ' · Qalabkaagu wuu diiwaangashan yahay ✓' : '');
+      if (hasNativeAndroidAthan()) {
+        subEl.textContent = isOn ? 'Android Native Alarm + Foreground Service: Shidan ✓' : 'Android Native Alarm: Dansan';
+      } else if (prayerState.pushSubscribed) {
+        subEl.textContent = 'Web Push Subscribers: ' + (prayerState.subscriberCount || 0) + ' · Qalabkaagu wuu diiwaangashan yahay ✓';
+      } else if (prayerState.pushError) {
+        subEl.textContent = 'Web Push lama diiwaangelin (' + prayerState.pushError + ') · Subscribers: ' + (prayerState.subscriberCount || 0);
+      } else {
+        subEl.textContent = 'Web Push Subscribers: ' + (prayerState.subscriberCount || 0);
+      }
     }
     if (duaChk) duaChk.checked = Boolean(prayerState.playDua);
     if (volSlider) volSlider.value = String(Math.round(prayerState.volume * 100));
@@ -431,27 +444,70 @@ export function getPrayerClientJS(): string {
     } catch {}
   }
 
-  async function registerWebPushSubscription(forceResubscribe) {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+  async function waitForActiveServiceWorkerReg() {
+    if (!('serviceWorker' in navigator)) return null;
     try {
-      if (!prayerState.vapidPublicKey) await fetchPrayerPushConfig();
-      if (!prayerState.vapidPublicKey) return false;
-
       var reg = await navigator.serviceWorker.getRegistration('/');
-      if (!reg) reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-      reg = await navigator.serviceWorker.ready;
+      if (!reg) {
+        reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() { return null; });
+      }
+      var readyReg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise(function(resolve) { setTimeout(function() { resolve(reg || null); }, 5500); })
+      ]);
+      return readyReg || reg || null;
+    } catch {
+      return null;
+    }
+  }
 
+  async function registerWebPushSubscription(forceResubscribe) {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      prayerState.pushError = 'Browser-ku ma taageero Web Push';
+      return false;
+    }
+    try {
+      prayerState.pushError = '';
+      if (!prayerState.vapidPublicKey) await fetchPrayerPushConfig();
+      if (!prayerState.vapidPublicKey) {
+        prayerState.pushError = 'VAPID key lama helin';
+        return false;
+      }
+
+      var reg = await waitForActiveServiceWorkerReg();
+      if (!reg || !reg.pushManager) {
+        prayerState.pushError = 'Service Worker lama heli karin';
+        return false;
+      }
+
+      var appKeyBytes = urlBase64ToUint8Array(prayerState.vapidPublicKey);
       var sub = await reg.pushManager.getSubscription();
-      if (!sub || forceResubscribe) {
-        if (sub && forceResubscribe) {
+      var keyMismatch = Boolean(sub && !pushSubscriptionMatchesVapid(sub, prayerState.vapidPublicKey));
+      if (!sub || forceResubscribe || keyMismatch) {
+        if (sub) {
           try { await sub.unsubscribe(); } catch {}
         }
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(prayerState.vapidPublicKey)
-        });
+        try {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appKeyBytes
+          });
+        } catch (subErr) {
+          // Recover automatically if browser still held an old VAPID key subscription
+          var existingSub = await reg.pushManager.getSubscription().catch(function() { return null; });
+          if (existingSub) {
+            try { await existingSub.unsubscribe(); } catch {}
+          }
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appKeyBytes
+          });
+        }
       }
-      if (!sub) return false;
+      if (!sub) {
+        prayerState.pushError = 'Push subscription lama samayn karin';
+        return false;
+      }
 
       var subJson = typeof sub.toJSON === 'function' ? sub.toJSON() : JSON.parse(JSON.stringify(sub));
       var res = await fetch('/api/app/prayer-push/subscribe', {
@@ -469,13 +525,19 @@ export function getPrayerClientJS(): string {
       if (res.ok && data.status === 'ok') {
         prayerState.pushSubscribed = true;
         prayerState.pushEndpoint = subJson.endpoint || sub.endpoint || '';
+        prayerState.pushError = '';
         prayerState.subscriberCount = Number(data.subscriberCount || prayerState.subscriberCount);
         savePrayerPrefs();
         updatePrayerNotificationUI();
         precacheAthanAudioInSw();
         return true;
       }
-    } catch {}
+      prayerState.pushError = (data && data.message) || ('HTTP ' + res.status);
+    } catch (err) {
+      prayerState.pushError = (err && err.message) ? String(err.message).slice(0, 90) : 'Push error';
+    }
+    prayerState.pushSubscribed = false;
+    updatePrayerNotificationUI();
     return false;
   }
 
@@ -549,9 +611,9 @@ export function getPrayerClientJS(): string {
       } else if (pushed) {
         toastSafe('✅ Eedanka & Web Push Notification waa la shiday — xitaa marka aad Web-ka banaankiisa joogto!');
       } else if (/iphone|ipad|ipod/i.test(navigator.userAgent || '') && !window.navigator.standalone) {
-        toastSafe('✅ Eedanka waa la shiday! iPhone: Guji Share -> Add to Home Screen si Web Push uu u shaqeeyo banaanka.');
+        toastSafe('⚠️ iPhone: Guji Share (⬆️) -> Add to Home Screen si Web Push Notification u shaqeeyo!', true);
       } else {
-        toastSafe('✅ Eedanka & Ogeysiiska Salaadda waa la shiday!');
+        toastSafe('⚠️ Codka Eedanku wuu shidan yahay tab-ka furan, laakiin Web Push banaanka ah ma shidin' + (prayerState.pushError ? (': ' + prayerState.pushError) : ''), true);
       }
     } finally {
       if (btn) btn.disabled = false;
@@ -925,6 +987,12 @@ export function getPrayerClientJS(): string {
       if ('serviceWorker' in navigator) {
         try {
           var reg = await navigator.serviceWorker.getRegistration('/');
+          if (!reg || !reg.active) {
+            reg = await Promise.race([
+              navigator.serviceWorker.ready,
+              new Promise(function(resolve) { setTimeout(function() { resolve(reg || null); }, 1800); })
+            ]);
+          }
           if (reg && typeof reg.showNotification === 'function') {
             try {
               await reg.showNotification(title, fullOpts);
