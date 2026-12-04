@@ -1790,7 +1790,7 @@ SHURUUCDA DUGSIIYA:
               fileName: 'CARDOSO_AI_Rules_iyo_Amarrada.pdf',
               caption:
                 `📘 *CARDOSO AI — Buugga Xeerarka & Dhammaan Amarrada (PDF)*\n\n` +
-                `Dhammaan amarrada hore & kuwa cusub (\`!dir-group\`, \`!jooji-group\`, \`!off group\`, \`!podcast\`, \`!view\`, \`!maamul\` iwm) halkan ayay ku wada jiraan! ✅` +
+                `Dhammaan amarrada hore & kuwa cusub (\`!dir-group\`, \`!group-dir\`, \`!jooji-group\`, \`!off group\`, \`!podcast\`, \`!view\`, \`!maamul\` iwm) halkan ayay ku wada jiraan! ✅` +
                 (this.publicBaseUrl ? `\n🌐 Web Dashboard Rules: ${rulesWebUrl}` : ''),
             },
             { replyToMessageId: message.id }
@@ -2714,9 +2714,9 @@ SHURUUCDA DUGSIIYA:
         `• \`!link on/off/set\` — Status Link Campaign & Is-dhaafsiga Sawirka/Link-ga WhatsApp\n\n` +
         `📢 *SMART BROADCAST:*\n` +
         `• \`!fariin <qoraal>\` — U dir 50 qof oo cusub fariin shakhsiyeed\n` +
-        `• \`!dir-group <Magaca Group-ka> | <fariin>\` — U dir Private DM 20 qof oo group-kaas ah (Anti-Ban, mar labaad looma celiyo)\n` +
-        `• \`!dir-group list\` — Eeg liiska group-yada iyo inta fariinta gaadhay\n` +
-        `• \`!jooji-group\` (ama \`1jooji-group\`) — Isla markiiba jooji dirista \`!dir-group\`\n` +
+        `• \`!dir-group <Magaca Group-ka> | <fariin>\` (ama \`!group-dir\`) — U dir Private DM 20 qof oo group-kaas ah (Anti-Ban, mar labaad looma celiyo)\n` +
+        `• \`!group-dir list\` / \`!dir-group list\` — Eeg liiska group-yada iyo inta fariinta gaadhay\n` +
+        `• \`!jooji-group\` (ama \`!group-jooji\`, \`1jooji-group\`) — Isla markiiba jooji dirista \`!dir-group\`\n` +
         `• \`!contacts\` — Hubi tirada guud ee contacts-ka kaydsan`;
       await transport.sendMessage(message.chatId, helpText);
       return { handled: true, reason: 'WhatsApp management help menu' };
@@ -3945,7 +3945,7 @@ SHURUUCDA DUGSIIYA:
     }
 
     // 2a-group-stop. Immediate Stop Command for Group Private DM Broadcast (!jooji-group / 1jooji-group)
-    if (/^(?:[!./#1])?jooji[-_\s]?group$/i.test(lowerText.trim())) {
+    if (/^(?:[!./#1])?(?:jooji[-_\s]?group|group[-_\s]?jooji)$/i.test(lowerText.trim())) {
       if (!isAdminUser) {
         console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried !jooji-group — staying 100% silent.`);
         return { handled: true, reason: 'Unauthorized admin command blocked' };
@@ -3959,7 +3959,13 @@ SHURUUCDA DUGSIIYA:
     }
 
     // 2a-group-dm. Group Private DM Broadcast Command (!dir-group <Magaca Group-ka> | <Fariinta>)
-    if (/^[!./#1]dir[-_]?group(?:\s+([\s\S]*))?$/i.test(text.trim())) {
+    const isGroupDirPrefixCmd = /^[!./#1](?:dir[-_]?group|group[-_]?dir)(?:\s+([\s\S]*))?$/i.test(text.trim());
+    const isGroupDirBareAdminCmd =
+      isAdminUser &&
+      /^(?:dir[-_]?group|group[-_]?dir)(?:\s+(?:list|liis|groups|list\s+groups|liiska\s+groups?(?:-ka)?|status|help|reset(?:\s+[\s\S]*)?|[\s\S]*[|+][\s\S]*))?$/i.test(
+        text.trim()
+      );
+    if (isGroupDirPrefixCmd || isGroupDirBareAdminCmd) {
       if (!isAdminUser) {
         console.log(`⛔ [Security Block] Unauthorized user (${message.senderId}) tried !dir-group — staying 100% silent.`);
         return { handled: true, reason: 'Unauthorized admin command blocked' };
@@ -3967,15 +3973,30 @@ SHURUUCDA DUGSIIYA:
 
       const groupDm = this.whatsappManager.getGroupDmBroadcast();
       const replyChat = this.resolveStealthOwnerReplyChatId(message, transport);
-      const rawMatch = text.trim().match(/^[!./#1]dir[-_]?group(?:\s+([\s\S]*))?$/i);
+      const rawMatch = text.trim().match(/^(?:[!./#1])?(?:dir[-_]?group|group[-_]?dir)(?:\s+([\s\S]*))?$/i);
       const rawArgs = (rawMatch?.[1] || '').trim();
 
-      // 1. List / Status / Help when no args or `!dir-group list` / `!dir-group status`
-      if (!rawArgs || /^(?:list|liis|status|help)$/i.test(rawArgs)) {
-        const groups = await this.whatsappManager.listParticipatingGroups({
+      // Ensure whatsappManager is bound to the exact live transport socket & connected number before listing/sending
+      const liveSocket = transport.getSocket?.();
+      if (liveSocket) {
+        const livePhone = String(liveSocket.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+        const mgrPhone = this.whatsappManager.getConnectedPhone();
+        if (!this.whatsappManager.hasSocket() || (livePhone && livePhone !== mgrPhone)) {
+          this.whatsappManager.setSocket(liveSocket);
+        }
+      } else if (typeof (transport as any).getBotNumber === 'function') {
+        const bn = (transport as any).getBotNumber();
+        if (bn) this.whatsappManager.setBotJid(bn);
+      }
+
+      // 1. List / Status / Help when no args or `!dir-group list` / `!group-dir list` / `!group-dir list groups`
+      if (!rawArgs || /^(?:list|liis|groups|list\s+groups|liiska\s+groups?(?:-ka)?|status|help)$/i.test(rawArgs)) {
+        const detailedGroups = await this.whatsappManager.listParticipatingGroupsDetailed({
           forceRefresh: true,
           isTransportConnected: transport.isConnected,
         });
+        const groups = detailedGroups.groups;
+        const connectedPhone = this.whatsappManager.getConnectedPhone();
         groupDm.setLastGroupList(
           groups.map((g) => ({ jid: g.id, name: g.name, participantsCount: g.participantsCount }))
         );
@@ -3986,10 +4007,13 @@ SHURUUCDA DUGSIIYA:
 
         let listBody = '';
         if (groups.length === 0) {
-          listBody = '⚠️ Group-yo diyaar ah lama helin hadda. Hubi in WhatsApp-ku ku xidhan yahay.';
+          listBody = connectedPhone
+            ? `⚠️ Lambarka hadda ku xidhan (+${connectedPhone}) group-yo diyaar ah kama helin WhatsApp. Hubi in lambarkan kooxaha ku jiro.`
+            : '⚠️ Group-yo diyaar ah lama helin hadda. Hubi in WhatsApp-ku ku xidhan yahay.';
         } else {
+          const visibleLimit = 50;
           listBody = groups
-            .slice(0, 25)
+            .slice(0, visibleLimit)
             .map((g, idx) => {
               const sentCount = groupDm.getSentCountForGroup(g.id);
               const totalCount = g.participantsCount || 0;
@@ -3997,17 +4021,22 @@ SHURUUCDA DUGSIIYA:
               return `${idx + 1}. *${g.name}* (${statStr})`;
             })
             .join('\n');
+          if (groups.length > visibleLimit) {
+            listBody += `\n_...iyo ${groups.length - visibleLimit} group oo kale (isticmaal magaca group-ka si toos ah)._`;
+          }
         }
 
         const guide =
-          `📨 *[DIR-GROUP — PRIVATE DM 20 QOF DUFCADDIIBA]*\n` +
+          `📨 *[GROUP-DIR / DIR-GROUP — PRIVATE DM 20 QOF DUFCADDIIBA]*\n` +
+          (connectedPhone ? `📱 *WhatsApp-ka xidhan hadda:* +${connectedPhone} (${groups.length} groups)\n` : '') +
+          (detailedGroups.warning ? `⚠️ ${detailedGroups.warning}\n` : '') +
           activeBanner +
           `\n📋 *Group-yadaada:*\n${listBody}\n\n` +
           `✅ *Sida loo isticmaalo (Self-Chat-kaaga ka dir):*\n` +
-          `• \`!dir-group <Magaca Group-ka> | <Fariintaada>\`\n` +
-          `• Ama lambarka liiska: \`!dir-group 1 | <Fariintaada>\`\n` +
-          `• Joojin degdeg ah: \`!jooji-group\` (ama \`1jooji-group\`)\n` +
-          `• Dib u bilow liiska group-ka: \`!dir-group reset <Magaca Group-ka>\`\n\n` +
+          `• \`!group-dir <Magaca Group-ka> | <Fariintaada>\` (ama \`!dir-group\`)\n` +
+          `• Ama lambarka liiska: \`!group-dir 1 | <Fariintaada>\` (ama \`!dir-group 1 | ...\`)\n` +
+          `• Joojin degdeg ah: \`!jooji-group\` (ama \`!group-jooji\`, \`1jooji-group\`)\n` +
+          `• Dib u bilow liiska group-ka: \`!group-dir reset <Magaca Group-ka>\`\n\n` +
           `🛡️ _Anti-Ban: 20 qof dufcaddiiba • hakad 12–22s • qoraal is-bedbeddelaya xaga hore & dambe • qofna laba jeer looma diro!_`;
 
         if (replyChat) {

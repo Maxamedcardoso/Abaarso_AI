@@ -134,6 +134,11 @@ export class WhatsAppManagerService {
   private broadcastLists: Map<string, BroadcastListRecord> = new Map();
   private lastLiveGroupsFetchAt: number = 0;
   private lastGroupsFetchError: string | null = null;
+  private knownGroupsOwnerPhone: string = '';
+  private knownGroupsLegacyUntagged: boolean = false;
+  private autoManagedOwnerPhone: string = '';
+  private autoManagedLegacyUntagged: boolean = false;
+  private broadcastListsOwnerPhone: string = '';
   private autoAddConfig: Map<string, AutoAddGroupConfig> = new Map();
   private readonly governor: GroupGovernorService = groupGovernorService;
   private readonly prayerTimes: PrayerTimesService = prayerTimesService;
@@ -538,12 +543,112 @@ export class WhatsAppManagerService {
     };
   }
 
+  private normalizePhoneDigits(phoneOrJid?: string | null): string {
+    const raw = String(phoneOrJid || '').trim();
+    if (!raw || raw.toLowerCase().endsWith('@lid')) return '';
+    return raw.split(':')[0].split('@')[0].replace(/\D/g, '');
+  }
+
+  private phonesMatchForScope(phoneA?: string | null, phoneB?: string | null): boolean {
+    const a = this.normalizePhoneDigits(phoneA);
+    const b = this.normalizePhoneDigits(phoneB);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (a.length >= 9 && b.length >= 9) {
+      return a.slice(-9) === b.slice(-9);
+    }
+    return false;
+  }
+
+  private readDiskCredsPhone(): string {
+    try {
+      const credsPath = path.join(this.authDir, 'creds.json');
+      if (!fs.existsSync(credsPath)) return '';
+      const raw = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+      return this.normalizePhoneDigits(raw?.me?.id);
+    } catch {
+      return '';
+    }
+  }
+
+  public getConnectedPhone(): string {
+    const sockPhone = this.normalizePhoneDigits(this.socket?.user?.id);
+    if (sockPhone) return sockPhone;
+    const jidPhone = this.normalizePhoneDigits(this.botJid);
+    if (jidPhone) return jidPhone;
+    return this.readDiskCredsPhone();
+  }
+
+  private syncConnectedAccountScope(candidatePhone?: string): void {
+    const phone = this.normalizePhoneDigits(candidatePhone) || this.getConnectedPhone();
+    if (!phone) return;
+
+    const existingOwner = this.knownGroupsOwnerPhone || this.autoManagedOwnerPhone || this.broadcastListsOwnerPhone;
+    const knownConflict = Boolean(this.knownGroupsOwnerPhone && !this.phonesMatchForScope(this.knownGroupsOwnerPhone, phone));
+    const autoConflict = Boolean(this.autoManagedOwnerPhone && !this.phonesMatchForScope(this.autoManagedOwnerPhone, phone));
+    const bcastConflict = Boolean(this.broadcastListsOwnerPhone && !this.phonesMatchForScope(this.broadcastListsOwnerPhone, phone));
+
+    if (knownConflict || autoConflict || bcastConflict) {
+      console.log(
+        `🔄 [WhatsAppManager] Connected WhatsApp changed (${existingOwner} -> ${phone}). Clearing previous account group caches.`
+      );
+      this.resetGroupCachesForNewAccount({
+        clearAutoManaged: autoConflict,
+        newOwnerPhone: phone,
+      });
+      return;
+    }
+
+    if (!this.knownGroupsOwnerPhone && this.knownGroups.size > 0 && !this.knownGroupsLegacyUntagged) {
+      this.knownGroupsOwnerPhone = phone;
+    }
+    if (!this.autoManagedOwnerPhone) {
+      this.autoManagedOwnerPhone = phone;
+    }
+    if (!this.broadcastListsOwnerPhone) {
+      this.broadcastListsOwnerPhone = phone;
+    }
+  }
+
+  /**
+   * Clears cached groups & broadcast lists when unlinking/switching WhatsApp accounts
+   * so the previous number's groups NEVER appear under a newly paired number.
+   */
+  public resetGroupCachesForNewAccount(options?: { clearAutoManaged?: boolean; newOwnerPhone?: string }): void {
+    const nextOwner = this.normalizePhoneDigits(options?.newOwnerPhone);
+    this.knownGroups.clear();
+    this.broadcastLists.clear();
+    this.lastLiveGroupsFetchAt = 0;
+    this.lastGroupsFetchError = null;
+    this.knownGroupsOwnerPhone = nextOwner;
+    this.knownGroupsLegacyUntagged = false;
+    this.broadcastListsOwnerPhone = nextOwner;
+    this.groupDmBroadcast.setLastGroupList([]);
+    this.saveKnownGroupsCache();
+    this.saveBroadcastListsCache();
+
+    if (options?.clearAutoManaged !== false) {
+      this.autoManagedGroups.clear();
+      this.autoManagedOwnerPhone = nextOwner;
+      this.autoManagedLegacyUntagged = false;
+      this.saveAutoGroupConfig();
+    }
+  }
+
   public setSocket(socket: WASocket | null): void {
     this.socket = socket;
     if (socket?.user?.id) {
-      this.botJid = socket.user.id.split(':')[0].split('@')[0];
+      const sockId = socket.user.id.split(':')[0].split('@')[0];
+      const sockPhone = this.normalizePhoneDigits(socket.user.id);
+      if (sockPhone) {
+        this.botJid = sockPhone;
+        this.syncConnectedAccountScope(sockPhone);
+      } else if (sockId) {
+        this.botJid = sockId;
+      }
     }
     if (socket) {
+      this.syncConnectedAccountScope();
       this.startAutonomousGovernorLoop();
     } else {
       this.stopAutonomousGovernorLoop();
@@ -551,7 +656,13 @@ export class WhatsAppManagerService {
   }
 
   public setBotJid(jid: string): void {
-    this.botJid = jid.split(':')[0].split('@')[0];
+    const normalizedId = (jid || '').split(':')[0].split('@')[0];
+    if (!normalizedId) return;
+    this.botJid = normalizedId;
+    const phone = this.normalizePhoneDigits(jid);
+    if (phone) {
+      this.syncConnectedAccountScope(phone);
+    }
   }
 
   public setAIOrchestrator(ai: AIOrchestrator): void {
@@ -1849,7 +1960,19 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
   private loadAutoGroupConfig(): void {
     try {
       if (fs.existsSync(this.autoGroupStoragePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.autoGroupStoragePath, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(this.autoGroupStoragePath, 'utf8'));
+        const isWrapped = parsed && !Array.isArray(parsed) && typeof parsed === 'object' && Array.isArray(parsed.groups);
+        this.autoManagedOwnerPhone = isWrapped && typeof parsed.ownerPhone === 'string'
+          ? this.normalizePhoneDigits(parsed.ownerPhone)
+          : '';
+        this.autoManagedLegacyUntagged = Array.isArray(parsed) && parsed.length > 0;
+        const credsPhone = this.readDiskCredsPhone();
+        if (credsPhone && this.autoManagedOwnerPhone && !this.phonesMatchForScope(this.autoManagedOwnerPhone, credsPhone)) {
+          this.autoManagedOwnerPhone = credsPhone;
+          this.autoManagedLegacyUntagged = false;
+          return;
+        }
+        const raw = isWrapped ? parsed.groups : parsed;
         if (Array.isArray(raw)) {
           for (const item of raw) {
             if (item?.jid) {
@@ -1872,7 +1995,16 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       const dir = path.dirname(this.autoGroupStoragePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const list = Array.from(this.autoManagedGroups.values());
-      fs.writeFileSync(this.autoGroupStoragePath, JSON.stringify(list, null, 2), 'utf8');
+      const ownerPhone = this.autoManagedOwnerPhone || this.getConnectedPhone();
+      if (ownerPhone) {
+        this.autoManagedOwnerPhone = ownerPhone;
+        this.autoManagedLegacyUntagged = false;
+      }
+      fs.writeFileSync(
+        this.autoGroupStoragePath,
+        JSON.stringify({ ownerPhone: ownerPhone || '', updatedAt: Date.now(), groups: list }, null, 2),
+        'utf8'
+      );
     } catch (e: any) {
       console.warn(`[WhatsAppManager] Failed to save auto-managed groups config: ${e?.message}`);
     }
@@ -2281,7 +2413,9 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
     const clean = (query || '').trim();
     if (!clean) return null;
 
-    // 0. Numeric shortcut from last `!dir-group list` (e.g. "1", "2")
+    this.syncConnectedAccountScope();
+
+    // 0. Numeric shortcut from last `!dir-group list` / `!group-dir list` (e.g. "1", "2")
     if (/^\d{1,2}$/.test(clean)) {
       const idx = parseInt(clean, 10);
       const indexed = this.groupDmBroadcast.getGroupByListIndex(idx);
@@ -2304,11 +2438,14 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
 
     const lowerQuery = clean.toLowerCase();
 
-    // 2. Search socket participating groups
+    // 2. Search socket participating groups live & reconcile cache
+    let searchedLive = false;
     if (this.socket && typeof (this.socket as any).groupFetchAllParticipating === 'function') {
       try {
         const groups = await (this.socket as any).groupFetchAllParticipating();
         const list = Object.values(groups) as any[];
+        this.reconcileLiveParticipatingGroups(list);
+        searchedLive = true;
 
         // Exact match
         const exact = list.find(g => (g?.subject || '').trim().toLowerCase() === lowerQuery);
@@ -2326,7 +2463,10 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       }
     }
 
-    // 3. Fallback: check cached knownGroups & auto-managed groups
+    // 3. Fallback: check cached knownGroups & auto-managed groups ONLY when they belong to the connected phone
+    if (!searchedLive && this.hasGroupCacheAccountMismatch()) {
+      return null;
+    }
     for (const rec of this.knownGroups.values()) {
       if ((rec.name || '').trim().toLowerCase() === lowerQuery) {
         return { jid: rec.id, name: rec.name };
@@ -3550,7 +3690,23 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
   private loadKnownGroupsCache(): void {
     try {
       if (fs.existsSync(this.knownGroupsStoragePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.knownGroupsStoragePath, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(this.knownGroupsStoragePath, 'utf8'));
+        const isWrapped = parsed && !Array.isArray(parsed) && typeof parsed === 'object' && Array.isArray(parsed.groups);
+        this.knownGroupsOwnerPhone = isWrapped && typeof parsed.ownerPhone === 'string'
+          ? this.normalizePhoneDigits(parsed.ownerPhone)
+          : '';
+        // Discard pre-fix untagged raw array caches so another number's groups never leak offline
+        if (!isWrapped) {
+          this.knownGroupsLegacyUntagged = Array.isArray(parsed) && parsed.length > 0;
+          return;
+        }
+        this.knownGroupsLegacyUntagged = false;
+        const credsPhone = this.readDiskCredsPhone();
+        if (credsPhone && this.knownGroupsOwnerPhone && !this.phonesMatchForScope(this.knownGroupsOwnerPhone, credsPhone)) {
+          this.knownGroupsOwnerPhone = credsPhone;
+          return;
+        }
+        const raw = parsed.groups;
         if (Array.isArray(raw)) {
           for (const item of raw) {
             if (item?.id && typeof item.id === 'string' && item.id.endsWith('@g.us')) {
@@ -3576,7 +3732,17 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       const dir = path.dirname(this.knownGroupsStoragePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const list = Array.from(this.knownGroups.values());
-      fs.writeFileSync(this.knownGroupsStoragePath, JSON.stringify(list, null, 2), 'utf8');
+      const ownerPhone = this.knownGroupsOwnerPhone || this.getConnectedPhone();
+      if (ownerPhone) {
+        this.knownGroupsOwnerPhone = ownerPhone;
+        this.knownGroupsLegacyUntagged = false;
+      }
+      const payload = {
+        ownerPhone: ownerPhone || '',
+        updatedAt: Date.now(),
+        groups: list,
+      };
+      fs.writeFileSync(this.knownGroupsStoragePath, JSON.stringify(payload, null, 2), 'utf8');
     } catch (e: any) {
       console.warn(`[WhatsAppManager] Failed to save known groups cache: ${e?.message}`);
     }
@@ -3703,6 +3869,62 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
    * Lists all WhatsApp groups with smart live refresh, timeout protection, persistent cache
    * fallback, and automatic missing-name resolution via groupMetadata() so group names ALWAYS appear.
    */
+  private hasGroupCacheAccountMismatch(): boolean {
+    if (this.knownGroupsLegacyUntagged) return true;
+    const connectedPhone = this.getConnectedPhone();
+    if (connectedPhone && this.knownGroupsOwnerPhone && !this.phonesMatchForScope(this.knownGroupsOwnerPhone, connectedPhone)) {
+      return true;
+    }
+    return false;
+  }
+
+  private reconcileLiveParticipatingGroups(rawGroups: any[]): void {
+    const previousSnapshot = new Map(this.knownGroups);
+    const connectedPhone = this.getConnectedPhone();
+    if (connectedPhone) {
+      this.knownGroupsOwnerPhone = connectedPhone;
+    }
+    this.knownGroupsLegacyUntagged = false;
+    this.knownGroups.clear();
+
+    const liveIds = new Set<string>();
+    if (Array.isArray(rawGroups)) {
+      for (const g of rawGroups) {
+        const id = typeof g?.id === 'string' ? g.id.trim() : '';
+        if (id && id.endsWith('@g.us')) {
+          liveIds.add(id);
+          const prev = previousSnapshot.get(id);
+          if (prev) {
+            this.knownGroups.set(id, prev);
+          }
+        }
+      }
+      if (rawGroups.length > 0) {
+        this.recordDiscoveredGroups(rawGroups, false);
+      }
+    }
+    this.saveKnownGroupsCache();
+
+    let autoChanged = false;
+    for (const jid of Array.from(this.autoManagedGroups.keys())) {
+      if (!liveIds.has(jid)) {
+        this.autoManagedGroups.delete(jid);
+        autoChanged = true;
+      }
+    }
+    if (connectedPhone && !this.phonesMatchForScope(this.autoManagedOwnerPhone, connectedPhone)) {
+      this.autoManagedOwnerPhone = connectedPhone;
+      autoChanged = true;
+    }
+    if (this.autoManagedLegacyUntagged) {
+      this.autoManagedLegacyUntagged = false;
+      autoChanged = true;
+    }
+    if (autoChanged) {
+      this.saveAutoGroupConfig();
+    }
+  }
+
   public async listParticipatingGroupsDetailed(options?: {
     forceRefresh?: boolean;
     isTransportConnected?: boolean;
@@ -3713,9 +3935,10 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
     warning?: string;
     refreshedLive: boolean;
   }> {
+    this.syncConnectedAccountScope();
     const connected = Boolean(this.socket) && options?.isTransportConnected !== false;
     const forceRefresh = Boolean(options?.forceRefresh);
-    const cacheFresh = this.knownGroups.size > 0 && (Date.now() - this.lastLiveGroupsFetchAt) < 45_000;
+    const cacheFresh = !this.hasGroupCacheAccountMismatch() && this.knownGroups.size > 0 && (Date.now() - this.lastLiveGroupsFetchAt) < 45_000;
     let refreshedLive = false;
     let liveCount = 0;
     let warning: string | undefined;
@@ -3729,55 +3952,58 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
         );
         const values = groupsObj && typeof groupsObj === 'object' ? Object.values(groupsObj) : [];
         liveCount = values.length;
-        if (values.length > 0) {
-          this.recordDiscoveredGroups(values, true);
-        }
+        this.reconcileLiveParticipatingGroups(values);
         this.lastLiveGroupsFetchAt = Date.now();
         this.lastGroupsFetchError = null;
         refreshedLive = true;
       } catch (err: any) {
         const errMsg = err?.message || String(err);
         this.lastGroupsFetchError = errMsg;
-        console.warn(`[WhatsAppManager] Error listing participating groups (falling back to ${this.knownGroups.size} cached groups): ${errMsg}`);
-        warning = this.knownGroups.size > 0
+        const canFallback = !this.hasGroupCacheAccountMismatch() && this.knownGroups.size > 0;
+        console.warn(`[WhatsAppManager] Error listing participating groups (falling back to ${canFallback ? this.knownGroups.size : 0} cached groups): ${errMsg}`);
+        warning = canFallback
           ? `WhatsApp live refresh wuu gaabiyay (${errMsg}) — waxaa la soo bandhigay liiska kaydsan (${this.knownGroups.size} kooxood).`
-          : `WhatsApp kooxaha lama soo qaadi karin hadda (${errMsg}). Hubi in WhatsApp-ku online yahay kadibna guji Refresh.`;
+          : `WhatsApp kooxaha lama soo qaadi karin hadda (${errMsg}). Hubi in WhatsApp-ku online yahay kadibna mar kale tijaabi.`;
       }
     } else if (!connected) {
-      warning = this.knownGroups.size > 0
+      const canFallback = !this.hasGroupCacheAccountMismatch() && this.knownGroups.size > 0;
+      warning = canFallback
         ? `WhatsApp-ka mulkiiluhu hadda waa Offline — waxaa muuqda liiskii u dambeeyay ee kaydsanaa (${this.knownGroups.size} kooxood).`
-        : 'WhatsApp-ka mulkiiluhu hadda waa Offline — ku xidh Owner Studio kadibna guji Refresh.';
+        : 'WhatsApp-ka mulkiiluhu hadda waa Offline — ku xidh Owner Studio kadibna mar kale tijaabi.';
     }
 
-    // Merge knownGroups + autoManagedGroups into one deduplicated map
+    // Merge knownGroups + (offline fallback only) autoManagedGroups into one deduplicated map
+    const blockStaleFallback = !refreshedLive && this.hasGroupCacheAccountMismatch();
     const merged = new Map<string, ParticipatingGroupItem>();
-    for (const g of this.knownGroups.values()) {
-      merged.set(g.id, {
-        id: g.id,
-        name: g.name || g.id,
-        participantsCount: g.participantsCount || 0,
-        isManaged: this.isGroupAutoManaged(g.id),
-        isAdmin: g.isAdmin,
-        role: g.role,
-      });
-    }
-
-    for (const [jid, info] of this.autoManagedGroups.entries()) {
-      const existing = merged.get(jid);
-      if (existing) {
-        existing.isManaged = true;
-        if (!this.isRealGroupName(existing.name, jid) && this.isRealGroupName(info.name, jid)) {
-          existing.name = info.name;
-        }
-      } else {
-        merged.set(jid, {
-          id: jid,
-          name: this.isRealGroupName(info.name, jid) ? info.name : jid,
-          participantsCount: 0,
-          isManaged: true,
-          isAdmin: false,
-          role: 'member',
+    if (!blockStaleFallback) {
+      for (const g of this.knownGroups.values()) {
+        merged.set(g.id, {
+          id: g.id,
+          name: g.name || g.id,
+          participantsCount: g.participantsCount || 0,
+          isManaged: this.isGroupAutoManaged(g.id),
+          isAdmin: g.isAdmin,
+          role: g.role,
         });
+      }
+
+      for (const [jid, info] of this.autoManagedGroups.entries()) {
+        const existing = merged.get(jid);
+        if (existing) {
+          existing.isManaged = true;
+          if (!this.isRealGroupName(existing.name, jid) && this.isRealGroupName(info.name, jid)) {
+            existing.name = info.name;
+          }
+        } else if (!refreshedLive) {
+          merged.set(jid, {
+            id: jid,
+            name: this.isRealGroupName(info.name, jid) ? info.name : jid,
+            participantsCount: 0,
+            isManaged: true,
+            isAdmin: false,
+            role: 'member',
+          });
+        }
       }
     }
 
@@ -4159,7 +4385,20 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
   private loadBroadcastListsCache(): void {
     try {
       if (fs.existsSync(this.broadcastListsStoragePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.broadcastListsStoragePath, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(this.broadcastListsStoragePath, 'utf8'));
+        const isWrapped = parsed && !Array.isArray(parsed) && typeof parsed === 'object' && Array.isArray(parsed.lists);
+        this.broadcastListsOwnerPhone = isWrapped && typeof parsed.ownerPhone === 'string'
+          ? this.normalizePhoneDigits(parsed.ownerPhone)
+          : '';
+        if (!isWrapped) {
+          return;
+        }
+        const credsPhone = this.readDiskCredsPhone();
+        if (credsPhone && this.broadcastListsOwnerPhone && !this.phonesMatchForScope(this.broadcastListsOwnerPhone, credsPhone)) {
+          this.broadcastListsOwnerPhone = credsPhone;
+          return;
+        }
+        const raw = parsed.lists;
         if (Array.isArray(raw)) {
           for (const item of raw) {
             if (item?.id && this.isBroadcastListJid(item.id)) {
@@ -4192,7 +4431,15 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       const dir = path.dirname(this.broadcastListsStoragePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const list = Array.from(this.broadcastLists.values());
-      fs.writeFileSync(this.broadcastListsStoragePath, JSON.stringify(list, null, 2), 'utf8');
+      const ownerPhone = this.broadcastListsOwnerPhone || this.getConnectedPhone();
+      if (ownerPhone) {
+        this.broadcastListsOwnerPhone = ownerPhone;
+      }
+      fs.writeFileSync(
+        this.broadcastListsStoragePath,
+        JSON.stringify({ ownerPhone: ownerPhone || '', updatedAt: Date.now(), lists: list }, null, 2),
+        'utf8'
+      );
     } catch (e: any) {
       console.warn(`[WhatsAppManager] Failed to save broadcast lists cache: ${e?.message}`);
     }

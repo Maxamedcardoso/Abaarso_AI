@@ -865,6 +865,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.pairingError = null;
     this.pairingPhone = null;
     this.contactsResyncAttempted = false;
+    this.whatsappManager.resetGroupCachesForNewAccount({ clearAutoManaged: false });
     this.whatsappManager.setSocket(null);
     if (!this.manualStopped) {
       this.reconnectTimer = setTimeout(() => this.start({ skipEnvRestore: true }), 1500);
@@ -1538,6 +1539,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           this.pairingCodeExpiresAt = null;
           this.pairingPhone = null;
           console.warn(`⚠️ [WhatsAppBaileys:${this.tenantId}] Session expired or unlinked (401 Logged Out). Purging stale auth...`);
+          this.whatsappManager.resetGroupCachesForNewAccount({ clearAutoManaged: false });
           this.purgeAuthFilesForFreshPairing(true);
           // Only auto-restart background QR listener for primary owner; subscribers stay paused cleanly until Web Studio pairing!
           if (!this.manualStopped && this.tenantId === 'owner') {
@@ -2782,9 +2784,22 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       lowerText.startsWith('1jooji-group') ||
       lowerText.startsWith('1jooji_group') ||
       lowerText.startsWith('jooji-group') ||
+      lowerText.startsWith('!group-jooji') ||
+      lowerText.startsWith('!group_jooji') ||
+      lowerText.startsWith('1group-jooji') ||
+      lowerText.startsWith('group-jooji') ||
       lowerText.startsWith('!dir-group') ||
       lowerText.startsWith('!dir_group') ||
+      lowerText.startsWith('.dir-group') ||
+      lowerText.startsWith('/dir-group') ||
       lowerText.startsWith('1dir-group') ||
+      lowerText.startsWith('!group-dir') ||
+      lowerText.startsWith('!group_dir') ||
+      lowerText.startsWith('.group-dir') ||
+      lowerText.startsWith('/group-dir') ||
+      lowerText.startsWith('#group-dir') ||
+      lowerText.startsWith('1group-dir') ||
+      lowerText.startsWith('group-dir') ||
       lowerText.startsWith('!dar') ||
       lowerText.startsWith('!add') ||
       lowerText.startsWith('!kudar') ||
