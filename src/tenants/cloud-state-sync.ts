@@ -194,19 +194,30 @@ export class CloudStateSync {
   }
 
   /**
-   * Transient lock/temp files and status@broadcast sender-key files MUST NOT be snapshotted across restarts
-   * (status@broadcast always starts fresh on iteration 0 so story broadcasts never hit sender-key desync).
+   * Ephemeral Signal Double Ratchet & SenderKey files MUST NEVER be snapshotted or restored across
+   * cloud restarts / Render zero-downtime deploys!
    *
-   * IMPORTANT: Working pairwise `session-*.json` and group `sender-key-*.json` files ARE preserved cleanly
-   * across Render deploys (flushed during graceful SIGTERM shutdown after sockets close), preventing mass
-   * cold-boot Signal ratchet wipes ("Waiting for this message") for active contacts! If any single peer's
-   * session ever drifts, `SignalRetryHandler` self-heals that individual device cleanly on retry #1.
+   * WHY (Signal Protocol Double Ratchet Invariant):
+   * On Render zero-downtime deploys, the new container boots and restores from Postgres BEFORE the
+   * old container receives SIGTERM. Restoring even a 5-second-old `session-*.json` or `sender-key-*.json`
+   * rolls back our sending chain counter behind what the recipient's phone AND our own primary phone
+   * already advanced to — guaranteeing `MessageCounterError` / `Bad MAC` ("Waiting for this message")
+   * on BOTH phones simultaneously!
+   *
+   * Instead, CloudStateSync preserves ALL permanent auth & recovery state:
+   *   - `creds.json` (identity keys, ADV certificate, registration, me.id, me.lid)
+   *   - `pre-key-*.json` (our uploaded One-Time PreKeys so incoming pkmsg ALWAYS decrypts!)
+   *   - `app-state-sync-key-*.json` & `app-state-sync-version-*.json`
+   *   - `outbound-retry-cache.json` (last 300 sent messages for instant retry recovery!)
+   * On cold boot after a deploy, every first outgoing DM/group cleanly fetches fresh prekeys and sends
+   * an X3DH `pkmsg` + `<device-identity>` (or fresh SenderKey + SKDM) that decrypts 100% on try #1!
    */
   public static isEphemeralSignalRatchetFile(filename: string): boolean {
     return (
       filename.endsWith('.tmp') ||
-      filename.startsWith('sender-key-status@broadcast') ||
-      filename.startsWith('sender-key-memory-status@broadcast')
+      filename.startsWith('session-') ||
+      filename.startsWith('sender-key-') ||
+      filename.startsWith('sender-key-memory-')
     );
   }
 

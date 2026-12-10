@@ -110,6 +110,7 @@ export class WhatsAppManagerService {
   private configuredAdminPhones: string[] | null = null;
   private postedStatuses: Map<string, PostedStatusRecord> = new Map();
   private inProgressDeletes: Set<string> = new Set();
+  private lastOwnerSessionHealAt: Map<string, number> = new Map();
   private rejectAllCalls: boolean = false;
   private rejectedCallNumbers: Set<string> = new Set();
   private allowedCallNumbers: Set<string> = new Set();
@@ -1026,7 +1027,11 @@ export class WhatsAppManagerService {
         }
       }
 
-      if (hasPendingPreKey && chainEntries.length <= 1 && maxCounter >= 5) {
+      // On LID-migrated WhatsApp accounts the owner's primary phone often replies over its `@lid`
+      // session rather than PN `:0`, so `pendingPreKey` with `chains === 1` can reach counters of 10-40
+      // during normal healthy chats. Only treat an unacknowledged PreKey session as genuinely wedged
+      // once `maxCounter >= 50` (and enforce a 30-minute cooldown unless forced by a retry receipt).
+      if (hasPendingPreKey && chainEntries.length <= 1 && maxCounter >= 50) {
         return {
           stale: true,
           reason: `unacknowledged PreKey session (counter=${maxCounter}, chains=${chainEntries.length})`,
@@ -1091,6 +1096,16 @@ export class WhatsAppManagerService {
       if (!force && !check.stale) {
         continue;
       }
+
+      // Rate-limit automatic (non-forced) owner session refreshes to at most once every 30 minutes
+      // per owner number so we never burn the owner phone's One-Time PreKeys in a tight loop!
+      if (!force) {
+        const lastHeal = this.lastOwnerSessionHealAt.get(signalId) || 0;
+        if (Date.now() - lastHeal < 30 * 60_000) {
+          continue;
+        }
+      }
+      this.lastOwnerSessionHealAt.set(signalId, Date.now());
 
       const reason = force ? 'forced by retry' : (check.reason || 'stale session');
       console.warn(`⚠️ [WhatsApp Status] Refreshing primary phone Signal session ${signalId} (${reason})...`);

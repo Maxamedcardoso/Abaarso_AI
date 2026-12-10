@@ -4,8 +4,6 @@ import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
-  makeCacheableSignalKeyStore,
-  useMultiFileAuthState,
   proto,
   WASocket,
   downloadContentFromMessage,
@@ -13,6 +11,7 @@ import makeWASocket, {
   generateMessageIDV2,
   generateWAMessageContent,
   getBinaryNodeChild,
+  getBinaryNodeChildren,
   jidNormalizedUser,
 } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-terminal';
@@ -24,6 +23,11 @@ import { IMessagingTransport, IncomingMessage, OutgoingMessageOptions, OutgoingM
 import { MediaProcessorService } from '../services/media-processor.service.js';
 import { PhotoEditorService } from '../services/photo-editor.service.js';
 import { SignalRetryHandler, resolveGroupMeLid } from '../services/signal-retry-handler.js';
+import {
+  useAtomicMultiFileAuthState,
+  makeCleanCacheableKeyStore,
+  installSerializedSignalTransactions,
+} from '../services/serialized-signal-key-store.js';
 import {
   VoiceReplyService,
   generateSpeechWaveform,
@@ -186,6 +190,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   private consecutiveBufferTicks: number = 0;
   /** Persistent retry-counter cache shared across socket reconnects so Signal retries never loop or drop. */
   private msgRetryCounterCache: BoundedTtlCache = new BoundedTtlCache(3_600_000, 2000);
+  /** Explicitly controlled USync device cache so identity/device notifications and retries can immediately evict stale device lists. */
+  private userDevicesCache: BoundedTtlCache = new BoundedTtlCache(5 * 60_000, 2000);
   /** Short-TTL (3m) group metadata cache so group encryption & SKDM retries never stall or drop participants. */
   private groupMetadataCache: Map<string, { metadata: any; fetchedAt: number }> = new Map();
   /** Universal disk-persisted outbound message cache so Signal retry receipts NEVER get `undefined` ("Waiting for this message"). */
@@ -230,8 +236,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       tenantId: this.tenantId,
       authDir: this.authDir,
       getCachedMessage: (key) => this.lookupCachedOutboundMessage(key),
+      getCachedEntry: (key) => this.lookupCachedOutboundEntry(key),
       getCachedGroupMetadata: (jid) => this.getCachedGroupMetadata(jid),
       getAlternateJid: (jid) => this.getFallbackAlternateChatId(jid),
+      onDeviceCacheInvalidate: (jid) => this.invalidateDeviceCacheForJid(jid),
       checkAndIncrementRetryCounter: (msgId, participant, maxRetries = 5) => {
         const cacheKey = `${msgId}:${participant}`;
         const prev = this.msgRetryCounterCache.get<number>(cacheKey) || 0;
@@ -1204,7 +1212,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     // Reload disk-persisted outbound retry cache (in case CloudStateSync restored it before start)
     this.loadOutboundRetryCacheFromDisk();
 
-    const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
+    const { state, saveCreds } = await useAtomicMultiFileAuthState(this.authDir);
+    const cleanKeyStore = makeCleanCacheableKeyStore(state.keys);
     const waVersion = await this.resolveLatestWaVersion(Boolean(options?.forceRefreshVersion));
     this.lastWaVersionUsed = waVersion;
 
@@ -1214,13 +1223,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       version: waVersion,
       auth: {
         creds: state.creds,
-        // Cache Signal keys in memory to prevent concurrent disk ratchet races ("Waiting for this message")
-        keys: makeCacheableSignalKeyStore(state.keys, logger),
+        // Clean cacheable store backed by atomic disk writes; upgraded in-place below with mutex-serialized transactions
+        keys: cleanKeyStore as any,
       },
       printQRInTerminal: false, // We handle QR with qrcode-terminal
       logger,
       browser: Browsers.ubuntu('Chrome'),
       connectTimeoutMs: 30_000,
+      defaultQueryTimeoutMs: 25_000,
       keepAliveIntervalMs: 25_000,
       syncFullHistory: false, // Do not dump hundreds of old historical chat messages on every connect
       shouldSyncHistoryMessage: () => false,
@@ -1228,9 +1238,17 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       markOnlineOnConnect: true, // Ensure WhatsApp marks companion available and streams status@broadcast events
       emitOwnEvents: false, // Prevents Baileys 6.7.x sendMessage -> upsertMessage -> ev.buffer() stuck-buffer trap
       msgRetryCounterCache: this.msgRetryCounterCache,
+      userDevicesCache: this.userDevicesCache,
       maxMsgRetryCount: 5,
       cachedGroupMetadata: async (jid: string) => this.getCachedGroupMetadata(jid),
       getMessage: async (key) => this.getMessageForRetry(key),
+    });
+
+    // Replace Baileys 6.7.x's non-mutex `addTransactionCapability` in-place on `socket.authState.keys`
+    // so concurrent sends, decrypts, retries, and prekey uploads NEVER interleave or lose Signal ratchet updates!
+    installSerializedSignalTransactions(this.socket, cleanKeyStore, {
+      maxCommitRetries: 5,
+      delayBetweenTriesMs: 250,
     });
 
     // Fix Baileys 6.7.9 GroupCipher.encrypt off-by-one iteration bug (`iteration === 0 ? 0 : iteration + 1` -> `iteration`)
@@ -1458,6 +1476,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     this.socket.ev.on('creds.update', async () => {
       const saveTask = (async () => {
         try {
+          // Never persist a temporary empty-string `me.lid = ''` guard onto disk
+          if (state?.creds?.me && state.creds.me.lid === '') {
+            delete state.creds.me.lid;
+          }
           await saveCreds();
           this.writeAtomicCredsBackup();
           this.onCredsSaved?.();
@@ -3821,6 +3843,55 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   }
 
   /**
+   * Pure cache lookup (including in-flight send wait up to 8s) returning BOTH the cached
+   * `proto.IMessage` AND its original `remoteJid` so `SignalRetryHandler` knows the exact
+   * destination chat JID even on self-device `@lid` retries.
+   */
+  private async lookupCachedOutboundEntry(key: {
+    id?: string | null;
+    remoteJid?: string | null;
+    participant?: string | null;
+  }): Promise<{ message: proto.IMessage; remoteJid?: string } | undefined> {
+    const msgId = key?.id ? String(key.id) : '';
+    if (!msgId) return undefined;
+    if (key.remoteJid === 'status@broadcast') {
+      const st = this.sentStatusMessages.get(msgId);
+      return st?.message ? { message: st.message, remoteJid: 'status@broadcast' } : undefined;
+    }
+
+    const cachedOutbound = this.outboundRetryMessages.get(msgId);
+    if (cachedOutbound?.message) {
+      return { message: cachedOutbound.message, remoteJid: cachedOutbound.remoteJid };
+    }
+    const cachedRaw = this.rawMessages.get(msgId);
+    if (cachedRaw?.message) {
+      return { message: cachedRaw.message, remoteJid: cachedRaw.key?.remoteJid };
+    }
+
+    if (this.inFlightOutboundMessages.has(msgId)) {
+      const inflight = this.inFlightOutboundMessages.get(msgId);
+      if (inflight) {
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const found = await Promise.race([
+            inflight.promise,
+            new Promise<undefined>((resolve) => {
+              timer = setTimeout(() => resolve(undefined), 8000);
+            }),
+          ]);
+          if (found) {
+            const refreshed = this.outboundRetryMessages.get(msgId);
+            return { message: found, remoteJid: refreshed?.remoteJid };
+          }
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Pure cache lookup (including in-flight send wait up to 8s) used by `SignalRetryHandler`.
    */
   private async lookupCachedOutboundMessage(key: {
@@ -3828,33 +3899,169 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     remoteJid?: string | null;
     participant?: string | null;
   }): Promise<proto.IMessage | undefined> {
-    const msgId = key?.id ? String(key.id) : '';
-    if (!msgId) return undefined;
-    if (key.remoteJid === 'status@broadcast') {
-      return this.sentStatusMessages.get(msgId)?.message;
+    const entry = await this.lookupCachedOutboundEntry(key);
+    return entry?.message;
+  }
+
+  /**
+   * Evicts a user (and any mapped PN <-> LID alternate) from Baileys' USync `userDevicesCache`
+   * so added/removed/reinstalled phones are discovered immediately on the next send.
+   */
+  public invalidateDeviceCacheForJid(jid: string): void {
+    const clean = String(jid || '').trim();
+    if (!clean) return;
+    const users = new Set<string>();
+    const bare = clean.split('@')[0]?.split(':')[0];
+    if (bare) users.add(bare);
+
+    const alt = this.getFallbackAlternateChatId(clean);
+    if (alt) {
+      const altBare = alt.split('@')[0]?.split(':')[0];
+      if (altBare) users.add(altBare);
+    }
+    for (const u of users) {
+      this.userDevicesCache.del(u);
+    }
+  }
+
+  /**
+   * Purges all local pairwise Signal sessions (`session-<user>.*.json` + key-store entries)
+   * when WhatsApp delivers `<notification type="encrypt"><identity/></notification>` (peer
+   * reinstalled WhatsApp or rotated security code) or when a linked device is removed.
+   * Baileys 6.7.x explicitly leaves identity-change handling unimplemented (`// not handling right now`),
+   * which causes every future outgoing message to that contact to get stuck on "Waiting for this message"!
+   */
+  public async purgeSessionsForIdentityChange(
+    jid: string,
+    socket: any = this.socket,
+    specificDeviceJids?: string[]
+  ): Promise<number> {
+    const keys = socket?.authState?.keys;
+    const sigRepo = socket?.signalRepository;
+    const users = new Set<string>();
+
+    const clean = String(jid || '').trim();
+    if (clean) {
+      const bare = clean.split('@')[0]?.split(':')[0];
+      if (bare) users.add(bare);
+      const alt = this.getFallbackAlternateChatId(clean);
+      if (alt) {
+        const altBare = alt.split('@')[0]?.split(':')[0];
+        if (altBare) users.add(altBare);
+      }
+      this.invalidateDeviceCacheForJid(clean);
+      this.signalRetryHandler.clearFreshSessionMarker(clean);
+      if (alt) this.signalRetryHandler.clearFreshSessionMarker(alt);
     }
 
-    let found: proto.IMessage | undefined =
-      this.outboundRetryMessages.get(msgId)?.message ||
-      this.rawMessages.get(msgId)?.message;
+    const signalIdsToDelete = new Set<string>();
 
-    if (!found && this.inFlightOutboundMessages.has(msgId)) {
-      const inflight = this.inFlightOutboundMessages.get(msgId);
-      if (inflight) {
-        let timer: NodeJS.Timeout | undefined;
-        try {
-          found = await Promise.race([
-            inflight.promise,
-            new Promise<undefined>((resolve) => {
-              timer = setTimeout(() => resolve(undefined), 8000);
-            }),
-          ]);
-        } finally {
-          if (timer) clearTimeout(timer);
+    if (Array.isArray(specificDeviceJids) && specificDeviceJids.length > 0) {
+      for (const devJid of specificDeviceJids) {
+        const devClean = String(devJid || '').trim();
+        if (!devClean) continue;
+        this.signalRetryHandler.clearFreshSessionMarker(devClean);
+        if (sigRepo && typeof sigRepo.jidToSignalProtocolAddress === 'function') {
+          try {
+            const addr = String(sigRepo.jidToSignalProtocolAddress(devClean));
+            if (addr) signalIdsToDelete.add(addr);
+          } catch {}
+        } else {
+          const u = devClean.split('@')[0]?.split(':')[0];
+          const d = devClean.includes(':') ? devClean.split(':')[1]?.split('@')[0] : '0';
+          if (u) signalIdsToDelete.add(`${u}.${d || '0'}`);
         }
       }
+    } else {
+      // Full identity rotation: purge device 0 + any existing `session-<user>.*.json` files on disk
+      for (const u of users) {
+        signalIdsToDelete.add(`${u}.0`);
+      }
+      try {
+        if (fs.existsSync(this.authDir)) {
+          for (const f of fs.readdirSync(this.authDir)) {
+            if (!f.startsWith('session-') || !f.endsWith('.json')) continue;
+            const stem = f.slice('session-'.length, -'.json'.length);
+            const fileUser = stem.split('.')[0];
+            if (fileUser && users.has(fileUser)) {
+              signalIdsToDelete.add(stem);
+            }
+          }
+        }
+      } catch {}
     }
-    return found;
+
+    if (signalIdsToDelete.size === 0) return 0;
+
+    const sessionNulls: Record<string, null> = {};
+    for (const signalId of signalIdsToDelete) {
+      sessionNulls[signalId] = null;
+      const safeFile = path.join(this.authDir, `session-${signalId.replace(/\//g, '__').replace(/:/g, '-')}.json`);
+      if (fs.existsSync(safeFile)) {
+        try {
+          fs.unlinkSync(safeFile);
+        } catch {}
+      }
+    }
+
+    try {
+      await keys?.set?.({ session: sessionNulls });
+    } catch {}
+
+    return signalIdsToDelete.size;
+  }
+
+  /**
+   * Handles WhatsApp `<notification type="encrypt">` (`<identity/>` change) and `<notification type="devices">`
+   * stanzas that Baileys 6.7.x ignores, preventing permanent "Waiting for this message" when a contact
+   * reinstalls WhatsApp, switches phones, or adds/removes linked devices!
+   */
+  public async handleEncryptOrDeviceNotification(node: any, socket: any = this.socket): Promise<boolean> {
+    const notifType = node?.attrs?.type;
+    if (notifType === 'encrypt') {
+      const from = String(node?.attrs?.from || '').trim();
+      const identityNode = getBinaryNodeChild(node, 'identity');
+      if (identityNode && from && from !== 's.whatsapp.net') {
+        const purged = await this.purgeSessionsForIdentityChange(from, socket);
+        console.warn(
+          `🔑 [Identity Change:${this.tenantId}] ${from} changed Signal identity — purged ${purged} stale session(s) & evicted device cache so next message opens a fresh pkmsg session.`
+        );
+        this.recordDmTrace('identity_reset', from, `Purged ${purged} stale session(s) after identity change`);
+        return true;
+      }
+      return false;
+    }
+
+    if (notifType === 'devices') {
+      const from = String(node?.attrs?.from || '').trim();
+      const children = Array.isArray(node?.content) ? node.content : [];
+      let handled = false;
+      for (const child of children) {
+        const targetJid = String(child?.attrs?.jid || from || '').trim();
+        if (targetJid) {
+          this.invalidateDeviceCacheForJid(targetJid);
+          handled = true;
+        }
+        if (child?.tag === 'remove') {
+          const removedDevices = getBinaryNodeChildren(child, 'device')
+            .map((d: any) => String(d?.attrs?.jid || '').trim())
+            .filter(Boolean);
+          if (removedDevices.length > 0) {
+            await this.purgeSessionsForIdentityChange(targetJid, socket, removedDevices);
+            console.log(
+              `📱 [Devices Sync:${this.tenantId}] Purged ${removedDevices.length} removed device session(s) for ${targetJid || from}.`
+            );
+          }
+        } else if (child?.tag === 'add' || child?.tag === 'update') {
+          console.log(
+            `📱 [Devices Sync:${this.tenantId}] Evicted USync device cache for ${targetJid || from} (${child.tag}).`
+          );
+        }
+      }
+      return handled;
+    }
+
+    return false;
   }
 
   public async getCachedGroupMetadata(jid: string): Promise<any | undefined> {
@@ -4069,9 +4276,22 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   public installSignalAndSendGuards(socket: any): void {
     if (!socket) return;
 
-    // 0. Install spec-compliant `<receipt type="retry">` handler (fixes Baileys 6.7.x's broken `fromMe`
-    //    drop, ignored inline `<keys>` prekey bundles, missing `count` on `<enc>`, and LID group retries!)
+    // 0. Install spec-compliant `<receipt type="retry">` handler (direct top-level `<enc>` for 1:1 DM retries,
+    //    per-JID serialization, inline `<keys>` injection, burst session reuse, owner LID detection & LID group retries!)
     this.signalRetryHandler.installOnSocket(socket);
+
+    // 0a. Install identity-change / device-list notification self-healing AND server `<ack error="479">` retry fallback
+    if (socket.ws && typeof socket.ws.on === 'function' && !(socket.ws as any).__cardosoSignalNotifHooked) {
+      (socket.ws as any).__cardosoSignalNotifHooked = true;
+      socket.ws.on('CB:notification', (node: any) => {
+        this.handleEncryptOrDeviceNotification(node, socket).catch(() => {});
+      });
+      socket.ws.on('CB:ack', (node: any) => {
+        if (node?.attrs?.class === 'message' && node?.attrs?.error) {
+          this.signalRetryHandler.handleServerAckError(socket, node).catch(() => {});
+        }
+      });
+    }
 
     // 0b. Fix Baileys 6.7.x `messages-send.js:358` LID-group SenderKey bug:
     //     When sending to a modern `addressingMode === 'lid'` group, Baileys passes our PN `meId` instead
@@ -4176,38 +4396,30 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         try {
           return await origEncrypt(args);
         } catch (err: any) {
-          const targetUser = args?.jid?.split(':')[0]?.split('@')[0] || '';
           const targetDevice = args?.jid?.split(':')[1]?.split('@')[0] || '0';
           const isPrimaryDevice = targetDevice === '0' || !args?.jid?.includes(':');
-
-          // 1. If PN failed for the host account itself, retry using its companion LID mapping
-          try {
-            const myPhone = socket?.user?.id?.split(':')[0]?.split('@')[0];
-            const myLid = (socket?.user as any)?.lid?.split(':')[0]?.split('@')[0];
-            if (myPhone && myLid && targetUser === myPhone) {
-              const lidJid = `${myLid}:${targetDevice}@lid`;
-              const lidRes = await origEncrypt({ jid: lidJid, data: args.data });
-              if (lidRes?.ciphertext && lidRes.ciphertext.length > 0) {
-                return lidRes;
-              }
-            }
-          } catch {}
 
           const errMsg = String(err?.message || err || '');
           const isSessionErr =
             errMsg.includes('No session record') ||
+            errMsg.includes('No sessions') ||
             errMsg.includes('Session') ||
             errMsg.includes('session') ||
             errMsg.includes('MAC');
 
-          // 2. For real 1-on-1 DMs / groups (NOT status@broadcast), self-heal the Signal session
-          //    via assertSessions([jid], true) and retry encryption ONCE before giving up!
+          // 1. For real 1-on-1 DMs / groups (NOT status@broadcast), self-heal the EXACT target JID's
+          //    Signal session via assertSessions([args.jid], true) and retry encryption ONCE!
+          //    CRITICAL: NEVER substitute a different `@lid` session's ciphertext into a `@s.whatsapp.net`
+          //    `<to>` node — cross-JID ciphertext substitution guarantees Bad MAC ("Waiting for this message")!
           if (isSessionErr && this.activeStatusRelayDepth === 0 && typeof socket.assertSessions === 'function') {
             try {
-              if (errMsg.includes('MAC') && typeof sigRepo.jidToSignalProtocolAddress === 'function') {
+              if (typeof sigRepo.jidToSignalProtocolAddress === 'function') {
                 const signalId = String(sigRepo.jidToSignalProtocolAddress(args.jid));
-                await socket?.authState?.keys?.set?.({ session: { [signalId]: null } }).catch(() => {});
+                if (signalId && (errMsg.includes('MAC') || errMsg.includes('No open session'))) {
+                  await socket?.authState?.keys?.set?.({ session: { [signalId]: null } }).catch(() => {});
+                }
               }
+              this.signalRetryHandler.clearFreshSessionMarker(args.jid);
               await socket.assertSessions([args.jid], true);
               const healed = await origEncrypt(args);
               if (healed?.ciphertext && healed.ciphertext.length > 0) {
@@ -4219,7 +4431,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             }
           }
 
-          // 3. ONLY skip with empty buffer for status@broadcast fanouts OR secondary companion devices (device > 0).
+          // 2. ONLY skip with empty buffer for status@broadcast fanouts OR secondary companion devices (device > 0).
           //    NEVER silently drop the primary recipient device (device 0) of a 1-on-1 DM!
           if (isSessionErr && (this.activeStatusRelayDepth > 0 || !isPrimaryDevice)) {
             console.warn(
@@ -4244,6 +4456,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           frame.attrs.addressing_mode = 'pn';
         }
 
+        const myPhoneUser = String(socket?.user?.id || socket?.authState?.creds?.me?.id || '')
+          .split('@')[0]
+          ?.split(':')[0]
+          ?.replace(/\D/g, '');
+
         if (frame?.tag === 'message' && Array.isArray(frame.content)) {
           for (const child of frame.content) {
             if (child?.tag === 'participants' && Array.isArray(child.content)) {
@@ -4251,10 +4468,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
               const seenJids = new Set<string>();
               child.content = child.content.filter((toNode: any) => {
                 if (!toNode || toNode.tag !== 'to' || !Array.isArray(toNode.content)) return false;
+                const toJid = String(toNode.attrs?.jid || '');
+                // Guard against Baileys 6.7.x `me.lid === ''` fallback generating a fake `<myPhone>@lid` node
+                if (myPhoneUser && toJid.endsWith('@lid')) {
+                  const toUser = toJid.split('@')[0]?.split(':')[0];
+                  if (toUser === myPhoneUser) return false;
+                }
                 // Deduplicate identical participant stanzas while preserving authentic device targeting (e.g. :0 for phone)
-                if (toNode.attrs?.jid) {
-                  if (seenJids.has(toNode.attrs.jid)) return false;
-                  seenJids.add(toNode.attrs.jid);
+                if (toJid) {
+                  if (seenJids.has(toJid)) return false;
+                  seenJids.add(toJid);
                 }
                 const encNode = toNode.content.find((c: any) => c?.tag === 'enc');
                 if (encNode && (!encNode.content || encNode.content.length === 0)) {

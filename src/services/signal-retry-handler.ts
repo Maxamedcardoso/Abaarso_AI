@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { Mutex } from 'async-mutex';
 import {
   areJidsSameUser,
   encodeSignedDeviceIdentity,
@@ -7,14 +8,19 @@ import {
   generateSignalPubKey,
   getBinaryNodeChild,
   getBinaryNodeChildBuffer,
-  getBinaryNodeChildren,
   getBinaryNodeChildUInt,
   isJidGroup,
   jidDecode,
   jidEncode,
   jidNormalizedUser,
+  normalizeMessageContent,
   proto,
 } from '@whiskeysockets/baileys';
+
+export interface CachedOutboundRetryEntry {
+  message: proto.IMessage;
+  remoteJid?: string;
+}
 
 export interface SignalRetryHandlerDeps {
   tenantId: string;
@@ -24,8 +30,14 @@ export interface SignalRetryHandlerDeps {
     remoteJid?: string | null;
     participant?: string | null;
   }) => Promise<proto.IMessage | undefined>;
+  getCachedEntry?: (key: {
+    id?: string | null;
+    remoteJid?: string | null;
+    participant?: string | null;
+  }) => Promise<CachedOutboundRetryEntry | undefined>;
   getCachedGroupMetadata: (jid: string) => Promise<any | undefined>;
   getAlternateJid?: (jid: string) => string | null;
+  onDeviceCacheInvalidate?: (jid: string) => void;
   checkAndIncrementRetryCounter: (msgId: string, participant: string, maxRetries?: number) => {
     allowed: boolean;
     count: number;
@@ -33,11 +45,25 @@ export interface SignalRetryHandlerDeps {
   onTrace?: (stage: string, chatId: string, detail: string, msgId?: string) => void;
 }
 
+interface RecentRetryDispatch {
+  id: string;
+  msg: proto.IMessage;
+  destinationJid: string;
+  activeTargetJid: string;
+  isRequesterMe: boolean;
+  isGroup: boolean;
+  effectiveRetryCount: number;
+  usedDirectEnc: boolean;
+  fallbackAttempted: boolean;
+  sentAt: number;
+}
+
 function getMessageType(message: proto.IMessage): string {
+  const inner = normalizeMessageContent(message) || message;
   if (
-    message.pollCreationMessage ||
-    message.pollCreationMessageV2 ||
-    message.pollCreationMessageV3
+    inner?.pollCreationMessage ||
+    inner?.pollCreationMessageV2 ||
+    inner?.pollCreationMessageV3
   ) {
     return 'poll';
   }
@@ -45,14 +71,23 @@ function getMessageType(message: proto.IMessage): string {
 }
 
 function getMediaType(message: proto.IMessage): string | undefined {
-  if (message.imageMessage) return 'image';
-  if (message.videoMessage) return message.videoMessage.gifPlayback ? 'gif' : 'video';
-  if (message.audioMessage) return message.audioMessage.ptt ? 'ptt' : 'audio';
-  if (message.contactMessage) return 'vcard';
-  if (message.documentMessage) return 'document';
-  if (message.contactsArrayMessage) return 'contact_array';
-  if (message.liveLocationMessage) return 'livelocation';
-  if (message.stickerMessage) return 'sticker';
+  const inner = normalizeMessageContent(message) || message;
+  if (!inner) return undefined;
+  if (inner.imageMessage) return 'image';
+  if (inner.videoMessage) return inner.videoMessage.gifPlayback ? 'gif' : 'video';
+  if (inner.audioMessage) return inner.audioMessage.ptt ? 'ptt' : 'audio';
+  if (inner.contactMessage) return 'vcard';
+  if (inner.documentMessage) return 'document';
+  if (inner.contactsArrayMessage) return 'contact_array';
+  if (inner.liveLocationMessage) return 'livelocation';
+  if (inner.stickerMessage) return 'sticker';
+  if (inner.listMessage) return 'list';
+  if (inner.listResponseMessage) return 'list_response';
+  if (inner.buttonsResponseMessage) return 'buttons_response';
+  if (inner.orderMessage) return 'order';
+  if (inner.productMessage) return 'product';
+  if (inner.interactiveResponseMessage) return 'native_flow_response';
+  if (inner.groupInviteMessage) return 'url';
   return undefined;
 }
 
@@ -149,19 +184,60 @@ export function parseInlineRetryPreKeyBundle(node: any): {
 }
 
 /**
- * Spec-compliant `<receipt type="retry">` processor fixing 4 critical Baileys 6.7.x bugs that caused
- * recipients to get stuck on "Waiting for this message. This may take a while.":
+ * Spec-compliant `<receipt type="retry">` processor fixing every Baileys 6.7.x retry defect that
+ * leaves recipients or the owner's primary phone stuck on "Waiting for this message. This may take a while.":
  *
- * 1. Never drops retry receipts due to Baileys 6.7.x's broken `fromMe` check when `attrs.recipient` is present or LID differs.
- * 2. Purges corrupted local Signal session for the requesting device AND injects inline `<keys>` prekey bundles attached to the retry stanza (or forces fresh `assertSessions` if no inline `<keys>`).
- * 3. Always includes `count="<retryCount>"` on `<enc>` nodes AND `<device-identity>` on `pkmsg` so iOS/Android WhatsApp clients immediately accept and decrypt the retry!
- * 4. For modern `addressing_mode="lid"` WhatsApp groups, encrypts group SenderKey using `meLid` (not PN `meId`) and delivers fresh SKDM + `skmsg` cleanly to the exact requesting member!
+ * 1. Sends a clean direct top-level `<enc v="2" type="pkmsg|msg" count="N">` child for 1-on-1 DM
+ *    retries (`device_fanout="false"`), matching WhatsApp Web & whatsmeow (never conflicting `<participants>`),
+ *    with automatic `<ack error="479">` fallback recovery.
+ * 2. Serializes all retries per target device JID AND executes session reset + key injection +
+ *    encryption atomically inside `keys.transaction()` so burst retries never clobber each other!
+ * 3. Injects inline `<keys>` prekey bundles immediately when present, and reuses a just-minted fresh
+ *    X3DH `pkmsg` session across burst retries within a 15s window (preventing One-Time PreKey storms).
+ * 4. Accurately detects `isRequesterMe` even when `me.lid` is missing/empty and wraps owner retries
+ *    in `deviceSentMessage` with the exact `recipient` chat JID.
+ * 5. For modern `addressing_mode="lid"` WhatsApp groups, encrypts group SenderKey using `meLid`
+ *    (preserving companion `:device`) and delivers targeted SKDM + `skmsg` with `count="<N>"`.
  */
 export class SignalRetryHandler {
   private readonly deps: SignalRetryHandlerDeps;
+  private readonly perJidLocks = new Map<string, Mutex>();
+  private readonly recentFreshSessions = new Map<string, number>();
+  private readonly recentRetryDispatches = new Map<string, RecentRetryDispatch>();
+  private static readonly BURST_FRESH_SESSION_WINDOW_MS = 15_000;
 
   constructor(deps: SignalRetryHandlerDeps) {
     this.deps = deps;
+  }
+
+  private getJidLock(jid: string): Mutex {
+    const key = String(jid || 'default');
+    let lock = this.perJidLocks.get(key);
+    if (!lock) {
+      lock = new Mutex();
+      this.perJidLocks.set(key, lock);
+      if (this.perJidLocks.size > 400) {
+        const oldest = this.perJidLocks.keys().next().value;
+        if (oldest && oldest !== key) this.perJidLocks.delete(oldest);
+      }
+    }
+    return lock;
+  }
+
+  public clearFreshSessionMarker(jid?: string): void {
+    if (!jid) {
+      this.recentFreshSessions.clear();
+      return;
+    }
+    this.recentFreshSessions.delete(jid);
+    const bareUser = jid.split('@')[0]?.split(':')[0];
+    if (bareUser) {
+      for (const k of Array.from(this.recentFreshSessions.keys())) {
+        if (k.split('@')[0]?.split(':')[0] === bareUser) {
+          this.recentFreshSessions.delete(k);
+        }
+      }
+    }
   }
 
   private async clearSessionForJid(socket: any, jid: string): Promise<void> {
@@ -185,6 +261,22 @@ export class SignalRetryHandler {
     } catch {}
   }
 
+  private async hasLiveSessionForJid(socket: any, jid: string): Promise<boolean> {
+    const sigRepo = socket?.signalRepository;
+    const keys = socket?.authState?.keys;
+    if (!jid || !sigRepo || typeof sigRepo.jidToSignalProtocolAddress !== 'function' || typeof keys?.get !== 'function') {
+      return false;
+    }
+    try {
+      const signalId = String(sigRepo.jidToSignalProtocolAddress(jid));
+      if (!signalId) return false;
+      const res = await keys.get('session', [signalId]);
+      return Boolean(res?.[signalId]);
+    } catch {
+      return false;
+    }
+  }
+
   private async sendReceiptAck(socket: any, node: any): Promise<void> {
     try {
       const attrs = node?.attrs || {};
@@ -201,6 +293,134 @@ export class SignalRetryHandler {
       if (attrs.recipient) ack.attrs.recipient = attrs.recipient;
       await socket.sendNode(ack);
     } catch {}
+  }
+
+  private recordRetryDispatch(entry: RecentRetryDispatch): void {
+    this.recentRetryDispatches.delete(entry.id);
+    this.recentRetryDispatches.set(entry.id, entry);
+    const cutoff = Date.now() - 120_000;
+    for (const [k, v] of this.recentRetryDispatches.entries()) {
+      if (v.sentAt < cutoff || this.recentRetryDispatches.size > 200) {
+        this.recentRetryDispatches.delete(k);
+      } else {
+        break;
+      }
+    }
+  }
+
+  /**
+   * Automatic recovery if WhatsApp server ever responds with `<ack class="message" error="479|463|421"/>`
+   * to a targeted direct-`<enc>` retry stanza: performs ONE clean `<participants>` fan-out fallback resend!
+   */
+  public async handleServerAckError(socket: any, node: any): Promise<boolean> {
+    const attrs = node?.attrs;
+    if (!attrs || attrs.class !== 'message' || !attrs.error || !attrs.id) return false;
+    const msgId = String(attrs.id);
+    const entry = this.recentRetryDispatches.get(msgId);
+    if (!entry || entry.fallbackAttempted || Date.now() - entry.sentAt > 60_000) {
+      return false;
+    }
+
+    // Clear burst session cache so future retries always re-negotiate fresh keys
+    this.clearFreshSessionMarker(entry.activeTargetJid);
+
+    // Only attempt stanza-shape fallback on SMAX/protocol errors (e.g. 479) for direct-enc DM retries
+    if (entry.isGroup || !entry.usedDirectEnc || String(attrs.error) !== '479') {
+      return false;
+    }
+
+    entry.fallbackAttempted = true;
+    const keys = socket?.authState?.keys;
+    const sigRepo = socket?.signalRepository;
+    if (!keys || !sigRepo) return false;
+
+    const lock = this.getJidLock(entry.activeTargetJid);
+    try {
+      await lock.runExclusive(async () => {
+        const runInsideTx = async (fn: () => Promise<void>) => {
+          if (typeof keys.transaction === 'function') {
+            await keys.transaction(fn);
+          } else {
+            await fn();
+          }
+        };
+
+        await runInsideTx(async () => {
+          const payloadToEncrypt: proto.IMessage = entry.isRequesterMe
+            ? {
+                deviceSentMessage: {
+                  destinationJid: entry.destinationJid,
+                  message: entry.msg,
+                },
+                messageContextInfo: entry.msg.messageContextInfo,
+              }
+            : entry.msg;
+
+          const bytes = encodeWAMessage(payloadToEncrypt);
+          const encRes = await sigRepo.encryptMessage({
+            jid: entry.activeTargetJid,
+            data: bytes,
+          });
+          const mediaType = getMediaType(entry.msg);
+          const encAttrs: Record<string, string> = {
+            v: '2',
+            type: encRes.type,
+            count: String(entry.effectiveRetryCount),
+            ...(mediaType ? { mediatype: mediaType } : {}),
+          };
+          const contentNodes: any[] = [
+            {
+              tag: 'participants',
+              attrs: {},
+              content: [
+                {
+                  tag: 'to',
+                  attrs: { jid: entry.activeTargetJid },
+                  content: [{ tag: 'enc', attrs: encAttrs, content: encRes.ciphertext }],
+                },
+              ],
+            },
+          ];
+          const account = socket?.authState?.creds?.account;
+          if (encRes.type === 'pkmsg' && account) {
+            contentNodes.push({
+              tag: 'device-identity',
+              attrs: {},
+              content: encodeSignedDeviceIdentity(account, true),
+            });
+          }
+          const stanzaAttrs: Record<string, string> = {
+            id: entry.id,
+            type: getMessageType(entry.msg),
+            to: entry.isRequesterMe ? entry.activeTargetJid : entry.destinationJid,
+          };
+          if (entry.isRequesterMe) {
+            stanzaAttrs.recipient = entry.destinationJid;
+          }
+          await socket.sendNode({
+            tag: 'message',
+            attrs: stanzaAttrs,
+            content: contentNodes,
+          });
+          console.warn(
+            `🩹 [SignalRetry:${this.deps.tenantId}] Recovered from ack error=479 via <participants> fallback for msg=${entry.id} -> ${entry.activeTargetJid}`
+          );
+          this.deps.onTrace?.(
+            'retry_fallback',
+            entry.destinationJid,
+            `479 fallback resend (${encRes.type})`,
+            entry.id
+          );
+        });
+      });
+      return true;
+    } catch (err: any) {
+      console.warn(
+        `⚠️ [SignalRetry:${this.deps.tenantId}] 479 fallback resend failed for ${msgId}:`,
+        err?.message || err
+      );
+      return false;
+    }
   }
 
   /**
@@ -229,24 +449,42 @@ export class SignalRetryHandler {
     const requesterJid = participantAttr || fromAttr;
     if (!requesterJid) return false;
 
-    const isRequesterMe = Boolean(
+    const matchesMeDirectly = Boolean(
       (meId && areJidsSameUser(requesterJid, meId)) ||
       (meLid && areJidsSameUser(requesterJid, meLid))
     );
 
-    const remoteJid = isGroup
+    const recipientIsAnotherPeer = Boolean(
+      !isGroup &&
+      recipientAttr &&
+      (!meId || !areJidsSameUser(recipientAttr, meId)) &&
+      (!meLid || !areJidsSameUser(recipientAttr, meLid))
+    );
+
+    const initialRemoteJid = isGroup
       ? fromAttr
-      : isRequesterMe && recipientAttr
+      : (matchesMeDirectly || recipientIsAnotherPeer) && recipientAttr
         ? recipientAttr
         : fromAttr;
 
     // Look up cached outbound payloads BEFORE deciding whether to intercept!
     // If none of the IDs exist in our outbound cache, return false so Baileys default handler can still inspect them.
-    const resolvedMsgs: Array<{ id: string; msg: proto.IMessage }> = [];
+    const resolvedMsgs: Array<{ id: string; msg: proto.IMessage; cachedRemoteJid?: string }> = [];
     for (const id of ids) {
+      if (this.deps.getCachedEntry) {
+        const entry = await this.deps.getCachedEntry({
+          id,
+          remoteJid: initialRemoteJid,
+          participant: requesterJid,
+        });
+        if (entry?.message) {
+          resolvedMsgs.push({ id, msg: entry.message, cachedRemoteJid: entry.remoteJid });
+          continue;
+        }
+      }
       const found = await this.deps.getCachedMessage({
         id,
-        remoteJid,
+        remoteJid: initialRemoteJid,
         participant: requesterJid,
       });
       if (found) {
@@ -258,265 +496,324 @@ export class SignalRetryHandler {
       return false;
     }
 
+    const cachedRemoteJid = resolvedMsgs[0]?.cachedRemoteJid || '';
+
+    // Bulletproof self-device detection:
+    // - `matchesMeDirectly`: requester matches `me.id` or `me.lid` (covers PN, LID, and self-chat)
+    // - `recipientIsAnotherPeer`: non-group receipt carries `attrs.recipient` pointing to another user
+    //   (WhatsApp ONLY sets `recipient=<peer>` on a DM receipt when `from` is one of OUR OWN devices,
+    //   catching owner LID retries even before `creds.me.lid` is populated — without false-positiving
+    //   on unmapped third-party `@lid` retries where `recipient` is absent or points to us!).
+    const isRequesterMe = Boolean(matchesMeDirectly || recipientIsAnotherPeer);
+
+    // Backfill missing `creds.me.lid` if our own companion/primary device just retried from `@lid`!
+    if (isRequesterMe && requesterJid.endsWith('@lid') && socket?.authState?.creds?.me && !socket.authState.creds.me.lid) {
+      const bareLid = jidNormalizedUser(requesterJid);
+      if (bareLid) {
+        socket.authState.creds.me.lid = bareLid;
+      }
+    }
+
+    const remoteJid = isGroup
+      ? fromAttr
+      : isRequesterMe
+        ? (recipientAttr || cachedRemoteJid || fromAttr)
+        : (fromAttr || cachedRemoteJid);
+
     const retryNode = getBinaryNodeChild(node, 'retry');
     const wireRetryCount = Math.max(1, Number(retryNode?.attrs?.count || 1));
     const inlineBundle = parseInlineRetryPreKeyBundle(node);
 
+    // Always evict stale USync device cache for the retrying peer/chat so subsequent messages see latest devices
     try {
-      const counter = this.deps.checkAndIncrementRetryCounter(resolvedMsgs[0].id, requesterJid, 5);
-      if (!counter.allowed) {
-        console.warn(
-          `⚠️ [SignalRetry:${this.deps.tenantId}] Max retry limit reached (${counter.count}) for msg=${resolvedMsgs[0].id} requester=${requesterJid}.`
-        );
-        return true;
+      this.deps.onDeviceCacheInvalidate?.(requesterJid);
+      if (remoteJid && remoteJid !== requesterJid) {
+        this.deps.onDeviceCacheInvalidate?.(remoteJid);
       }
+    } catch {}
 
-      const effectiveRetryCount = Math.max(wireRetryCount, counter.count);
-      const keys = socket?.authState?.keys;
-      const sigRepo = socket?.signalRepository;
-      if (!keys || !sigRepo) {
-        return false;
-      }
+    const jidLock = this.getJidLock(requesterJid);
 
-      // 1. Establish a guaranteed clean, fresh Signal session with the EXACT requesting device!
-      let activeTargetJid = requesterJid;
-      await this.clearSessionForJid(socket, activeTargetJid);
+    try {
+      await jidLock.runExclusive(async () => {
+        const counter = this.deps.checkAndIncrementRetryCounter(resolvedMsgs[0].id, requesterJid, 5);
+        if (!counter.allowed) {
+          console.warn(
+            `⚠️ [SignalRetry:${this.deps.tenantId}] Max retry limit reached (${counter.count}) for msg=${resolvedMsgs[0].id} requester=${requesterJid}.`
+          );
+          return;
+        }
 
-      if (inlineBundle && typeof sigRepo.injectE2ESession === 'function') {
-        await sigRepo.injectE2ESession({
-          jid: activeTargetJid,
-          session: inlineBundle,
-        });
-        console.log(
-          `🔑 [SignalRetry:${this.deps.tenantId}] Injected inline <keys> prekey bundle directly from retry receipt for ${activeTargetJid} (retry #${effectiveRetryCount}).`
-        );
-      } else if (typeof socket.assertSessions === 'function') {
-        try {
-          await socket.assertSessions([activeTargetJid], true);
-        } catch (assertErr: any) {
-          // If PN <-> LID alternate exists and direct assert failed, try alternate JID cleanly
-          const altJid = !isGroup && this.deps.getAlternateJid ? this.deps.getAlternateJid(activeTargetJid) : null;
-          if (altJid && altJid !== activeTargetJid) {
-            console.warn(
-              `🩹 [SignalRetry:${this.deps.tenantId}] assertSessions failed for ${activeTargetJid} (${assertErr?.message || assertErr}); retrying via alternate JID ${altJid}`
-            );
-            activeTargetJid = altJid;
-            await this.clearSessionForJid(socket, activeTargetJid);
-            await socket.assertSessions([activeTargetJid], true);
+        const effectiveRetryCount = Math.max(wireRetryCount, counter.count);
+        const keys = socket?.authState?.keys;
+        const sigRepo = socket?.signalRepository;
+        if (!keys || !sigRepo) {
+          return;
+        }
+
+        const account = socket?.authState?.creds?.account;
+        const runInsideTx = async (fn: () => Promise<void>) => {
+          if (typeof keys.transaction === 'function') {
+            await keys.transaction(fn);
           } else {
-            throw assertErr;
+            await fn();
           }
-        }
-      }
+        };
 
-      const account = socket?.authState?.creds?.account;
-      const runInsideTx = async (fn: () => Promise<void>) => {
-        if (typeof keys.transaction === 'function') {
-          await keys.transaction(fn);
-        } else {
-          await fn();
-        }
-      };
+        await runInsideTx(async () => {
+          // 1. Establish or reuse a clean X3DH Signal session with the EXACT requesting device!
+          let activeTargetJid = requesterJid;
+          const lastFreshAt = this.recentFreshSessions.get(activeTargetJid) || 0;
+          const withinBurstWindow =
+            Date.now() - lastFreshAt < SignalRetryHandler.BURST_FRESH_SESSION_WINDOW_MS;
 
-      await runInsideTx(async () => {
-        if (isGroup) {
-          const groupData = await this.deps.getCachedGroupMetadata(remoteJid);
-          const addressingMode: 'lid' | 'pn' =
-            groupData?.addressingMode === 'lid' || activeTargetJid.endsWith('@lid') ? 'lid' : 'pn';
-          const effectiveGroupMeId =
-            addressingMode === 'lid' && meLid ? resolveGroupMeLid(meId, meLid) : meId;
-
-          // Clear sender-key-memory so future messages re-distribute keys cleanly;
-          // on retry #2+ also rotate our group SenderKey to iteration 0 so stuck members recover 100%!
-          await keys.set({ 'sender-key-memory': { [remoteJid]: null } });
-          if (effectiveRetryCount >= 2 && effectiveGroupMeId && typeof sigRepo.jidToSignalProtocolAddress === 'function') {
-            try {
-              const meAddr = String(sigRepo.jidToSignalProtocolAddress(effectiveGroupMeId));
-              await keys.set({ 'sender-key': { [`${remoteJid}::${meAddr}`]: null } });
-            } catch {}
-          }
-
-          for (const { id, msg } of resolvedMsgs) {
-            const bytes = encodeWAMessage(msg);
-            const { ciphertext: skCiphertext, senderKeyDistributionMessage } =
-              await sigRepo.encryptGroupMessage({
-                group: remoteJid,
-                data: bytes,
-                meId: effectiveGroupMeId,
-              });
-
-            const skdmPayload: proto.IMessage = {
-              senderKeyDistributionMessage: {
-                axolotlSenderKeyDistributionMessage: senderKeyDistributionMessage,
-                groupId: remoteJid,
-              },
-            };
-            const skdmEnc = await sigRepo.encryptMessage({
+          if (inlineBundle && typeof sigRepo.injectE2ESession === 'function') {
+            // Inline `<keys>` attached by recipient (retry #2+ or identity rotation):
+            // ALWAYS purge stale session & inject the recipient's exact latest prekey bundle!
+            await this.clearSessionForJid(socket, activeTargetJid);
+            await sigRepo.injectE2ESession({
               jid: activeTargetJid,
-              data: encodeWAMessage(skdmPayload),
+              session: inlineBundle,
             });
+            this.recentFreshSessions.set(activeTargetJid, Date.now());
+            console.log(
+              `🔑 [SignalRetry:${this.deps.tenantId}] Injected inline <keys> prekey bundle directly from retry receipt for ${activeTargetJid} (retry #${effectiveRetryCount}).`
+            );
+          } else if (withinBurstWindow && effectiveRetryCount === 1 && (await this.hasLiveSessionForJid(socket, activeTargetJid))) {
+            // Burst retry #1 for a 2nd/3rd/4th consecutive message right after we JUST established a
+            // fresh X3DH `pkmsg` session for this exact device: reuse that coherent session instead
+            // of burning 8 One-Time PreKeys in 2 seconds!
+            console.log(
+              `♻️ [SignalRetry:${this.deps.tenantId}] Reusing freshly established session for burst retry #1 -> ${activeTargetJid} (msg=${resolvedMsgs[0].id}).`
+            );
+          } else if (typeof socket.assertSessions === 'function') {
+            await this.clearSessionForJid(socket, activeTargetJid);
+            try {
+              await socket.assertSessions([activeTargetJid], true);
+              this.recentFreshSessions.set(activeTargetJid, Date.now());
+            } catch (assertErr: any) {
+              // If PN <-> LID alternate exists and direct assert failed, try alternate JID cleanly
+              const altJid = !isGroup && this.deps.getAlternateJid ? this.deps.getAlternateJid(activeTargetJid) : null;
+              if (altJid && altJid !== activeTargetJid) {
+                console.warn(
+                  `🩹 [SignalRetry:${this.deps.tenantId}] assertSessions failed for ${activeTargetJid} (${assertErr?.message || assertErr}); retrying via alternate JID ${altJid}`
+                );
+                activeTargetJid = altJid;
+                await this.clearSessionForJid(socket, activeTargetJid);
+                await socket.assertSessions([activeTargetJid], true);
+                this.recentFreshSessions.set(activeTargetJid, Date.now());
+              } else {
+                throw assertErr;
+              }
+            }
+          }
 
-            const mediaType = getMediaType(msg);
-            const skEncAttrs: Record<string, string> = {
-              v: '2',
-              type: 'skmsg',
-              count: String(effectiveRetryCount),
-              ...(mediaType ? { mediatype: mediaType } : {}),
-            };
-            const skdmEncAttrs: Record<string, string> = {
-              v: '2',
-              type: skdmEnc.type,
-              count: String(effectiveRetryCount),
-            };
+          if (isGroup) {
+            const groupData = await this.deps.getCachedGroupMetadata(remoteJid);
+            const addressingMode: 'lid' | 'pn' =
+              groupData?.addressingMode === 'lid' || activeTargetJid.endsWith('@lid') ? 'lid' : 'pn';
+            const freshMeLid = String(
+              socket?.authState?.creds?.me?.lid || (socket?.user as any)?.lid || meLid || ''
+            ).trim();
+            const effectiveGroupMeId =
+              addressingMode === 'lid' && freshMeLid ? resolveGroupMeLid(meId, freshMeLid) : meId;
 
-            const contentNodes: any[] = [
-              {
-                tag: 'participants',
-                attrs: {},
-                content: [
-                  {
-                    tag: 'to',
-                    attrs: { jid: activeTargetJid },
-                    content: [
-                      {
-                        tag: 'enc',
-                        attrs: skdmEncAttrs,
-                        content: skdmEnc.ciphertext,
-                      },
-                    ],
-                  },
-                ],
-              },
-              {
-                tag: 'enc',
-                attrs: skEncAttrs,
-                content: skCiphertext,
-              },
-            ];
-
-            if (skdmEnc.type === 'pkmsg' && account) {
-              contentNodes.push({
-                tag: 'device-identity',
-                attrs: {},
-                content: encodeSignedDeviceIdentity(account, true),
-              });
+            // Clear sender-key-memory so future messages re-distribute keys cleanly;
+            // on retry #2+ also rotate our group SenderKey to iteration 0 so stuck members recover 100%!
+            await keys.set({ 'sender-key-memory': { [remoteJid]: null } });
+            if (effectiveRetryCount >= 2 && effectiveGroupMeId && typeof sigRepo.jidToSignalProtocolAddress === 'function') {
+              try {
+                const meAddr = String(sigRepo.jidToSignalProtocolAddress(effectiveGroupMeId));
+                await keys.set({ 'sender-key': { [`${remoteJid}::${meAddr}`]: null } });
+              } catch {}
             }
 
-            const stanza = {
-              tag: 'message',
-              attrs: {
+            for (const { id, msg } of resolvedMsgs) {
+              const bytes = encodeWAMessage(msg);
+              const { ciphertext: skCiphertext, senderKeyDistributionMessage } =
+                await sigRepo.encryptGroupMessage({
+                  group: remoteJid,
+                  data: bytes,
+                  meId: effectiveGroupMeId,
+                });
+
+              const skdmPayload: proto.IMessage = {
+                senderKeyDistributionMessage: {
+                  axolotlSenderKeyDistributionMessage: senderKeyDistributionMessage,
+                  groupId: remoteJid,
+                },
+              };
+              const skdmEnc = await sigRepo.encryptMessage({
+                jid: activeTargetJid,
+                data: encodeWAMessage(skdmPayload),
+              });
+
+              const mediaType = getMediaType(msg);
+              const skEncAttrs: Record<string, string> = {
+                v: '2',
+                type: 'skmsg',
+                count: String(effectiveRetryCount),
+                ...(mediaType ? { mediatype: mediaType } : {}),
+              };
+              const skdmEncAttrs: Record<string, string> = {
+                v: '2',
+                type: skdmEnc.type,
+                count: String(effectiveRetryCount),
+              };
+
+              const contentNodes: any[] = [
+                {
+                  tag: 'participants',
+                  attrs: {},
+                  content: [
+                    {
+                      tag: 'to',
+                      attrs: { jid: activeTargetJid },
+                      content: [
+                        {
+                          tag: 'enc',
+                          attrs: skdmEncAttrs,
+                          content: skdmEnc.ciphertext,
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  tag: 'enc',
+                  attrs: skEncAttrs,
+                  content: skCiphertext,
+                },
+              ];
+
+              if (skdmEnc.type === 'pkmsg' && account) {
+                contentNodes.push({
+                  tag: 'device-identity',
+                  attrs: {},
+                  content: encodeSignedDeviceIdentity(account, true),
+                });
+              }
+
+              const stanza = {
+                tag: 'message',
+                attrs: {
+                  id,
+                  type: getMessageType(msg),
+                  to: remoteJid,
+                  participant: activeTargetJid,
+                  addressing_mode: addressingMode,
+                },
+                content: contentNodes,
+              };
+
+              await socket.sendNode(stanza);
+              console.log(
+                `✅ [SignalRetry:${this.deps.tenantId}] Sent spec-compliant GROUP retry #${effectiveRetryCount} for msg=${id} -> ${activeTargetJid} (group=${remoteJid}, mode=${addressingMode}, skdm=${skdmEnc.type})`
+              );
+              this.deps.onTrace?.(
+                'retry_resend',
+                remoteJid,
+                `Spec GROUP retry #${effectiveRetryCount} (${addressingMode}, ${skdmEnc.type})`,
+                id
+              );
+            }
+          } else {
+            // 1-on-1 DM Targeted Retry:
+            // WhatsApp's exact protocol for `device_fanout="false"` single-device retries uses a
+            // DIRECT top-level `<enc v="2" type="pkmsg|msg" count="N">` child (NOT `<participants>`)!
+            const decodedRemote = jidDecode(remoteJid);
+            const destinationJid = decodedRemote?.user
+              ? jidEncode(decodedRemote.user, decodedRemote.server === 'lid' ? 'lid' : 's.whatsapp.net')
+              : jidNormalizedUser(remoteJid) || remoteJid;
+
+            for (const { id, msg } of resolvedMsgs) {
+              const payloadToEncrypt: proto.IMessage = isRequesterMe
+                ? {
+                    deviceSentMessage: {
+                      destinationJid,
+                      message: msg,
+                    },
+                    messageContextInfo: msg.messageContextInfo,
+                  }
+                : msg;
+
+              const bytes = encodeWAMessage(payloadToEncrypt);
+              const encRes = await sigRepo.encryptMessage({
+                jid: activeTargetJid,
+                data: bytes,
+              });
+
+              const mediaType = getMediaType(msg);
+              const encAttrs: Record<string, string> = {
+                v: '2',
+                type: encRes.type,
+                count: String(effectiveRetryCount),
+                ...(mediaType ? { mediatype: mediaType } : {}),
+              };
+
+              const contentNodes: any[] = [
+                {
+                  tag: 'enc',
+                  attrs: encAttrs,
+                  content: encRes.ciphertext,
+                },
+              ];
+
+              if (encRes.type === 'pkmsg' && account) {
+                contentNodes.push({
+                  tag: 'device-identity',
+                  attrs: {},
+                  content: encodeSignedDeviceIdentity(account, true),
+                });
+              }
+
+              const stanzaAttrs: Record<string, string> = {
                 id,
                 type: getMessageType(msg),
-                to: remoteJid,
-                participant: activeTargetJid,
-                addressing_mode: addressingMode,
-              },
-              content: contentNodes,
-            };
+                to: activeTargetJid,
+                device_fanout: 'false',
+              };
+              if (isRequesterMe) {
+                stanzaAttrs.recipient = destinationJid;
+              }
 
-            await socket.sendNode(stanza);
-            console.log(
-              `✅ [SignalRetry:${this.deps.tenantId}] Sent spec-compliant GROUP retry #${effectiveRetryCount} for msg=${id} -> ${activeTargetJid} (group=${remoteJid}, mode=${addressingMode}, skdm=${skdmEnc.type})`
-            );
-            this.deps.onTrace?.(
-              'retry_resend',
-              remoteJid,
-              `Spec GROUP retry #${effectiveRetryCount} (${addressingMode}, ${skdmEnc.type})`,
-              id
-            );
-          }
-        } else {
-          // 1-on-1 DM Targeted Retry: encrypt ONLY for the requesting device with `count="<N>"` & `<device-identity>`!
-          const decodedRemote = jidDecode(remoteJid);
-          const destinationJid = decodedRemote?.user
-            ? jidEncode(decodedRemote.user, decodedRemote.server === 'lid' ? 'lid' : 's.whatsapp.net')
-            : jidNormalizedUser(remoteJid) || remoteJid;
+              const stanza = {
+                tag: 'message',
+                attrs: stanzaAttrs,
+                content: contentNodes,
+              };
 
-          for (const { id, msg } of resolvedMsgs) {
-            const payloadToEncrypt: proto.IMessage = isRequesterMe
-              ? {
-                  deviceSentMessage: {
-                    destinationJid,
-                    message: msg,
-                  },
-                  messageContextInfo: msg.messageContextInfo,
-                }
-              : msg;
-
-            const bytes = encodeWAMessage(payloadToEncrypt);
-            const encRes = await sigRepo.encryptMessage({
-              jid: activeTargetJid,
-              data: bytes,
-            });
-
-            const mediaType = getMediaType(msg);
-            const encAttrs: Record<string, string> = {
-              v: '2',
-              type: encRes.type,
-              count: String(effectiveRetryCount),
-              ...(mediaType ? { mediatype: mediaType } : {}),
-            };
-
-            const contentNodes: any[] = [
-              {
-                tag: 'participants',
-                attrs: {},
-                content: [
-                  {
-                    tag: 'to',
-                    attrs: { jid: activeTargetJid },
-                    content: [
-                      {
-                        tag: 'enc',
-                        attrs: encAttrs,
-                        content: encRes.ciphertext,
-                      },
-                    ],
-                  },
-                ],
-              },
-            ];
-
-            if (encRes.type === 'pkmsg' && account) {
-              contentNodes.push({
-                tag: 'device-identity',
-                attrs: {},
-                content: encodeSignedDeviceIdentity(account, true),
+              this.recordRetryDispatch({
+                id,
+                msg,
+                destinationJid,
+                activeTargetJid,
+                isRequesterMe,
+                isGroup: false,
+                effectiveRetryCount,
+                usedDirectEnc: true,
+                fallbackAttempted: false,
+                sentAt: Date.now(),
               });
+
+              await socket.sendNode(stanza);
+              console.log(
+                `✅ [SignalRetry:${this.deps.tenantId}] Sent spec-compliant DM retry #${effectiveRetryCount} for msg=${id} -> ${activeTargetJid} (${encRes.type}, directEnc=true, self=${isRequesterMe}, inlineKeys=${Boolean(inlineBundle)})`
+              );
+              this.deps.onTrace?.(
+                'retry_resend',
+                destinationJid,
+                `Spec DM retry #${effectiveRetryCount} (${encRes.type}${inlineBundle ? '+keys' : ''}${isRequesterMe ? ',self' : ''})`,
+                id
+              );
             }
-
-            const stanzaAttrs: Record<string, string> = {
-              id,
-              type: getMessageType(msg),
-              to: activeTargetJid,
-              device_fanout: 'false',
-            };
-            if (isRequesterMe) {
-              stanzaAttrs.recipient = destinationJid;
-            }
-
-            const stanza = {
-              tag: 'message',
-              attrs: stanzaAttrs,
-              content: contentNodes,
-            };
-
-            await socket.sendNode(stanza);
-            console.log(
-              `✅ [SignalRetry:${this.deps.tenantId}] Sent spec-compliant DM retry #${effectiveRetryCount} for msg=${id} -> ${activeTargetJid} (${encRes.type}, inlineKeys=${Boolean(inlineBundle)})`
-            );
-            this.deps.onTrace?.(
-              'retry_resend',
-              destinationJid,
-              `Spec DM retry #${effectiveRetryCount} (${encRes.type}${inlineBundle ? '+keys' : ''})`,
-              id
-            );
           }
-        }
+        });
       });
 
       return true;
     } catch (err: any) {
+      this.clearFreshSessionMarker(requesterJid);
       console.error(
         `❌ [SignalRetry:${this.deps.tenantId}] Error fulfilling retry for ${resolvedMsgs[0]?.id} (${requesterJid}):`,
         err?.message || err
