@@ -58,8 +58,30 @@ export function getPrayerClientJS(): string {
 
   var PRAYER_PREFS_KEY = 'cardoso_prayer_settings_v1';
   var PRAYER_FINISHED_KEY = 'cardoso_prayer_finished_v1';
+  var PRAYER_SCHEDULE_CACHE_KEY = 'cardoso_prayer_schedule_v1';
   var ATHAN_ACTIVE_WINDOW_SEC = 240; // Active Adhan window (4 minutes from prayer time)
   var ALL_PRAYERS_LIST = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+  var FALLBACK_MONTHLY_SCHEDULES = {
+    0: [[4,50],[12,5],[15,25],[18,2],[19,12]],
+    1: [[4,52],[12,8],[15,26],[18,8],[19,16]],
+    2: [[4,48],[12,5],[15,20],[18,8],[19,16]],
+    3: [[4,40],[12,0],[15,12],[18,6],[19,15]],
+    4: [[4,33],[11,57],[15,10],[18,6],[19,17]],
+    5: [[4,35],[12,0],[15,16],[18,11],[19,23]],
+    6: [[4,40],[12,4],[15,19],[18,16],[19,27]],
+    7: [[4,42],[12,4],[15,16],[18,13],[19,22]],
+    8: [[4,38],[11,58],[15,8],[18,4],[19,12]],
+    9: [[4,32],[11,52],[15,4],[17,55],[19,4]],
+    10: [[4,32],[11,51],[15,8],[17,52],[19,3]],
+    11: [[4,40],[11,57],[15,18],[17,57],[19,8]]
+  };
+  var FALLBACK_PRAYER_META = [
+    { key: 'fajr', somaliName: 'Subax', arabicName: 'الفجر', isFajr: true },
+    { key: 'dhuhr', somaliName: 'Duhur', arabicName: 'الظهر', isFajr: false },
+    { key: 'asr', somaliName: 'Casar', arabicName: 'العصر', isFajr: false },
+    { key: 'maghrib', somaliName: 'Maqrib', arabicName: 'المغرب', isFajr: false },
+    { key: 'isha', somaliName: 'Cishe', arabicName: 'العشاء', isFajr: false }
+  ];
   var prayerState = {
     enabled: false,
     enabledPrayers: ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'],
@@ -79,6 +101,8 @@ export function getPrayerClientJS(): string {
     audioUnlocked: false,
     audioElPrimed: false,
     audioCtx: null,
+    decodedAudioBuffers: {},
+    prewarmStarted: false,
     webAudioSource: null,
     webAudioGain: null,
     activePayload: null,
@@ -243,6 +267,34 @@ export function getPrayerClientJS(): string {
     }
   }
 
+  function prewarmAthanAudioBuffers() {
+    try {
+      if (prayerState.prewarmStarted) return;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!prayerState.audioCtx) prayerState.audioCtx = new AC();
+      var ctx = prayerState.audioCtx;
+      prayerState.prewarmStarted = true;
+      var urls = [
+        '/api/app/prayer-audio/standard.mp3',
+        '/api/app/prayer-audio/fajr.mp3',
+        '/api/app/prayer-audio/dua.mp3'
+      ];
+      urls.forEach(function(u) {
+        if (prayerState.decodedAudioBuffers[u]) return;
+        fetch(u).then(function(r) {
+          if (!r || !r.ok) return null;
+          return r.arrayBuffer();
+        }).then(function(buf) {
+          if (!buf || !ctx || typeof ctx.decodeAudioData !== 'function') return;
+          ctx.decodeAudioData(buf.slice(0)).then(function(decoded) {
+            if (decoded) prayerState.decodedAudioBuffers[u] = decoded;
+          }).catch(function() {});
+        }).catch(function() {});
+      });
+    } catch {}
+  }
+
   function unlockAthanAudioEngine() {
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -268,7 +320,6 @@ export function getPrayerClientJS(): string {
             if (prayerState.stage === 'idle') {
               audioEl.pause();
               audioEl.currentTime = 0;
-              audioEl.removeAttribute('src');
               audioEl.muted = false;
               audioEl.volume = prayerState.volume;
             }
@@ -283,6 +334,7 @@ export function getPrayerClientJS(): string {
         }
       }
       prayerState.audioUnlocked = true;
+      prewarmAthanAudioBuffers();
     } catch {}
   }
 
@@ -792,13 +844,18 @@ export function getPrayerClientJS(): string {
       if (!prayerState.audioCtx) prayerState.audioCtx = new AC();
       var ctx = prayerState.audioCtx;
       if (ctx.state === 'suspended') {
-        await ctx.resume();
+        await ctx.resume().catch(function() {});
       }
       if (ctx.state !== 'running') return false;
-      var res = await fetch(audioUrl);
-      if (!res || !res.ok) return false;
-      var arrBuf = await res.arrayBuffer();
-      var decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+      var decoded = prayerState.decodedAudioBuffers[audioUrl] || null;
+      if (!decoded) {
+        var res = await fetch(audioUrl);
+        if (!res || !res.ok) return false;
+        var arrBuf = await res.arrayBuffer();
+        decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+        if (decoded) prayerState.decodedAudioBuffers[audioUrl] = decoded;
+      }
+      if (!decoded) return false;
       stopWebAudioFallback();
       var src = ctx.createBufferSource();
       var gain = ctx.createGain();
@@ -1020,6 +1077,8 @@ export function getPrayerClientJS(): string {
 
   function claimCrossTabAthanLock(payload) {
     if (!payload || payload.isTest) return true;
+    // Allow re-triggering within the active window if audio was previously blocked from playing
+    if (prayerState.autoplayBlocked) return true;
     var lockKey = 'cardoso_athan_lock_' + (payload.dateStr || '') + '_' + (payload.prayerKey || '');
     try {
       var prev = Number(localStorage.getItem(lockKey) || 0);
@@ -1275,37 +1334,106 @@ export function getPrayerClientJS(): string {
     }
   }
 
+  function buildOfflinePrayerSchedule() {
+    var nowMs = Date.now() + prayerState.serverOffsetMs;
+    var d = new Date(nowMs);
+    var utcMs = d.getTime() + d.getTimezoneOffset() * 60000;
+    var eat = new Date(utcMs + 3 * 3600000);
+    var month = eat.getMonth();
+    var table = FALLBACK_MONTHLY_SCHEDULES[month] || FALLBACK_MONTHLY_SCHEDULES[0];
+    var dateStr = eat.getFullYear() + '-' + String(month + 1).padStart(2, '0') + '-' + String(eat.getDate()).padStart(2, '0');
+    var currentTimeEAT = String(eat.getHours()).padStart(2, '0') + ':' + String(eat.getMinutes()).padStart(2, '0');
+    var prayers = FALLBACK_PRAYER_META.map(function(meta, idx) {
+      var hm = table[idx] || [12, 0];
+      return {
+        key: meta.key,
+        somaliName: meta.somaliName,
+        arabicName: meta.arabicName,
+        hour: hm[0],
+        minute: hm[1],
+        isFajr: Boolean(meta.isFajr),
+        timeStr: String(hm[0]).padStart(2, '0') + ':' + String(hm[1]).padStart(2, '0'),
+        audioUrl: meta.isFajr ? '/api/app/prayer-audio/fajr.mp3' : '/api/app/prayer-audio/standard.mp3',
+        ayahArabic: '',
+        ayahSomali: '',
+        ayahRef: ''
+      };
+    });
+    return {
+      status: 'ok',
+      dateStr: dateStr,
+      currentTimeEAT: currentTimeEAT,
+      nextPrayerKey: prayers[0].key,
+      duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
+      duaText: prayerState.duaText || '',
+      prayers: prayers
+    };
+  }
+
+  function applyPrayerSchedulePayload(data) {
+    if (!data || !Array.isArray(data.prayers) || !data.prayers.length) return;
+    prayerState.loaded = true;
+    prayerState.dateStr = data.dateStr || '';
+    prayerState.prayers = data.prayers;
+    prayerState.nextPrayerKey = data.nextPrayerKey || 'fajr';
+    prayerState.duaAudioUrl = data.duaAudioUrl || '/api/app/prayer-audio/dua.mp3';
+    if (data.duaText) prayerState.duaText = data.duaText;
+    if (data.serverNowMs) prayerState.serverOffsetMs = data.serverNowMs - Date.now();
+
+    var dateEl = document.getElementById('prayerDateLabel');
+    if (dateEl) dateEl.textContent = (data.dateStr || '') + ' (' + (data.currentTimeEAT || '') + ' EAT)';
+
+    renderPrayerGrid(true);
+    if (data.featuredAyah) {
+      var ayahBox = document.getElementById('prayerAyahBox');
+      if (ayahBox) ayahBox.style.display = 'block';
+      var arEl = document.getElementById('prayerAyahAr');
+      var soEl = document.getElementById('prayerAyahSo');
+      var refEl = document.getElementById('prayerAyahRef');
+      if (arEl) arEl.textContent = data.featuredAyah.arabic || '';
+      if (soEl) soEl.textContent = data.featuredAyah.somali || '';
+      if (refEl) refEl.textContent = data.featuredAyah.ref || '';
+    }
+    evaluateLocalPrayerClockTick();
+    if (prayerState.enabled) syncAndroidNativeAlarms();
+  }
+
   async function loadPrayerTimes(forceRefresh) {
     if (prayerState.loaded && !forceRefresh) {
       evaluateLocalPrayerClockTick();
       return;
     }
+    // Hydrate offline fallback / cached schedule first so offline boots work instantaneously
+    if (!prayerState.prayers || !prayerState.prayers.length) {
+      try {
+        var cachedRaw = localStorage.getItem(PRAYER_SCHEDULE_CACHE_KEY);
+        if (cachedRaw) {
+          var cachedData = JSON.parse(cachedRaw);
+          if (cachedData && Array.isArray(cachedData.prayers) && cachedData.prayers.length) {
+            applyPrayerSchedulePayload(cachedData);
+          }
+        }
+      } catch {}
+      if (!prayerState.prayers || !prayerState.prayers.length) {
+        applyPrayerSchedulePayload(buildOfflinePrayerSchedule());
+      }
+    }
     try {
       var res = await fetch('/api/app/prayer-times');
       var data = await res.json();
       if (!data || data.status !== 'ok') return;
-      prayerState.loaded = true;
-      prayerState.dateStr = data.dateStr || '';
-      prayerState.prayers = Array.isArray(data.prayers) ? data.prayers : [];
-      prayerState.nextPrayerKey = data.nextPrayerKey || 'fajr';
-      prayerState.duaAudioUrl = data.duaAudioUrl || '/api/app/prayer-audio/dua.mp3';
-      prayerState.duaText = data.duaText || '';
-      if (data.serverNowMs) prayerState.serverOffsetMs = data.serverNowMs - Date.now();
-
-      var dateEl = document.getElementById('prayerDateLabel');
-      if (dateEl) dateEl.textContent = data.dateStr + ' (' + (data.currentTimeEAT || '') + ' EAT)';
-
-      renderPrayerGrid(true);
-      if (data.featuredAyah) {
-        var ayahBox = document.getElementById('prayerAyahBox');
-        if (ayahBox) ayahBox.style.display = 'block';
-        document.getElementById('prayerAyahAr').textContent = data.featuredAyah.arabic || '';
-        document.getElementById('prayerAyahSo').textContent = data.featuredAyah.somali || '';
-        document.getElementById('prayerAyahRef').textContent = data.featuredAyah.ref || '';
+      try {
+        localStorage.setItem(PRAYER_SCHEDULE_CACHE_KEY, JSON.stringify(data));
+      } catch {}
+      applyPrayerSchedulePayload(data);
+    } catch {
+      // Offline: ensure local computed Eat schedule matches today's date
+      if (!prayerState.prayers || !prayerState.prayers.length) {
+        applyPrayerSchedulePayload(buildOfflinePrayerSchedule());
+      } else {
+        evaluateLocalPrayerClockTick();
       }
-      evaluateLocalPrayerClockTick();
-      if (prayerState.enabled) syncAndroidNativeAlarms();
-    } catch {}
+    }
   }
 
   async function initPrayerNotificationEngine() {
@@ -1362,17 +1490,22 @@ export function getPrayerClientJS(): string {
     } catch {}
 
     updatePrayerNotificationUI();
+    precacheAthanAudioInSw();
     startPrayerBackgroundClock();
     if (prayerState.enabled) {
       connectPrayerSse();
       syncAndroidNativeAlarms();
+      prewarmAthanAudioBuffers();
       evaluateLocalPrayerClockTick();
     }
 
-    // Re-check live prayer window & reconnect SSE immediately whenever tab returns from sleep/background
+    // Re-check live prayer window, resume any blocked audio, & reconnect SSE on foreground return
     var onResumeActive = function() {
       if (document.visibilityState && document.visibilityState !== 'visible') return;
       evaluateLocalPrayerClockTick();
+      if (prayerState.autoplayBlocked && prayerState.activePayload) {
+        resumeBlockedAthan();
+      }
       if (prayerState.enabled && !prayerState.sse) {
         connectPrayerSse();
       }

@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -93,7 +95,7 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
             }
 
             if (!startedSvc) {
-                postDirectBackupNotification(context, somaliName, arabicName, timeStr, isTest);
+                postDirectBackupNotification(context, somaliName, arabicName, timeStr, isFajr, isTest);
             }
 
             // Automatically reschedule all recurring prayers for the next day
@@ -108,23 +110,39 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
             String somaliName,
             String arabicName,
             String timeStr,
+            boolean isFajr,
             boolean isTest) {
         try {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            String backupChannelId = "cardoso_prayer_alert_backup_v1";
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel("cardoso_prayer_alert_backup_v1") != null) {
+                    nm.deleteNotificationChannel("cardoso_prayer_alert_backup_v1");
+                }
+            } catch (Exception ignored) {
+            }
+            int rawResId = isFajr ? R.raw.athan_fajr : R.raw.athan_standard;
+            Uri athanSoundUri = Uri.parse("android.resource://" + context.getPackageName() + "/" + rawResId);
+            String backupChannelId = isFajr ? "cardoso_prayer_alert_fajr_v2" : "cardoso_prayer_alert_backup_v2";
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel ch = nm.getNotificationChannel(backupChannelId);
                 if (ch == null) {
                     ch = new NotificationChannel(
                             backupChannelId,
-                            "Ogeysiiska Waqtiga Salaadda",
+                            isFajr ? "Eedanka Subaxda (Fajr)" : "Eedanka Salaadaha",
                             NotificationManager.IMPORTANCE_HIGH
                     );
-                    ch.setDescription("Ogeysiiska degdegga ah ee salaadda");
+                    ch.setDescription("Ogeysiiska & codka Eedanka salaadda (Offline & Online)");
                     ch.enableVibration(true);
                     ch.setVibrationPattern(new long[]{0, 400, 200, 400, 200, 600});
                     ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                    ch.setSound(
+                            athanSoundUri,
+                            new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ALARM)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                    );
                     nm.createNotificationChannel(ch);
                 }
             }
@@ -139,7 +157,7 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
                     + (arabicName != null && !arabicName.isEmpty() ? (" (" + arabicName + ")") : "");
             String body = "Allahu Akbar! Waxaa la gaadhay Salaadda"
                     + (timeStr != null && !timeStr.isEmpty() ? (" (" + timeStr + " EAT)") : "")
-                    + " — Taabo si aad u maqasho Eedanka.";
+                    + " — Eedanku wuu dhawaaqayaa.";
 
             Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(context, backupChannelId)
@@ -153,15 +171,9 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
                     .setVisibility(Notification.VISIBILITY_PUBLIC);
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 b.setPriority(Notification.PRIORITY_MAX);
-                b.setDefaults(Notification.DEFAULT_ALL);
+                b.setSound(athanSoundUri, AudioManager.STREAM_ALARM);
             }
             nm.notify(4402, b.build());
-
-            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            if (alarmUri != null) {
-                Ringtone rt = RingtoneManager.getRingtone(context, alarmUri);
-                if (rt != null) rt.play();
-            }
         } catch (Exception ignored) {
         }
     }

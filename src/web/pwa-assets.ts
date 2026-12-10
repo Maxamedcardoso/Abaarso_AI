@@ -376,10 +376,19 @@ const ATHAN_AUDIO_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
-      .catch(() => {})
-      .then(() => self.skipWaiting())
+    Promise.all([
+      caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {}),
+      caches.open(AUDIO_CACHE_NAME).then((cache) =>
+        Promise.all(
+          ATHAN_AUDIO_ASSETS.map((assetUrl) =>
+            cache.match(assetUrl).then((hit) => {
+              if (hit) return hit;
+              return fetch(assetUrl).then((res) => (res && res.status === 200 ? cache.put(assetUrl, res.clone()) : null)).catch(() => null);
+            }).catch(() => null)
+          )
+        )
+      ).catch(() => {})
+    ]).then(() => self.skipWaiting())
   );
 });
 
@@ -442,6 +451,9 @@ async function serveCachedOrFetchAudio(req, url) {
     }
     const buf = await cached.arrayBuffer();
     const total = buf.byteLength;
+    if (total === 0) {
+      return fetch(req);
+    }
     const m = /bytes=(\\d*)-(\\d*)/i.exec(rangeHeader);
     if (!m) {
       return new Response(buf, {
@@ -846,6 +858,27 @@ export const PWA_INSTALL_CLIENT_JS = `
           }).catch(function() {});
         }, 700);
       });
+
+      // Pre-unlock fallback <audio> on first user interaction on secondary pages so push Adhan plays cleanly
+      var primeSecondaryAudio = function() {
+        try {
+          if (!window.__cardosoFallbackAthanAudio) {
+            window.__cardosoFallbackAthanAudio = new Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA');
+            window.__cardosoFallbackAthanAudio.muted = true;
+            var p = window.__cardosoFallbackAthanAudio.play();
+            if (p && p.then) {
+              p.then(function() {
+                window.__cardosoFallbackAthanAudio.pause();
+                window.__cardosoFallbackAthanAudio.muted = false;
+              }).catch(function() {});
+            }
+          }
+        } catch {}
+        document.removeEventListener('pointerdown', primeSecondaryAudio);
+        document.removeEventListener('keydown', primeSecondaryAudio);
+      };
+      document.addEventListener('pointerdown', primeSecondaryAudio, { passive: true });
+      document.addEventListener('keydown', primeSecondaryAudio, { passive: true });
 
       // Fallback Adhan audio listener for secondary pages (/views, /portal, /join, /) if /app is not open
       navigator.serviceWorker.addEventListener('message', function(ev) {

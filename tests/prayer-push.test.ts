@@ -311,6 +311,9 @@ async function runPrayerPushTests(): Promise<void> {
       clientJsRes.text.includes('playAthanViaWebAudioFallback') &&
       clientJsRes.text.includes('pushSubscriptionMatchesVapid') &&
       clientJsRes.text.includes('waitForActiveServiceWorkerReg') &&
+      clientJsRes.text.includes('FALLBACK_MONTHLY_SCHEDULES') &&
+      clientJsRes.text.includes('buildOfflinePrayerSchedule') &&
+      clientJsRes.text.includes('prewarmAthanAudioBuffers') &&
       clientJsRes.text.includes('inActiveWindow') &&
       clientJsRes.text.includes('visibilitychange'),
       '/pwa/prayer-client.js should expose prayer notification, audio unlock/WebAudio fallback, VAPID resync, active-window trigger, iPhone install sheet & SSE engine'
@@ -322,8 +325,10 @@ async function runPrayerPushTests(): Promise<void> {
     const swRes = await invokeServer('GET', '/sw.js');
     assert(swRes.status === 200, `/sw.js should return 200, got ${swRes.status}`);
     assert(
-      swRes.text.includes('safeShowPrayerNotification') && swRes.text.includes('cardoso-ai-pwa-v8'),
-      '/sw.js should expose safeShowPrayerNotification fallback and preserve cardoso-ai-pwa-v8 cache key'
+      swRes.text.includes('safeShowPrayerNotification') &&
+        swRes.text.includes('cardoso-ai-pwa-v8') &&
+        swRes.text.includes('ATHAN_AUDIO_ASSETS.map'),
+      '/sw.js should expose safeShowPrayerNotification, preserve cardoso-ai-pwa-v8 cache key, and precache Adhan MP3s on install'
     );
     new vm.Script(swRes.text, { filename: 'sw.js' });
     console.log('  ✅ PASS: /sw.js serves syntactically valid service worker with notification fallback');
@@ -486,13 +491,20 @@ async function runPrayerPushTests(): Promise<void> {
       'Marked group prayer stays deduplicated within grace window'
     );
 
-    // 7. Android manifest/receiver/service resilience contract check
+    // 7. Android manifest/receiver/service offline bundled Athan sound & resilience check
     const manifestTxt = fs.readFileSync(path.resolve('android-app/AndroidManifest.xml'), 'utf8');
     const receiverTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/PrayerAlarmReceiver.java'), 'utf8');
     const serviceTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/AthanPlaybackService.java'), 'utf8');
     assert(manifestTxt.includes('USE_EXACT_ALARM') && manifestTxt.includes('MY_PACKAGE_REPLACED'), 'AndroidManifest must declare USE_EXACT_ALARM and MY_PACKAGE_REPLACED');
-    assert(receiverTxt.includes('postDirectBackupNotification') && serviceTxt.includes('keepNotificationWithFallbackChime'), 'Android Athan receiver/service must preserve notifications on OEM background or audio errors');
-    console.log('  ✅ PASS: Push retry on transient error, EAT no-double-shift, 3-min WhatsApp grace & Android alarm contracts verified');
+    assert(
+      receiverTxt.includes('postDirectBackupNotification') &&
+        receiverTxt.includes('R.raw.athan_standard') &&
+        serviceTxt.includes('openRawResourceFd') &&
+        serviceTxt.includes('setWakeMode') &&
+        serviceTxt.includes('keepNotificationWithFallbackChime'),
+      'Android Athan service/receiver must play bundled R.raw Athan MP3 offline & online and keep notification sound'
+    );
+    console.log('  ✅ PASS: Push retry, EAT parity, offline PWA AudioBuffer/schedule & Android R.raw Athan bundling verified');
 
     console.log('\n🎉 All Prayer Web Push, Adhan Audio & SSE tests passed!\n');
   } finally {

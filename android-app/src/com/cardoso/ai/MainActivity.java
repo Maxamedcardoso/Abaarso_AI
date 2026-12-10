@@ -139,6 +139,7 @@ public class MainActivity extends Activity {
             loadAppUrl();
         }
         requestPostNotificationPermissionIfNeeded();
+        PrayerAlarmReceiver.rescheduleSavedAlarms(getApplicationContext());
     }
 
     private int dp(int value) {

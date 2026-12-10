@@ -2423,7 +2423,7 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
       try {
         const duePrayer = this.prayerTimes.checkDuePrayer(targetJid, customDate, 3);
         if (duePrayer) {
-          await this.broadcastPrayerNotification(targetJid, duePrayer, transport);
+          await this.broadcastPrayerNotification(targetJid, duePrayer, transport, customDate);
           sentCount++;
         }
       } catch (err: any) {
@@ -2442,14 +2442,15 @@ Marnaba ha ku darin hordhac ama faahfaahin dambe, soo celi QORAALKA STATUS-KA OO
   public async broadcastPrayerNotification(
     groupJid: string,
     prayer: PrayerDefinition,
-    transport?: any
+    transport?: any,
+    customDate?: Date
   ): Promise<void> {
-    const todayStr = this.prayerTimes.getTodaySchedule().dateStr;
+    const todayStr = this.prayerTimes.getTodaySchedule(customDate).dateStr;
     const flightKey = `${todayStr}:${groupJid}:${prayer.key}`;
     if (this.prayerInFlightKeys.has(flightKey)) return;
     this.prayerInFlightKeys.add(flightKey);
     // Mark immediately before sending so parallel 20s ticks never duplicate
-    this.prayerTimes.markPrayerPosted(groupJid, prayer.key);
+    this.prayerTimes.markPrayerPosted(groupJid, prayer.key, customDate);
 
     try {
       console.log(`🕌 [Autonomous Governor] Broadcasting Prayer Notification (${prayer.somaliName} / ${prayer.arabicName}) for ${groupJid}...`);

@@ -10,6 +10,8 @@ const ANDROID_DIR = path.join(ROOT, 'android-app');
 const BUILD_DIR = path.join(ANDROID_DIR, 'build');
 const RES_DIR = path.join(ANDROID_DIR, 'res');
 const SRC_DIR = path.join(ANDROID_DIR, 'src');
+const AUDIO_SRC_DIR = path.join(ROOT, 'assets', 'audio');
+const RAW_RES_DIR = path.join(RES_DIR, 'raw');
 const KEYSTORE_DIR = path.join(ANDROID_DIR, 'keystore');
 const OUT_APK_DIR = path.join(ROOT, 'assets', 'apk');
 const OUT_APK_PATH = path.join(OUT_APK_DIR, 'CARDOSO-AI.apk');
@@ -83,12 +85,31 @@ async function generateLauncherIcons() {
   console.log('✅ Generated branded CARDOSO AI launcher icons (mdpi -> xxxhdpi)');
 }
 
+function syncRawPrayerAudioResources() {
+  fs.mkdirSync(RAW_RES_DIR, { recursive: true });
+  const audioPairs = [
+    { src: 'athan-standard.mp3', dst: 'athan_standard.mp3' },
+    { src: 'athan-fajr.mp3', dst: 'athan_fajr.mp3' },
+    { src: 'dua-after-athan.mp3', dst: 'dua_after_athan.mp3' },
+  ];
+  for (const pair of audioPairs) {
+    const srcPath = path.join(AUDIO_SRC_DIR, pair.src);
+    const dstPath = path.join(RAW_RES_DIR, pair.dst);
+    if (!fs.existsSync(srcPath)) {
+      throw new Error(`Missing bundled Athan audio asset: ${srcPath}`);
+    }
+    fs.copyFileSync(srcPath, dstPath);
+  }
+  console.log('✅ Bundled offline Athan & Du\'a MP3 assets into android-app/res/raw/');
+}
+
 async function main() {
   console.log(`\n📱 Building CARDOSO-AI.apk`);
   console.log(`   SDK Platform: ${path.basename(platformDir)}`);
   console.log(`   Build Tools:  ${path.basename(buildToolsDir)}\n`);
 
   await generateLauncherIcons();
+  syncRawPrayerAudioResources();
 
   fs.rmSync(BUILD_DIR, { recursive: true, force: true });
   const compiledResDir = path.join(BUILD_DIR, 'compiled_res');

@@ -8,7 +8,9 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.Ringtone;
@@ -24,11 +26,13 @@ public class AthanPlaybackService extends Service {
 
     public static final String ACTION_PLAY = "com.cardoso.ai.ACTION_PLAY_ATHAN";
     public static final String ACTION_STOP = "com.cardoso.ai.ACTION_STOP_ATHAN";
-    public static final String CHANNEL_ID = "cardoso_prayer_athan_v1";
+    public static final String CHANNEL_ID = "cardoso_prayer_athan_v2";
     private static final int NOTIFICATION_ID = 4401;
 
     private MediaPlayer mediaPlayer;
     private PowerManager.WakeLock wakeLock;
+    private AudioManager.OnAudioFocusChangeListener focusListener;
+    private AudioFocusRequest audioFocusRequest;
     private boolean playDuaNext = true;
     private boolean playingDuaStage = false;
     private String baseUrl = "https://abaarso-ai.onrender.com";
@@ -78,6 +82,12 @@ public class AthanPlaybackService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
+            try {
+                if (nm.getNotificationChannel("cardoso_prayer_athan_v1") != null) {
+                    nm.deleteNotificationChannel("cardoso_prayer_athan_v1");
+                }
+            } catch (Exception ignored) {
+            }
             NotificationChannel existing = nm.getNotificationChannel(CHANNEL_ID);
             if (existing == null) {
                 NotificationChannel ch = new NotificationChannel(
@@ -89,7 +99,7 @@ public class AthanPlaybackService extends Service {
                 ch.enableVibration(true);
                 ch.setVibrationPattern(new long[]{0, 400, 200, 400, 200, 600});
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                ch.setSound(null, null); // MediaPlayer plays the full human Adhan cleanly without overlapping ding
+                ch.setSound(null, null); // MediaPlayer plays the bundled human Athan cleanly without clipping
                 nm.createNotificationChannel(ch);
             }
         }
@@ -137,32 +147,117 @@ public class AthanPlaybackService extends Service {
         return builder.build();
     }
 
+    private int getRawAudioResId(String kind) {
+        if ("fajr".equals(kind)) return R.raw.athan_fajr;
+        if ("dua".equals(kind)) return R.raw.dua_after_athan;
+        return R.raw.athan_standard;
+    }
+
+    private void requestAthanAudioFocus(boolean useMediaStream) {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            if (focusListener == null) {
+                focusListener = new AudioManager.OnAudioFocusChangeListener() {
+                    @Override
+                    public void onAudioFocusChange(int focusChange) {
+                        // Continue playing Adhan clearly even during transient focus shifts
+                    }
+                };
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(useMediaStream ? AudioAttributes.USAGE_MEDIA : AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener(focusListener)
+                        .build();
+                am.requestAudioFocus(audioFocusRequest);
+            } else {
+                am.requestAudioFocus(
+                        focusListener,
+                        useMediaStream ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_ALARM,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                );
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void abandonAthanAudioFocus() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                am.abandonAudioFocusRequest(audioFocusRequest);
+                audioFocusRequest = null;
+            } else if (focusListener != null) {
+                am.abandonAudioFocus(focusListener);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void startAudioTrack(final String kind) {
         releasePlayer();
         try {
-            File localFile = PrayerAlarmReceiver.getCachedAudioFile(this, kind);
-            String dataSource = (localFile != null && localFile.exists() && localFile.length() > 5000)
-                    ? localFile.getAbsolutePath()
-                    : (baseUrl + "/api/app/prayer-audio/" + kind + ".mp3");
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            boolean useMediaFallback = false;
+            if (am != null) {
+                int alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                int musicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                if (alarmVol <= 0 && musicVol > 0) {
+                    useMediaFallback = true;
+                }
+            }
+
+            requestAthanAudioFocus(useMediaFallback);
 
             mediaPlayer = new MediaPlayer();
+            mediaPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 mediaPlayer.setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setUsage(useMediaFallback ? AudioAttributes.USAGE_MEDIA : AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build());
             } else {
-                mediaPlayer.setAudioStreamType(AudioManager.STREAM_ALARM);
+                mediaPlayer.setAudioStreamType(useMediaFallback ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_ALARM);
             }
 
-            mediaPlayer.setDataSource(dataSource);
+            // 1. Always prefer offline bundled res/raw Athan MP3 inside the APK (0ms, 100% offline & online)
+            boolean dataSourceSet = false;
+            int rawResId = getRawAudioResId(kind);
+            if (rawResId != 0) {
+                try {
+                    AssetFileDescriptor afd = getResources().openRawResourceFd(rawResId);
+                    if (afd != null) {
+                        mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                        afd.close();
+                        dataSourceSet = true;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            // 2. Fallback to cached local file or remote stream if raw resource wasn't opened
+            if (!dataSourceSet) {
+                File localFile = PrayerAlarmReceiver.getCachedAudioFile(this, kind);
+                String dataSource = (localFile != null && localFile.exists() && localFile.length() > 5000)
+                        ? localFile.getAbsolutePath()
+                        : (baseUrl + "/api/app/prayer-audio/" + kind + ".mp3");
+                mediaPlayer.setDataSource(dataSource);
+            }
+
             mediaPlayer.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override
                 public void onPrepared(MediaPlayer mp) {
                     try {
+                        mp.setVolume(1.0f, 1.0f);
                         mp.start();
                     } catch (Exception e) {
-                        stopPlaybackAndSelf();
+                        keepNotificationWithFallbackChime();
                     }
                 }
             });
@@ -248,6 +343,7 @@ public class AthanPlaybackService extends Service {
 
     private void stopPlaybackAndSelf() {
         releasePlayer();
+        abandonAthanAudioFocus();
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();
@@ -264,6 +360,7 @@ public class AthanPlaybackService extends Service {
     @Override
     public void onDestroy() {
         releasePlayer();
+        abandonAthanAudioFocus();
         if (wakeLock != null && wakeLock.isHeld()) {
             try {
                 wakeLock.release();
