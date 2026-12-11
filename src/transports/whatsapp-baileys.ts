@@ -3311,14 +3311,25 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
 
         const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
+        const hasSendOptions = Object.keys(sendOptions).length > 0;
         try {
-          sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, sendOptions, 20_000);
+          sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, hasSendOptions ? sendOptions : undefined, 20_000);
         } catch (sendErr) {
-          // Fallback 1: if sending with quoted/options fails, send directly to primary target
-          console.warn(`[WhatsAppBaileys:${this.tenantId}] Send with options failed (${deliveryChatId}), falling back to direct send:`, sendErr);
-          try {
-            sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, undefined, 20_000);
-          } catch (directErr) {
+          this.invalidateDeviceCacheForJid(deliveryChatId);
+          let directErr: any = sendErr;
+          // Fallback 1: only retry direct send on same JID when options (e.g. quoted) were actually attached
+          if (hasSendOptions) {
+            console.warn(`[WhatsAppBaileys:${this.tenantId}] Send with options failed (${deliveryChatId}), falling back to direct send:`, sendErr);
+            try {
+              sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, undefined, 20_000);
+            } catch (e1) {
+              directErr = e1;
+            }
+          } else {
+            console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct send failed (${deliveryChatId}):`, sendErr);
+          }
+
+          if (!sentMsg) {
             // Fallback 2: if PN <-> LID alternate JID exists for this 1-on-1 chat, retry on alternate JID!
             let altErr: any = directErr;
             if (altChatId && altChatId !== deliveryChatId) {
@@ -3326,10 +3337,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
               try {
                 sentMsg = await this.socketSendWithTimeout(altChatId, msgPayload, undefined, 20_000);
               } catch (e2) {
+                this.invalidateDeviceCacheForJid(altChatId);
                 altErr = e2;
               }
             }
-            // Fallback 3: Primary-device direct relay (bypasses broken multi-device assertSessions / missing me.lid!)
+            // Fallback 3: Primary-device direct relay (bypasses broken multi-device assertSessions / 400 bad-request / missing me.lid!)
             if (!sentMsg && !isStatus && !deliveryChatId.endsWith('@g.us')) {
               const relayTargets = Array.from(new Set([deliveryChatId, altChatId].filter((j): j is string => Boolean(j))));
               let relaySucceeded = false;
@@ -3457,21 +3469,54 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           sendOptions.quoted = rawQuoted;
         }
 
+        const hasMediaSendOptions = Object.keys(sendOptions).length > 0;
         const dispatchMediaPayload = async (payload: any, label: string): Promise<any> => {
           try {
-            return await this.socketSendWithTimeout(deliveryChatId, payload, sendOptions, 25_000);
+            return await this.socketSendWithTimeout(
+              deliveryChatId,
+              payload,
+              hasMediaSendOptions ? sendOptions : undefined,
+              25_000
+            );
           } catch (quotedErr) {
-            console.warn(`[WhatsAppBaileys:${this.tenantId}] Quoted ${label} send failed (${deliveryChatId}), falling back to direct send:`, quotedErr);
-            try {
-              return await this.socketSendWithTimeout(deliveryChatId, payload, undefined, 25_000);
-            } catch (directErr) {
-              const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
-              if (altChatId && altChatId !== deliveryChatId) {
-                console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct ${label} send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
-                return await this.socketSendWithTimeout(altChatId, payload, undefined, 25_000);
+            this.invalidateDeviceCacheForJid(deliveryChatId);
+            let directErr: any = quotedErr;
+            if (hasMediaSendOptions) {
+              console.warn(`[WhatsAppBaileys:${this.tenantId}] Quoted ${label} send failed (${deliveryChatId}), falling back to direct send:`, quotedErr);
+              try {
+                return await this.socketSendWithTimeout(deliveryChatId, payload, undefined, 25_000);
+              } catch (e1) {
+                directErr = e1;
               }
-              throw directErr;
+            } else {
+              console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct ${label} send failed (${deliveryChatId}):`, quotedErr);
             }
+
+            let altErr: any = directErr;
+            const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
+            if (altChatId && altChatId !== deliveryChatId) {
+              console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct ${label} send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
+              try {
+                return await this.socketSendWithTimeout(altChatId, payload, undefined, 25_000);
+              } catch (e2) {
+                this.invalidateDeviceCacheForJid(altChatId);
+                altErr = e2;
+              }
+            }
+
+            // Fallback 3: Primary-device direct relay (bypasses broken multi-device assertSessions / 400 bad-request!)
+            if (!isStatus && !deliveryChatId.endsWith('@g.us')) {
+              const relayTargets = Array.from(new Set([deliveryChatId, altChatId].filter((j): j is string => Boolean(j))));
+              for (const rTarget of relayTargets) {
+                try {
+                  console.warn(`🩹 [WhatsAppBaileys:${this.tenantId}] Multi-device ${label} send failed — attempting primary-device direct relay to ${rTarget}...`);
+                  return await this.relayDirectToPrimaryDevice(rTarget, payload, 25_000);
+                } catch (relayErr) {
+                  altErr = relayErr;
+                }
+              }
+            }
+            throw altErr;
           }
         };
 

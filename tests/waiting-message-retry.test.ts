@@ -958,6 +958,116 @@ async function runWaitingMessageRetryTests(): Promise<void> {
       'wrappedSendNode strips malformed `<myPhone>@lid` participant node while preserving valid recipient node'
     );
 
+    // ─── Test 13: REAL libsignal Deadlock Immunity (Slow Network Transaction NEVER Blocks Concurrent Incoming Decrypts!) ───
+    const dlBot = await createRealSignalPeer(path.join(tmpRoot, 'dl_bot_auth'), 600);
+    const dlRecip = await createRealSignalPeer(path.join(tmpRoot, 'dl_recip_auth'), 700);
+    const dlBotJid = '252674949642:1@s.whatsapp.net';
+    const dlRecipJid = '252634949642@s.whatsapp.net';
+
+    // Establish bidirectional Signal sessions
+    await dlBot.sigRepo.injectE2ESession({ jid: dlRecipJid, session: dlRecip.issuePreKeyBundle() });
+    const initEnc = await dlBot.sigRepo.encryptMessage({
+      jid: dlRecipJid,
+      data: encodeWAMessage({ conversation: 'Handshake hello' }),
+    });
+    await dlRecip.sigRepo.decryptMessage({ jid: dlBotJid, type: initEnc.type, ciphertext: initEnc.ciphertext });
+
+    // Prepare 5 incoming messages from recipient -> bot (simulating live handleMessage bursts!)
+    const incomingCiphertexts: Array<{ type: 'pkmsg' | 'msg'; ciphertext: Buffer; text: string }> = [];
+    for (let i = 0; i < 5; i++) {
+      const txt = `Incoming live chat #${i + 1}`;
+      const enc = await dlRecip.sigRepo.encryptMessage({
+        jid: dlBotJid,
+        data: encodeWAMessage({ conversation: txt }),
+      });
+      incomingCiphertexts.push({ type: enc.type, ciphertext: enc.ciphertext, text: txt });
+    }
+
+    // Start a slow 600ms network-bound transaction (simulating relayMessage waiting on assertSessions/query)
+    // AND simultaneously decrypt all 5 incoming messages + encrypt concurrently on the EXACT SAME JID!
+    const dlStart = Date.now();
+    const slowTxPromise = dlBot.authState.keys.transaction(async () => {
+      await new Promise((r) => setTimeout(r, 600));
+      return await dlBot.sigRepo.encryptMessage({
+        jid: dlRecipJid,
+        data: encodeWAMessage({ conversation: 'Slow outbound reply after network wait' }),
+      });
+    });
+
+    // While slowTxPromise is mid-flight, decrypt all 5 incoming messages outside transaction (just like Baileys handleMessage!)
+    const decryptedIncoming = await Promise.all(
+      incomingCiphertexts.map(async (item) => {
+        const plain = await dlBot.sigRepo.decryptMessage({
+          jid: dlRecipJid,
+          type: item.type,
+          ciphertext: item.ciphertext,
+        });
+        return proto.Message.decode(unpadRandomMax16(plain)).conversation || '';
+      })
+    );
+    const decryptElapsedMs = Date.now() - dlStart;
+    const slowOutboundEnc = await slowTxPromise;
+    const recipReadSlow = proto.Message.decode(
+      unpadRandomMax16(
+        await dlRecip.sigRepo.decryptMessage({
+          jid: dlBotJid,
+          type: slowOutboundEnc.type,
+          ciphertext: slowOutboundEnc.ciphertext,
+        })
+      )
+    ).conversation;
+
+    assert(
+      decryptElapsedMs < 450 &&
+        decryptedIncoming.every((t, idx) => t === `Incoming live chat #${idx + 1}`) &&
+        recipReadSlow === 'Slow outbound reply after network wait',
+      `REAL libsignal deadlock immunity: 5 concurrent incoming decrypts completed in ${decryptElapsedMs}ms (unblocked by 600ms outbound transaction) & outbound reply decrypted cleanly!`
+    );
+
+    // ─── Test 14: sendMedia() 400 bad-request recovers cleanly via Primary-Device Direct Relay (NO redundant retry!) ───
+    let mediaSendAttempts = 0;
+    let mediaDirectRelayTarget = '';
+    const mediaFallbackSock: any = {
+      user: { id: '252674949642:1@s.whatsapp.net', lid: '111222333444:1@lid' },
+      authState: { creds: { me: { id: '252674949642:1@s.whatsapp.net', lid: '111222333444:1@lid' } }, keys: { set: async () => {} } },
+      waUploadToServer: async () => ({ mediaUrl: 'https://mmg.whatsapp.net/test-media', directPath: '/v/t62/test' }),
+      sendMessage: async () => {
+        mediaSendAttempts++;
+        const err: any = new Error('bad-request');
+        err.data = 400;
+        throw err;
+      },
+      relayMessage: async (jid: string, _msg: any, opts: any) => {
+        mediaDirectRelayTarget = `${jid}|${opts?.participant?.jid || ''}`;
+        return opts?.messageId || 'RELAY_MEDIA_OK';
+      },
+      sendPresenceUpdate: async () => {},
+      end: () => {},
+    };
+    const mediaFallbackTransport = new WhatsAppBaileysTransport({
+      authDir,
+      tenantId: 't_media_fallback',
+      whatsappManager: waManager,
+      autoSyncContactsOnEmpty: false,
+      allowEnvSessionRestore: false,
+    });
+    (mediaFallbackTransport as any).socket = mediaFallbackSock;
+    (mediaFallbackTransport as any).connected = true;
+
+    const mediaRecovered = await mediaFallbackTransport.sendMedia('252634949642@s.whatsapp.net', {
+      type: 'image',
+      dataBuffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+      mimeType: 'image/jpeg',
+      caption: 'Fallback media test',
+    });
+    assert(
+      mediaRecovered === true &&
+        mediaSendAttempts === 1 &&
+        mediaDirectRelayTarget === '252634949642@s.whatsapp.net|252634949642@s.whatsapp.net',
+      `sendMedia() recovered from 400 bad-request via primary-device direct relay in 1 attempt (attempts=${mediaSendAttempts}, target=${mediaDirectRelayTarget})!`
+    );
+    await mediaFallbackTransport.stop();
+
     await e2eTransport.stop();
     await transportSpec.stop();
 
