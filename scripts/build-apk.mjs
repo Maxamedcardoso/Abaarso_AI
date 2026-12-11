@@ -129,12 +129,13 @@ async function main() {
   const baseApk = path.join(BUILD_DIR, 'base.apk');
   runTool(aapt2, [
     'link',
+    '-0', 'mp3',
     '-I', androidJar,
     '--manifest', path.join(ANDROID_DIR, 'AndroidManifest.xml'),
     '--java', genSrcDir,
     '-o', baseApk,
     resFlatZip,
-  ]);
+    ]);
 
   // 3. Compile Java sources (targeting Java 8 bytecode for Android 5.0+ compatibility)
   const rJavaPath = path.join(genSrcDir, 'com', 'cardoso', 'ai', 'R.java');

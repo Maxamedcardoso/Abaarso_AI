@@ -360,9 +360,11 @@ export function getAppIconPng(size: number = 192, maskable: boolean = false): Bu
  * offline Adhan MP3 caching (with HTTP Range 206 support), and background Web Push prayer notifications.
  */
 export function getServiceWorkerJS(): string {
-  return `const CACHE_NAME = 'cardoso-ai-pwa-v8';
-const AUDIO_CACHE_NAME = 'cardoso-ai-athan-audio-v1';
+  return `const CACHE_NAME = 'cardoso-ai-pwa-v9';
+const AUDIO_CACHE_NAME = 'cardoso-ai-athan-audio-v2';
 const SHELL_ASSETS = [
+  '/app',
+  '/pwa/prayer-client.js',
   '/pwa/icon.svg',
   '/pwa/icon-192.png',
   '/manifest.webmanifest',
@@ -377,7 +379,13 @@ const ATHAN_AUDIO_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     Promise.all([
-      caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {}),
+      caches.open(CACHE_NAME).then((cache) =>
+        Promise.all(
+          SHELL_ASSETS.map((assetUrl) =>
+            fetch(assetUrl).then((res) => (res && res.status === 200 ? cache.put(assetUrl, res.clone()) : null)).catch(() => null)
+          )
+        )
+      ).catch(() => {}),
       caches.open(AUDIO_CACHE_NAME).then((cache) =>
         Promise.all(
           ATHAN_AUDIO_ASSETS.map((assetUrl) =>
@@ -447,9 +455,9 @@ async function serveCachedOrFetchAudio(req, url) {
     }
     const rangeHeader = req.headers.get('range');
     if (!rangeHeader) {
-      return cached;
+      return cached.clone();
     }
-    const buf = await cached.arrayBuffer();
+    const buf = await cached.clone().arrayBuffer();
     const total = buf.byteLength;
     if (total === 0) {
       return fetch(req);
@@ -771,11 +779,38 @@ export function renderOfflineHTML(): string {
 </head>
 <body>
   <div class="card">
-    <div class="icon">📡</div>
-    <h1>Khadka Internet-ku Waa Go'an Yahay</h1>
-    <p>CARDOSO AI wuxuu u baahan yahay internet si uu kuugu jawaabo. Marka khadku soo noqdo guji badhanka hoose.</p>
-    <button onclick="location.reload()">🔄 Dib u Isku Day</button>
+    <div class="icon">🕌</div>
+    <h1>CARDOSO AI — Offline Mode</h1>
+    <p>Khadka Internet-ku wuu go'an yahay hadda, laakiin Eedanka Salaadda ee Offline-ka ah (Cached MP3 + Notification) waad tijaabin kartaa!</p>
+    <div style="display:flex;flex-direction:column;gap:0.65rem;margin-bottom:1rem;">
+      <button type="button" onclick="testOfflineAthan()" style="background:linear-gradient(135deg,#10b981,#059669);">🔊 Tijaabi Eedanka Offline (Hadda)</button>
+      <button type="button" onclick="stopOfflineAthan()" style="background:#3b1219;border:1px solid #ef4444;color:#fca5a5;">⏹ Jooji Eedanka</button>
+      <button type="button" onclick="location.reload()">🔄 Dib u Isku Day (Online)</button>
+    </div>
+    <audio id="offlineAthanEl" preload="none"></audio>
   </div>
+  <script>
+    function testOfflineAthan() {
+      var a = document.getElementById('offlineAthanEl');
+      if (a) { a.src = '/api/app/prayer-audio/standard.mp3'; a.currentTime = 0; a.play().catch(function(){}); }
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        var opts = { body: 'Allahu Akbar! Codka Eedanka Offline-ka ah wuu shidan yahay.', icon: '/pwa/icon-192.png', vibrate: [400, 200, 400] };
+        if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+          navigator.serviceWorker.ready.then(function(reg) {
+            return reg.showNotification('🔔 [TIJAABO OFFLINE] Waqtiga Salaadda', opts);
+          }).catch(function() {
+            try { new Notification('🔔 [TIJAABO OFFLINE] Waqtiga Salaadda', opts); } catch(e) {}
+          });
+        } else {
+          try { new Notification('🔔 [TIJAABO OFFLINE] Waqtiga Salaadda', opts); } catch(e) {}
+        }
+      }
+    }
+    function stopOfflineAthan() {
+      var a = document.getElementById('offlineAthanEl');
+      if (a) { a.pause(); a.currentTime = 0; }
+    }
+  </script>
 </body>
 </html>`;
 }

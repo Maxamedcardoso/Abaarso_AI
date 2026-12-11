@@ -1574,11 +1574,26 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
                   Marka la gaadho waqtiga salaadaha, Web Notification + Codka Eedanka dhabta ah (Sheikh Nasser Al-Qatami &amp; Mishary Alafasy) ayaa kuu soo dhacaya xitaa haddii aad web-ka banaankiisa joogto!
                 </p>
 
-                <div style="display:flex;gap:0.55rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
+                <div style="display:flex;gap:0.55rem;flex-wrap:wrap;align-items:center;margin-bottom:0.6rem;">
                   <button class="btn btn-emerald" type="button" id="athanEnableBtn" onclick="togglePrayerNotifications()" style="flex:1;min-width:210px;">
                     🔔 Daar Eedanka &amp; Web Notification
                   </button>
                   <button class="btn btn-danger btn-sm" type="button" id="athanStopQuickBtn" style="display:none;" onclick="stopGlobalAthan()">⏹ Jooji Eedanka</button>
+                </div>
+
+                <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
+                  <button class="btn btn-primary btn-sm" type="button" id="athanTestNowBtn" onclick="triggerInstantAthanTest()" style="flex:1;min-width:155px;">
+                    🔊 Tijaabi Eedanka Hadda
+                  </button>
+                  <button class="btn btn-ghost btn-sm" type="button" id="athanTest5sBtn" onclick="triggerDelayedAthanTest(5)" style="flex:1;min-width:155px;border-color:rgba(6,182,212,0.42);">
+                    ⏰ Tijaabi 5s (Background)
+                  </button>
+                  <button class="btn btn-sm" type="button" id="athanNativePermBtn" onclick="openNativeNotifSettings()" style="display:none;width:100%;background:linear-gradient(135deg,#f59e0b,#d97706);color:#fff;">
+                    ⚙️ Ogolow Notification-ka Android (Guji Halkan)
+                  </button>
+                  <button class="btn btn-ghost btn-sm" type="button" id="athanNativeAlarmPermBtn" onclick="openNativeAlarmSettings()" style="display:none;width:100%;border-color:rgba(245,158,11,0.5);color:#f59e0b;">
+                    ⏰ Ogolow Exact Alarm-ka Android (Waqtiga saxda ah)
+                  </button>
                 </div>
 
                 <div style="font-size:0.74rem;font-weight:700;color:var(--muted);margin-bottom:0.2rem;">Dooro Salaadaha Eedanku Kuu Soo Dhacayo:</div>

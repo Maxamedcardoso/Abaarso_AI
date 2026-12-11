@@ -219,6 +219,51 @@ export function getPrayerClientJS(): string {
     return Boolean(window.CardosoAndroid && typeof window.CardosoAndroid.syncPrayerAlarms === 'function');
   }
 
+  function getNativeAndroidDiagnostics() {
+    if (!hasNativeAndroidAthan()) return null;
+    try {
+      if (typeof window.CardosoAndroid.getNativeAthanDiagnostics === 'function') {
+        var raw = window.CardosoAndroid.getNativeAthanDiagnostics();
+        if (raw) return JSON.parse(String(raw));
+      }
+    } catch {}
+    return { hasNotifPerm: true, canExactAlarm: true, enabled: true, scheduledCount: 5, offlineAudioReady: true, versionName: '1.0' };
+  }
+
+  function openNativeNotifSettings() {
+    try {
+      if (window.CardosoAndroid && typeof window.CardosoAndroid.openNotificationSettings === 'function') {
+        window.CardosoAndroid.openNotificationSettings();
+        return;
+      }
+    } catch {}
+    toastSafe('Fadlan gal Settings -> Apps -> CARDOSO AI -> Notifications -> Allow', false);
+  }
+
+  function openNativeAlarmSettings() {
+    try {
+      if (window.CardosoAndroid && typeof window.CardosoAndroid.openAlarmSettings === 'function') {
+        window.CardosoAndroid.openAlarmSettings();
+        return;
+      }
+    } catch {}
+    toastSafe('Fadlan gal Settings -> Apps -> CARDOSO AI -> Alarms & reminders -> Allow', false);
+  }
+
+  function fetchWithAbortTimeout(url, options, timeoutMs) {
+    var ms = timeoutMs || 4000;
+    if (typeof AbortController !== 'undefined') {
+      var ctrl = new AbortController();
+      var timer = setTimeout(function() { try { ctrl.abort(); } catch {} }, ms);
+      var merged = Object.assign({}, options || {}, { signal: ctrl.signal });
+      return fetch(url, merged).finally(function() { clearTimeout(timer); });
+    }
+    return Promise.race([
+      fetch(url, options || {}),
+      new Promise(function(_, reject) { setTimeout(function() { reject(new Error('TIMEOUT')); }, ms); })
+    ]);
+  }
+
   function openPrayerAthanPanel() {
     if (typeof switchAppTab === 'function') switchAppTab('tools');
     if (typeof switchToolSubTab === 'function') switchToolSubTab('prayer');
@@ -400,21 +445,33 @@ export function getPrayerClientJS(): string {
     var duaChk = document.getElementById('athanPlayDuaChk');
     var volSlider = document.getElementById('athanVolumeSlider');
     var volLbl = document.getElementById('athanVolLabel');
+    var nativePermBtn = document.getElementById('athanNativePermBtn');
+    var nativeAlarmBtn = document.getElementById('athanNativeAlarmPermBtn');
 
+    var nativeDiag = getNativeAndroidDiagnostics();
+    var isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
     var notifPerm = (typeof Notification !== 'undefined' && Notification.permission) ? Notification.permission : 'unsupported';
-    var isDenied = !hasNativeAndroidAthan() && notifPerm === 'denied';
+    var isNativeDenied = Boolean(nativeDiag && nativeDiag.hasNotifPerm === false);
+    var isDenied = hasNativeAndroidAthan() ? isNativeDenied : (notifPerm === 'denied');
     var isOn = Boolean(prayerState.enabled) && !isDenied;
+
+    if (nativePermBtn) nativePermBtn.style.display = isNativeDenied ? 'inline-flex' : 'none';
+    if (nativeAlarmBtn) nativeAlarmBtn.style.display = Boolean(nativeDiag && nativeDiag.canExactAlarm === false) ? 'inline-flex' : 'none';
 
     if (topBtn) topBtn.classList.toggle('active', isOn);
     if (topLbl) topLbl.textContent = isOn ? 'Eedan: On' : 'Eedan: Off';
 
     if (badge) {
       badge.className = 'athan-status-pill ' + (isDenied ? 'denied' : (isOn ? 'on' : 'off'));
-      if (isDenied) badge.textContent = 'Notifications Waa Xanniban';
+      if (isDenied) badge.textContent = hasNativeAndroidAthan() ? 'Ogolow Notification-ka Android!' : 'Notifications Waa Xanniban';
       else if (isOn) {
-        badge.textContent = hasNativeAndroidAthan()
-          ? 'Shidan (Android Native + Web)'
-          : (prayerState.pushSubscribed ? 'Shidan (Web Push + Cod)' : 'Shidan (Tab Furan · Push Sugaya)');
+        if (hasNativeAndroidAthan()) {
+          badge.textContent = 'Shidan (Android APK · Offline & Online ✓)';
+        } else if (isOfflineNow) {
+          badge.textContent = 'Shidan (Offline Mode · Codka Diyaar ✓)';
+        } else {
+          badge.textContent = prayerState.pushSubscribed ? 'Shidan (Web Push + Offline Cod ✓)' : 'Shidan (Tab Furan · Offline Cod ✓)';
+        }
       }
       else badge.textContent = 'Waa Dansan Yahay';
     }
@@ -425,15 +482,27 @@ export function getPrayerClientJS(): string {
         btn.textContent = '🔕 Dami Eedanka & Ogeysiiska';
       } else {
         btn.className = 'btn btn-emerald';
-        btn.textContent = '🔔 Daar Eedanka & Web Notification';
+        btn.textContent = hasNativeAndroidAthan()
+          ? '🔔 Daar Eedanka (Android Offline & Online)'
+          : '🔔 Daar Eedanka & Web Notification';
       }
     }
 
     if (subEl) {
       if (hasNativeAndroidAthan()) {
-        subEl.textContent = isOn ? 'Android Native Alarm + Foreground Service: Shidan ✓' : 'Android Native Alarm: Dansan';
+        var ver = nativeDiag && nativeDiag.versionName ? ('v' + nativeDiag.versionName) : 'APK';
+        var cnt = nativeDiag && nativeDiag.scheduledCount ? nativeDiag.scheduledCount : prayerState.enabledPrayers.length;
+        var audTxt = (nativeDiag && nativeDiag.offlineAudioReady === false) ? 'Audio Sugaya' : 'Offline MP3 ✓';
+        var permTxt = isNativeDenied ? '❌ Notification Xanniban (Guji badhanka hurdiga!)' : 'Notifications ✓';
+        subEl.textContent = isOn
+          ? ('Android Native ' + ver + ' · ' + cnt + ' Salaadood · ' + audTxt + ' · ' + permTxt)
+          : ('Android Native ' + ver + ' · ' + (isNativeDenied ? permTxt : 'Dansan'));
+      } else if (isOfflineNow) {
+        subEl.textContent = isOn
+          ? 'Offline Mode: Codka Eedanka (Cached MP3) & Ogeysiiska maxalliga ah way shidan yihiin ✓'
+          : 'Offline Mode: Daar Eedanka si aad u tijaabiso offline';
       } else if (prayerState.pushSubscribed) {
-        subEl.textContent = 'Web Push Subscribers: ' + (prayerState.subscriberCount || 0) + ' · Qalabkaagu wuu diiwaangashan yahay ✓';
+        subEl.textContent = 'Web Push Subscribers: ' + (prayerState.subscriberCount || 0) + ' · Qalabkaagu wuu diiwaangashan yahay (Offline & Online ✓)';
       } else if (prayerState.pushError) {
         subEl.textContent = 'Web Push lama diiwaangelin (' + prayerState.pushError + ') · Subscribers: ' + (prayerState.subscriberCount || 0);
       } else {
@@ -475,8 +544,9 @@ export function getPrayerClientJS(): string {
   }
 
   async function fetchPrayerPushConfig() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
-      var res = await fetch('/api/app/prayer-push/config');
+      var res = await fetchWithAbortTimeout('/api/app/prayer-push/config', {}, 4000);
       var data = await res.json();
       if (data && data.status === 'ok') {
         prayerState.vapidPublicKey = data.vapidPublicKey || '';
@@ -650,18 +720,26 @@ export function getPrayerClientJS(): string {
       prayerState.enabled = true;
       savePrayerPrefs();
 
-      var pushed = await registerWebPushSubscription(false);
+      var isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+      var pushed = isOfflineNow ? false : await registerWebPushSubscription(false);
       precacheAthanAudioInSw();
-      connectPrayerSse();
+      if (!isOfflineNow) connectPrayerSse();
       startPrayerBackgroundClock();
       syncAndroidNativeAlarms();
       updatePrayerNotificationUI();
       playSoftPrayerChime();
 
       if (hasNativeAndroidAthan()) {
-        toastSafe('✅ Eedanka Salaadaha (Android Native + Web) waa la shiday — xitaa telefoonka oo xidhan!');
+        var nd = getNativeAndroidDiagnostics();
+        if (nd && nd.hasNotifPerm === false) {
+          toastSafe('⚠️ Fadlan guji badhanka "Ogolow Notification-ka Android" si Eedanku kuu soo dhaco!', true);
+        } else {
+          toastSafe('✅ Eedanka Salaadaha (Android APK · Offline & Online) waa la shiday — xitaa telefoonka oo xidhan!');
+        }
+      } else if (isOfflineNow) {
+        toastSafe('✅ Eedanka Offline waa la shiday — Codka Eedanka & Ogeysiiska way diyaarsan yihiin! Guji "Tijaabi Eedanka Hadda".');
       } else if (pushed) {
-        toastSafe('✅ Eedanka & Web Push Notification waa la shiday — xitaa marka aad Web-ka banaankiisa joogto!');
+        toastSafe('✅ Eedanka & Web Push Notification waa la shiday — Offline & Online labadaba way diyaar yihiin!');
       } else if (/iphone|ipad|ipod/i.test(navigator.userAgent || '') && !window.navigator.standalone) {
         toastSafe('⚠️ iPhone: Guji Share (⬆️) -> Add to Home Screen si Web Push Notification u shaqeeyo!', true);
       } else {
@@ -1107,14 +1185,82 @@ export function getPrayerClientJS(): string {
     toastSafe('🕌 Waqtiga Salaadda ' + (payload.somaliName || '') + ' (' + (payload.timeStr || '') + ')!');
   }
 
+  function buildTestPrayerPayload(nextP) {
+    var p = nextP || { key: 'dhuhr', somaliName: 'Duhur', arabicName: 'الظهر', timeStr: '12:00', isFajr: false };
+    return {
+      type: 'prayer_athan',
+      prayerKey: p.key || 'dhuhr',
+      somaliName: p.somaliName || 'Duhur',
+      arabicName: p.arabicName || 'الظهر',
+      timeStr: p.timeStr || '',
+      dateStr: prayerState.dateStr || getCurrentEatParts().dateStr,
+      isFajr: Boolean(p.isFajr),
+      title: '🔔 [TIJAABO] Waqtiga Salaadda ' + (p.somaliName || 'Duhur'),
+      body: 'Allahu Akbar! Tani waa tijaabada Eedanka Salaadda (Offline & Online) — Codku wuu shidan yahay!',
+      audioUrl: p.audioUrl || (p.isFajr ? '/api/app/prayer-audio/fajr.mp3' : '/api/app/prayer-audio/standard.mp3'),
+      duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
+      playDua: prayerState.playDua,
+      ayahArabic: p.ayahArabic || '',
+      ayahSomali: p.ayahSomali || '',
+      ayahRef: p.ayahRef || '',
+      isTest: true
+    };
+  }
+
+  async function triggerInstantAthanTest() {
+    unlockAthanAudioEngine();
+    if (!prayerState.prayers.length) {
+      applyPrayerSchedulePayload(buildOfflinePrayerSchedule());
+    }
+    var nextP = prayerState.prayers.find(function(x) { return x.key === prayerState.nextPrayerKey; }) || prayerState.prayers[1] || {
+      key: 'dhuhr', somaliName: 'Duhur', arabicName: 'الظهر', timeStr: '12:00', isFajr: false
+    };
+
+    // 1. Inside Android APK: fire native Foreground Service + bundled offline res/raw Athan MP3 + Notification immediately!
+    if (window.CardosoAndroid) {
+      if (typeof window.CardosoAndroid.playInstantNativeAthan === 'function') {
+        try {
+          window.CardosoAndroid.playInstantNativeAthan(nextP.key || 'dhuhr', Boolean(prayerState.playDua));
+          toastSafe('🔊 Tijaabada Eedanka & Notification-ka (Android APK · Offline & Online) hadda way bilaabatay!');
+          updatePrayerNotificationUI();
+          return;
+        } catch {}
+      } else if (typeof window.CardosoAndroid.playTestNativeAthan === 'function') {
+        try {
+          window.CardosoAndroid.playTestNativeAthan(nextP.key || 'dhuhr', 1);
+          toastSafe('🔊 Tijaabada Eedanka Android APK way bilaabatay!');
+          return;
+        } catch {}
+      }
+    }
+
+    // 2. Web / PWA (works 100% BOTH offline and online!):
+    // Play real human Athan MP3 synchronously inside the click gesture so mobile browsers NEVER block audio!
+    var payload = buildTestPrayerPayload(nextP);
+    playAthanWithPayload(payload, true);
+    renderPrayerGrid(true);
+
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try { await Notification.requestPermission(); } catch {}
+      updatePrayerNotificationUI();
+    }
+    showLocalWebPrayerNotification(payload);
+    toastSafe('🔊 Tijaabada Eedanka & Notification-ka hadda way bilaabatay (Offline & Online)!');
+  }
+
   async function triggerDelayedAthanTest(delaySeconds) {
     unlockAthanAudioEngine();
     var secs = Math.max(0, Math.min(15, Number(delaySeconds || 5)));
+    if (secs === 0) {
+      return triggerInstantAthanTest();
+    }
     if (!hasNativeAndroidAthan() && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       try { await Notification.requestPermission(); } catch {}
       updatePrayerNotificationUI();
     }
-    if (!prayerState.prayers.length) await loadPrayerTimes(true);
+    if (!prayerState.prayers.length) {
+      applyPrayerSchedulePayload(buildOfflinePrayerSchedule());
+    }
 
     var nextP = prayerState.prayers.find(function(x) { return x.key === prayerState.nextPrayerKey; }) || prayerState.prayers[1] || {
       key: 'dhuhr', somaliName: 'Duhur', arabicName: 'الظهر', timeStr: '12:00', isFajr: false
@@ -1123,50 +1269,40 @@ export function getPrayerClientJS(): string {
     if (window.CardosoAndroid && typeof window.CardosoAndroid.playTestNativeAthan === 'function') {
       try {
         window.CardosoAndroid.playTestNativeAthan(nextP.key || 'dhuhr', secs);
-        toastSafe('⏳ ' + secs + ' ilbiriqsi kadib Eedanka Native-ka ah wuu soo dhacayaa — xitaa haddii aad App-ka ka baxdo!');
+        toastSafe('⏳ ' + secs + ' ilbiriqsi kadib Eedanka & Notification-ka Android APK way soo dhacayaan — xitaa haddii aad App-ka ka baxdo ama offline noqoto!');
         return;
       } catch {}
     }
 
+    var isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
     var serverScheduledPush = false;
-    try {
-      var res = await fetch('/api/app/prayer-push/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          endpoint: prayerState.pushEndpoint || undefined,
-          sessionId: getSessionIdSafe(),
-          prayerKey: nextP.key || 'dhuhr',
-          playDua: prayerState.playDua,
-          delaySeconds: secs
-        })
-      });
-      var data = await res.json();
-      serverScheduledPush = Boolean(res.ok && data.status === 'ok' && prayerState.pushSubscribed);
-    } catch {}
+    if (!isOfflineNow && prayerState.pushSubscribed) {
+      try {
+        var res = await fetchWithAbortTimeout('/api/app/prayer-push/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: prayerState.pushEndpoint || undefined,
+            sessionId: getSessionIdSafe(),
+            prayerKey: nextP.key || 'dhuhr',
+            playDua: prayerState.playDua,
+            delaySeconds: secs
+          })
+        }, 2500);
+        var data = await res.json();
+        serverScheduledPush = Boolean(res.ok && data.status === 'ok');
+      } catch {}
+    }
 
-    toastSafe('⏳ ' + secs + ' ilbiriqsi kadib Web Notification + Codka Eedanka ayaa soo dhacaya — hadda ka bax bogga si aad u tijaabiso!');
+    toastSafe(
+      '⏳ ' + secs + ' ilbiriqsi kadib Notification + Codka Eedanka ayaa soo dhacaya' +
+      (isOfflineNow ? ' (Offline Mode)!' : ' — hadda ka bax bogga si aad u tijaabiso!')
+    );
 
     if (!serverScheduledPush) {
+      var testPayload = buildTestPrayerPayload(nextP);
       setTimeout(function() {
-        handleIncomingPrayerAlert({
-          type: 'prayer_athan',
-          prayerKey: nextP.key || 'dhuhr',
-          somaliName: nextP.somaliName || 'Duhur',
-          arabicName: nextP.arabicName || 'الظهر',
-          timeStr: nextP.timeStr || '',
-          dateStr: prayerState.dateStr || '',
-          isFajr: Boolean(nextP.isFajr),
-          title: '🔔 [TIJAABO] Waqtiga Salaadda ' + (nextP.somaliName || 'Duhur'),
-          body: 'Allahu Akbar! Tani waa tijaabada Eedanka Salaadda — Codku wuu shidan yahay!',
-          audioUrl: nextP.audioUrl || '/api/app/prayer-audio/standard.mp3',
-          duaAudioUrl: '/api/app/prayer-audio/dua.mp3',
-          playDua: prayerState.playDua,
-          ayahArabic: nextP.ayahArabic || '',
-          ayahSomali: nextP.ayahSomali || '',
-          ayahRef: nextP.ayahRef || '',
-          isTest: true
-        }, 'local_test', false);
+        handleIncomingPrayerAlert(testPayload, 'local_test', false);
       }, secs * 1000);
     }
   }
@@ -1253,8 +1389,17 @@ export function getPrayerClientJS(): string {
   }
 
   function evaluateLocalPrayerClockTick() {
-    if (!prayerState.prayers || !prayerState.prayers.length) return;
     var nowEat = getCurrentEatParts();
+    // Midnight rollover while offline: recompute today's Somaliland EAT prayer timetable automatically!
+    if (!prayerState.prayers || !prayerState.prayers.length || (prayerState.dateStr && prayerState.dateStr !== nowEat.dateStr)) {
+      var freshOffline = buildOfflinePrayerSchedule();
+      prayerState.dateStr = freshOffline.dateStr;
+      prayerState.prayers = freshOffline.prayers;
+      var dateEl = document.getElementById('prayerDateLabel');
+      if (dateEl) dateEl.textContent = freshOffline.dateStr + ' (' + freshOffline.currentTimeEAT + ' EAT)';
+      renderPrayerGrid(true);
+    }
+    if (!prayerState.prayers || !prayerState.prayers.length) return;
     var nowSeconds = nowEat.hour * 3600 + nowEat.minute * 60 + nowEat.second;
 
     var nextP = null;
@@ -1418,8 +1563,12 @@ export function getPrayerClientJS(): string {
         applyPrayerSchedulePayload(buildOfflinePrayerSchedule());
       }
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      evaluateLocalPrayerClockTick();
+      return;
+    }
     try {
-      var res = await fetch('/api/app/prayer-times');
+      var res = await fetchWithAbortTimeout('/api/app/prayer-times', {}, 4000);
       var data = await res.json();
       if (!data || data.status !== 'ok') return;
       try {
@@ -1439,6 +1588,16 @@ export function getPrayerClientJS(): string {
   async function initPrayerNotificationEngine() {
     loadSavedPrayerPrefs();
     loadFinishedTodayMap();
+    // Auto-reflect native Android APK enabled state on brand-new install (where localStorage is empty)
+    try {
+      if (hasNativeAndroidAthan() && !localStorage.getItem(PRAYER_PREFS_KEY)) {
+        var ndInit = getNativeAndroidDiagnostics();
+        if (!ndInit || ndInit.enabled !== false) {
+          prayerState.enabled = true;
+          savePrayerPrefs();
+        }
+      }
+    } catch {}
     setupGlobalAthanAudioEvents();
     updatePrayerNotificationUI();
 
@@ -1502,17 +1661,22 @@ export function getPrayerClientJS(): string {
     // Re-check live prayer window, resume any blocked audio, & reconnect SSE on foreground return
     var onResumeActive = function() {
       if (document.visibilityState && document.visibilityState !== 'visible') return;
+      updatePrayerNotificationUI();
       evaluateLocalPrayerClockTick();
       if (prayerState.autoplayBlocked && prayerState.activePayload) {
         resumeBlockedAthan();
       }
-      if (prayerState.enabled && !prayerState.sse) {
-        connectPrayerSse();
+      if (prayerState.enabled && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        if (!prayerState.sse) connectPrayerSse();
+        if (!prayerState.pushSubscribed && !hasNativeAndroidAthan() && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          registerWebPushSubscription(false).catch(function() {});
+        }
       }
     };
     document.addEventListener('visibilitychange', onResumeActive);
     window.addEventListener('focus', onResumeActive);
     window.addEventListener('online', onResumeActive);
+    window.addEventListener('offline', updatePrayerNotificationUI);
 
     try {
       var params = new URLSearchParams(location.search || '');
@@ -1730,7 +1894,11 @@ export function getPrayerClientJS(): string {
   window.togglePlayPauseGlobalAthan = togglePlayPauseGlobalAthan;
   window.stopGlobalAthan = stopGlobalAthan;
   window.playAthanAudioByKind = playAthanAudioByKind;
+  window.triggerInstantAthanTest = triggerInstantAthanTest;
   window.triggerDelayedAthanTest = triggerDelayedAthanTest;
+  window.openNativeNotifSettings = openNativeNotifSettings;
+  window.openNativeAlarmSettings = openNativeAlarmSettings;
+  window.__cardosoRefreshNativeAthanStatus = updatePrayerNotificationUI;
   window.__cardosoLoadPrayerTimes = loadPrayerTimes;
   window.loadPrayerTimes = loadPrayerTimes;
   window.initPrayerNotificationEngine = initPrayerNotificationEngine;

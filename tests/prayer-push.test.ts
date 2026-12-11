@@ -314,35 +314,47 @@ async function runPrayerPushTests(): Promise<void> {
       clientJsRes.text.includes('FALLBACK_MONTHLY_SCHEDULES') &&
       clientJsRes.text.includes('buildOfflinePrayerSchedule') &&
       clientJsRes.text.includes('prewarmAthanAudioBuffers') &&
+      clientJsRes.text.includes('triggerInstantAthanTest') &&
+      clientJsRes.text.includes('triggerDelayedAthanTest') &&
+      clientJsRes.text.includes('getNativeAndroidDiagnostics') &&
+      clientJsRes.text.includes('openNativeNotifSettings') &&
       clientJsRes.text.includes('inActiveWindow') &&
       clientJsRes.text.includes('visibilitychange'),
-      '/pwa/prayer-client.js should expose prayer notification, audio unlock/WebAudio fallback, VAPID resync, active-window trigger, iPhone install sheet & SSE engine'
+      '/pwa/prayer-client.js should expose prayer notification, instant/5s test, native diagnostics, audio unlock/WebAudio fallback, VAPID resync, active-window trigger, iPhone install sheet & SSE engine'
     );
     new vm.Script(clientJsRes.text, { filename: 'prayer-client.js' });
     console.log('  ✅ PASS: /pwa/prayer-client.js serves syntactically valid cached Adhan & iPhone install engine');
 
-    // Service Worker safeShowPrayerNotification + cache contract verification
+    // Service Worker safeShowPrayerNotification + offline shell & audio cache contract verification
     const swRes = await invokeServer('GET', '/sw.js');
     assert(swRes.status === 200, `/sw.js should return 200, got ${swRes.status}`);
     assert(
       swRes.text.includes('safeShowPrayerNotification') &&
-        swRes.text.includes('cardoso-ai-pwa-v8') &&
+        swRes.text.includes('cardoso-ai-pwa-v9') &&
+        swRes.text.includes("'/app'") &&
+        swRes.text.includes("'/pwa/prayer-client.js'") &&
         swRes.text.includes('ATHAN_AUDIO_ASSETS.map'),
-      '/sw.js should expose safeShowPrayerNotification, preserve cardoso-ai-pwa-v8 cache key, and precache Adhan MP3s on install'
+      '/sw.js should expose safeShowPrayerNotification, preserve cardoso-ai-pwa-v9 cache key, precache /app + /pwa/prayer-client.js + Adhan MP3s on install'
     );
     new vm.Script(swRes.text, { filename: 'sw.js' });
-    console.log('  ✅ PASS: /sw.js serves syntactically valid service worker with notification fallback');
+    console.log('  ✅ PASS: /sw.js serves syntactically valid service worker with offline shell & notification fallback');
 
-    // Verify /app prayer UI shows Somaliland, iPhone install buttons & hides removed test/manual buttons
+    // Verify /app prayer UI shows Somaliland, iPhone install buttons & BOTH Instant + 5s Background Test buttons!
     const appHtmlRes = await invokeServer('GET', '/app');
     assert(appHtmlRes.status === 200, '/app should return 200');
     assert(appHtmlRes.text.includes('Waqtiga Salaadda (Somaliland'), '/app should display Somaliland label');
     assert(appHtmlRes.text.includes('data-ios-install-btn') && appHtmlRes.text.includes('data-apk-only'), '/app should include dedicated iPhone & Android OS-aware install controls');
-    assert(!appHtmlRes.text.includes('athanTestDelayBtn'), '/app must not render removed test button');
+    assert(appHtmlRes.text.includes('athanTestNowBtn') && appHtmlRes.text.includes('triggerInstantAthanTest()'), '/app must expose Instant Test Athan button');
+    assert(appHtmlRes.text.includes('athanTest5sBtn') && appHtmlRes.text.includes('triggerDelayedAthanTest(5)'), '/app must expose 5s Background Test Athan button');
+    assert(appHtmlRes.text.includes('athanNativePermBtn') && appHtmlRes.text.includes('openNativeNotifSettings()'), '/app must expose Android Notification permission helper button');
     assert(!appHtmlRes.text.includes('Dhageyso Eedanka'), '/app must not render removed manual listen buttons');
     assert(!appHtmlRes.text.includes('Eedanka Subaxda'), '/app must not render removed manual Fajr listen button');
     assert(appHtmlRes.text.includes('togglePrayerNotifications()'), '/app must preserve Enable Adhan & Web Notification button');
-    console.log('  ✅ PASS: /app prayer UI verified (Somaliland label, clean live-only controls)');
+    console.log('  ✅ PASS: /app prayer UI verified (Somaliland label, Instant & 5s Test buttons, Android perm button)');
+
+    // Verify /pwa/offline fallback page also includes offline Athan test controls
+    const offlineHtmlRes = await invokeServer('GET', '/pwa/offline');
+    assert(offlineHtmlRes.status === 200 && offlineHtmlRes.text.includes('testOfflineAthan()'), '/pwa/offline should expose offline Athan test button');
 
     // Enhanced prayer-times endpoint
     const ptRes = await invokeServer('GET', '/api/app/prayer-times');
@@ -491,20 +503,36 @@ async function runPrayerPushTests(): Promise<void> {
       'Marked group prayer stays deduplicated within grace window'
     );
 
-    // 7. Android manifest/receiver/service offline bundled Athan sound & resilience check
+    // 7. Android manifest/receiver/service/activity offline bundled Athan sound, auto-arm & test controls check
     const manifestTxt = fs.readFileSync(path.resolve('android-app/AndroidManifest.xml'), 'utf8');
     const receiverTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/PrayerAlarmReceiver.java'), 'utf8');
     const serviceTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/AthanPlaybackService.java'), 'utf8');
-    assert(manifestTxt.includes('USE_EXACT_ALARM') && manifestTxt.includes('MY_PACKAGE_REPLACED'), 'AndroidManifest must declare USE_EXACT_ALARM and MY_PACKAGE_REPLACED');
+    const mainActTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/MainActivity.java'), 'utf8');
+    assert(
+      manifestTxt.includes('USE_EXACT_ALARM') &&
+        manifestTxt.includes('MY_PACKAGE_REPLACED') &&
+        manifestTxt.includes('SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED') &&
+        manifestTxt.includes('versionCode="4"'),
+      'AndroidManifest must declare USE_EXACT_ALARM, MY_PACKAGE_REPLACED, exact-alarm state change receiver & versionCode="4"'
+    );
     assert(
       receiverTxt.includes('postDirectBackupNotification') &&
+        receiverTxt.includes('ensureDefaultAlarmsScheduled') &&
+        receiverTxt.includes('extractBundledAudioOfflineSync') &&
+        receiverTxt.includes('triggerInstantTestAthan') &&
+        receiverTxt.includes('acquireHandoffWakeLock') &&
         receiverTxt.includes('R.raw.athan_standard') &&
+        serviceTxt.includes('prepareBundledOfflinePlayer') &&
         serviceTxt.includes('openRawResourceFd') &&
         serviceTxt.includes('setWakeMode') &&
-        serviceTxt.includes('keepNotificationWithFallbackChime'),
-      'Android Athan service/receiver must play bundled R.raw Athan MP3 offline & online and keep notification sound'
+        serviceTxt.includes('keepNotificationWithFallbackChime') &&
+        mainActTxt.includes('playInstantNativeAthan') &&
+        mainActTxt.includes('getNativeAthanDiagnostics') &&
+        mainActTxt.includes('LOAD_CACHE_ELSE_NETWORK') &&
+        mainActTxt.includes('protected void onResume()'),
+      'Android APK must auto-arm offline alarms, extract & play bundled R.raw Athan MP3 offline & online, survive offline WebView boot, and expose instant/5s test & diagnostics bridge'
     );
-    console.log('  ✅ PASS: Push retry, EAT parity, offline PWA AudioBuffer/schedule & Android R.raw Athan bundling verified');
+    console.log('  ✅ PASS: Push retry, EAT parity, offline PWA shell/AudioBuffer, Test buttons & Android APK v1.0.3 offline Athan verified');
 
     console.log('\n🎉 All Prayer Web Push, Adhan Audio & SSE tests passed!\n');
   } finally {
