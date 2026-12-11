@@ -6,7 +6,6 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.DownloadManager;
 import android.app.NotificationManager;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -22,9 +21,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.MediaStore;
 import android.provider.Settings;
-import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -33,7 +30,6 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
-import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -52,11 +48,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONObject;
-
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
@@ -67,7 +58,7 @@ public class MainActivity extends Activity {
 
     private static final String APP_URL = "https://abaarso-ai.onrender.com/app";
     private static final String APP_HOST = "abaarso-ai.onrender.com";
-    private static final String APP_VERSION_NAME = "1.0.3";
+    static final String APP_VERSION_NAME = "1.0.4";
     private static final int FILE_CHOOSER_REQ_CODE = 1001;
     private static final int MEDIA_PERM_REQ_CODE = 1002;
     private static final int NOTIF_PERM_REQ_CODE = 1003;
@@ -429,7 +420,7 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    private void refreshOfflineOverlayState() {
+    void refreshOfflineOverlayState() {
         try {
             if (offlineTimesText == null || offlineAthanStatusText == null || offlineToggleBtn == null) return;
             TimeZone eatTz = TimeZone.getTimeZone("GMT+03:00");
@@ -490,7 +481,7 @@ public class MainActivity extends Activity {
             cm.setAcceptThirdPartyCookies(wv, true);
         }
 
-        wv.addJavascriptInterface(new CardosoAndroidBridge(), "CardosoAndroid");
+        wv.addJavascriptInterface(new CardosoAndroidBridge(this), "CardosoAndroid");
 
         wv.setWebViewClient(new WebViewClient() {
             @Override
@@ -764,7 +755,7 @@ public class MainActivity extends Activity {
         webView.evaluateJavascript(js, null);
     }
 
-    private boolean hasNotificationPermission() {
+    boolean hasNotificationPermission() {
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -783,7 +774,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean canScheduleExactAlarmsSafe() {
+    boolean canScheduleExactAlarmsSafe() {
         if (Build.VERSION.SDK_INT < 31) return true;
         try {
             AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
@@ -793,7 +784,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void requestPostNotificationPermissionIfNeeded() {
+    void requestPostNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIF_PERM_REQ_CODE);
@@ -801,7 +792,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void openAppNotificationSettings() {
+    void openAppNotificationSettings() {
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIF_PERM_REQ_CODE);
@@ -821,7 +812,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void openExactAlarmSettings() {
+    void openExactAlarmSettings() {
         if (Build.VERSION.SDK_INT >= 31) {
             try {
                 Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
@@ -832,7 +823,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void stopNativeAthanNow() {
+    void stopNativeAthanNow() {
         try {
             Intent stopIntent = new Intent(getApplicationContext(), AthanPlaybackService.class);
             stopIntent.setAction(AthanPlaybackService.ACTION_STOP);
@@ -841,7 +832,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void scheduleReliableNativeTest(final String prayerKey, final int delaySeconds) {
+    void scheduleReliableNativeTest(final String prayerKey, final int delaySeconds) {
         final String safeKey = (prayerKey != null && !prayerKey.isEmpty()) ? prayerKey : "dhuhr";
         if (delaySeconds <= 0) {
             PrayerAlarmReceiver.triggerInstantTestAthan(getApplicationContext(), safeKey, true);
@@ -868,170 +859,17 @@ public class MainActivity extends Activity {
         }, (safeDelay * 1000L) + 400L);
     }
 
-    private void notifyWebViewNativeStatusChanged() {
+    void notifyWebViewNativeStatusChanged() {
         if (webView != null && pageLoadedOnce) {
             uiHandler.post(new Runnable() {
                 @Override
                 public void run() {
                     try {
                         webView.evaluateJavascript(
-                                "if(typeof window.__cardosoRefreshNativeAthanStatus==='function'){window.__cardosoRefreshNativeAthanStatus();}",
+                                "window.__cardosoAndroidAppVersion='" + APP_VERSION_NAME + "';if(typeof window.__cardosoRefreshNativeAthanStatus==='function'){window.__cardosoRefreshNativeAthanStatus();}",
                                 null
                         );
                     } catch (Exception ignored) {
-                    }
-                }
-            });
-        }
-    }
-
-    private class CardosoAndroidBridge {
-        @JavascriptInterface
-        public boolean isNativeAthanSupported() {
-            return true;
-        }
-
-        @JavascriptInterface
-        public String getNativeAthanDiagnostics() {
-            try {
-                JSONObject obj = new JSONObject();
-                obj.put("hasNotifPerm", hasNotificationPermission());
-                obj.put("canExactAlarm", canScheduleExactAlarmsSafe());
-                obj.put("enabled", PrayerAlarmReceiver.isNativeAthanEnabled(getApplicationContext()));
-                obj.put("scheduledCount", PrayerAlarmReceiver.getScheduledAlarmCount(getApplicationContext()));
-                obj.put("offlineAudioReady", PrayerAlarmReceiver.isOfflineAudioReady(getApplicationContext()));
-                obj.put("versionName", APP_VERSION_NAME);
-                return obj.toString();
-            } catch (Exception e) {
-                return "{}";
-            }
-        }
-
-        @JavascriptInterface
-        public void openNotificationSettings() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    openAppNotificationSettings();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void openAlarmSettings() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    openExactAlarmSettings();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void syncPrayerAlarms(final String scheduleJson) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    requestPostNotificationPermissionIfNeeded();
-                    PrayerAlarmReceiver.scheduleAllFromJson(getApplicationContext(), scheduleJson);
-                    refreshOfflineOverlayState();
-                    notifyWebViewNativeStatusChanged();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void cancelPrayerAlarms() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    PrayerAlarmReceiver.cancelAll(getApplicationContext(), true);
-                    stopNativeAthanNow();
-                    refreshOfflineOverlayState();
-                    notifyWebViewNativeStatusChanged();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void playInstantNativeAthan(final String prayerKey, final boolean playDua) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    requestPostNotificationPermissionIfNeeded();
-                    PrayerAlarmReceiver.triggerInstantTestAthan(getApplicationContext(), prayerKey, playDua);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void playTestNativeAthan(final String prayerKey, final int delaySeconds) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    requestPostNotificationPermissionIfNeeded();
-                    scheduleReliableNativeTest(prayerKey, delaySeconds);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void stopNativeAthan() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    stopNativeAthanNow();
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void saveBase64File(final String dataUrl, final String filename, final String mimeType) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        int comma = dataUrl.indexOf(',');
-                        String b64 = comma >= 0 ? dataUrl.substring(comma + 1) : dataUrl;
-                        byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-                        String cleanName = (filename == null || filename.trim().isEmpty())
-                                ? "CARDOSO_Download.bin"
-                                : filename.replaceAll("[^a-zA-Z0-9._-]", "_");
-                        String mime = (mimeType == null || mimeType.trim().isEmpty())
-                                ? "application/octet-stream" : mimeType;
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            ContentValues values = new ContentValues();
-                            values.put(MediaStore.Downloads.DISPLAY_NAME, cleanName);
-                            values.put(MediaStore.Downloads.MIME_TYPE, mime);
-                            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                            Uri itemUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                            if (itemUri != null) {
-                                try (OutputStream out = getContentResolver().openOutputStream(itemUri)) {
-                                    if (out != null) out.write(bytes);
-                                }
-                                Toast.makeText(MainActivity.this, "Waa la keydiyay (Downloads): " + cleanName, Toast.LENGTH_LONG).show();
-                                if (cleanName.toLowerCase().endsWith(".vcf")) {
-                                    try {
-                                        Intent openIntent = new Intent(Intent.ACTION_VIEW);
-                                        openIntent.setDataAndType(itemUri, "text/x-vcard");
-                                        openIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                        startActivity(openIntent);
-                                    } catch (Exception ignored) {
-                                    }
-                                }
-                            }
-                        } else {
-                            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                            if (!dir.exists()) dir.mkdirs();
-                            File outFile = new File(dir, cleanName);
-                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                                fos.write(bytes);
-                            }
-                            Toast.makeText(MainActivity.this, "Waa la keydiyay (Downloads): " + cleanName, Toast.LENGTH_LONG).show();
-                        }
-                    } catch (Exception e) {
-                        Toast.makeText(MainActivity.this, "Faylka lama keydin karin", Toast.LENGTH_SHORT).show();
                     }
                 }
             });

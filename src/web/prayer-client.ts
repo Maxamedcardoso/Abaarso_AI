@@ -215,8 +215,24 @@ export function getPrayerClientJS(): string {
     } catch {}
   }
 
+  function isInsideCardosoApk() {
+    try {
+      return Boolean(window.CardosoAndroid) || /CardosoAIApp/i.test(navigator.userAgent || '');
+    } catch {
+      return false;
+    }
+  }
+
   function hasNativeAndroidAthan() {
-    return Boolean(window.CardosoAndroid && typeof window.CardosoAndroid.syncPrayerAlarms === 'function');
+    try {
+      return Boolean(
+        window.CardosoAndroid &&
+        (typeof window.CardosoAndroid.syncPrayerAlarms === 'function' ||
+         typeof window.CardosoAndroid.isNativeAthanSupported === 'function')
+      );
+    } catch {
+      return false;
+    }
   }
 
   function getNativeAndroidDiagnostics() {
@@ -447,25 +463,31 @@ export function getPrayerClientJS(): string {
     var volLbl = document.getElementById('athanVolLabel');
     var nativePermBtn = document.getElementById('athanNativePermBtn');
     var nativeAlarmBtn = document.getElementById('athanNativeAlarmPermBtn');
+    var apkUpdateBtn = document.getElementById('athanApkUpdateBtn');
 
+    var inApk = isInsideCardosoApk();
+    var nativeOk = hasNativeAndroidAthan();
+    var needsApkUpdate = inApk && !nativeOk;
     var nativeDiag = getNativeAndroidDiagnostics();
     var isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
     var notifPerm = (typeof Notification !== 'undefined' && Notification.permission) ? Notification.permission : 'unsupported';
     var isNativeDenied = Boolean(nativeDiag && nativeDiag.hasNotifPerm === false);
-    var isDenied = hasNativeAndroidAthan() ? isNativeDenied : (notifPerm === 'denied');
+    var isDenied = nativeOk ? isNativeDenied : (!inApk && notifPerm === 'denied');
     var isOn = Boolean(prayerState.enabled) && !isDenied;
 
     if (nativePermBtn) nativePermBtn.style.display = isNativeDenied ? 'inline-flex' : 'none';
     if (nativeAlarmBtn) nativeAlarmBtn.style.display = Boolean(nativeDiag && nativeDiag.canExactAlarm === false) ? 'inline-flex' : 'none';
+    if (apkUpdateBtn) apkUpdateBtn.style.display = needsApkUpdate ? 'inline-flex' : 'none';
 
     if (topBtn) topBtn.classList.toggle('active', isOn);
     if (topLbl) topLbl.textContent = isOn ? 'Eedan: On' : 'Eedan: Off';
 
     if (badge) {
       badge.className = 'athan-status-pill ' + (isDenied ? 'denied' : (isOn ? 'on' : 'off'));
-      if (isDenied) badge.textContent = hasNativeAndroidAthan() ? 'Ogolow Notification-ka Android!' : 'Notifications Waa Xanniban';
+      if (isDenied) badge.textContent = nativeOk ? 'Ogolow Notification-ka Android!' : 'Notifications Waa Xanniban';
+      else if (needsApkUpdate) badge.textContent = 'APK Hore · Cusbooneysii v1.0.4';
       else if (isOn) {
-        if (hasNativeAndroidAthan()) {
+        if (nativeOk) {
           badge.textContent = 'Shidan (Android APK · Offline & Online ✓)';
         } else if (isOfflineNow) {
           badge.textContent = 'Shidan (Offline Mode · Codka Diyaar ✓)';
@@ -482,14 +504,14 @@ export function getPrayerClientJS(): string {
         btn.textContent = '🔕 Dami Eedanka & Ogeysiiska';
       } else {
         btn.className = 'btn btn-emerald';
-        btn.textContent = hasNativeAndroidAthan()
+        btn.textContent = nativeOk
           ? '🔔 Daar Eedanka (Android Offline & Online)'
           : '🔔 Daar Eedanka & Web Notification';
       }
     }
 
     if (subEl) {
-      if (hasNativeAndroidAthan()) {
+      if (nativeOk) {
         var ver = nativeDiag && nativeDiag.versionName ? ('v' + nativeDiag.versionName) : 'APK';
         var cnt = nativeDiag && nativeDiag.scheduledCount ? nativeDiag.scheduledCount : prayerState.enabledPrayers.length;
         var audTxt = (nativeDiag && nativeDiag.offlineAudioReady === false) ? 'Audio Sugaya' : 'Offline MP3 ✓';
@@ -497,6 +519,8 @@ export function getPrayerClientJS(): string {
         subEl.textContent = isOn
           ? ('Android Native ' + ver + ' · ' + cnt + ' Salaadood · ' + audTxt + ' · ' + permTxt)
           : ('Android Native ' + ver + ' · ' + (isNativeDenied ? permTxt : 'Dansan'));
+      } else if (needsApkUpdate) {
+        subEl.textContent = '📲 Waxaad ku jirtaa APK-gii hore — guji badhanka buluugga ah "Cusbooneysii APK-ga (v1.0.4)" si Eedanka Offline & Background-ku u shaqeeyo!';
       } else if (isOfflineNow) {
         subEl.textContent = isOn
           ? 'Offline Mode: Codka Eedanka (Cached MP3) & Ogeysiiska maxalliga ah way shidan yihiin ✓'
@@ -706,7 +730,7 @@ export function getPrayerClientJS(): string {
       btn.textContent = 'Waa la shidayaa...';
     }
     try {
-      if (!hasNativeAndroidAthan() && typeof Notification !== 'undefined') {
+      if (!hasNativeAndroidAthan() && !isInsideCardosoApk() && typeof Notification !== 'undefined') {
         var perm = Notification.permission;
         if (perm === 'default') perm = await Notification.requestPermission();
         if (perm === 'denied') {
@@ -721,7 +745,10 @@ export function getPrayerClientJS(): string {
       savePrayerPrefs();
 
       var isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-      var pushed = isOfflineNow ? false : await registerWebPushSubscription(false);
+      var inApkNow = isInsideCardosoApk();
+      var nativeReadyNow = hasNativeAndroidAthan();
+      // Android APK uses native AlarmManager + ForegroundService (NEVER browser Web Push / PushManager!)
+      var pushed = (isOfflineNow || nativeReadyNow || inApkNow) ? false : await registerWebPushSubscription(false);
       precacheAthanAudioInSw();
       if (!isOfflineNow) connectPrayerSse();
       startPrayerBackgroundClock();
@@ -729,13 +756,15 @@ export function getPrayerClientJS(): string {
       updatePrayerNotificationUI();
       playSoftPrayerChime();
 
-      if (hasNativeAndroidAthan()) {
+      if (nativeReadyNow) {
         var nd = getNativeAndroidDiagnostics();
         if (nd && nd.hasNotifPerm === false) {
           toastSafe('⚠️ Fadlan guji badhanka "Ogolow Notification-ka Android" si Eedanku kuu soo dhaco!', true);
         } else {
           toastSafe('✅ Eedanka Salaadaha (Android APK · Offline & Online) waa la shiday — xitaa telefoonka oo xidhan!');
         }
+      } else if (inApkNow) {
+        toastSafe('📲 Waxaad ku jirtaa APK-gii hore — guji "Cusbooneysii APK-ga (v1.0.4)" si Eedanka Offline & Background-ku u shaqeeyo!', true);
       } else if (isOfflineNow) {
         toastSafe('✅ Eedanka Offline waa la shiday — Codka Eedanka & Ogeysiiska way diyaarsan yihiin! Guji "Tijaabi Eedanka Hadda".');
       } else if (pushed) {
@@ -1668,7 +1697,7 @@ export function getPrayerClientJS(): string {
       }
       if (prayerState.enabled && typeof navigator !== 'undefined' && navigator.onLine !== false) {
         if (!prayerState.sse) connectPrayerSse();
-        if (!prayerState.pushSubscribed && !hasNativeAndroidAthan() && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        if (!prayerState.pushSubscribed && !hasNativeAndroidAthan() && !isInsideCardosoApk() && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           registerWebPushSubscription(false).catch(function() {});
         }
       }

@@ -112,7 +112,7 @@ async function runPwaAppTests(): Promise<void> {
     assert(swRes.status === 200, '/sw.js should return 200');
     assert(String(swRes.headers['content-type'] || '').includes('javascript'), '/sw.js should serve JS');
     assert(
-      swRes.text.includes('cardoso-ai-pwa-v9') &&
+      swRes.text.includes('cardoso-ai-pwa-v10') &&
       swRes.text.includes('/pwa/offline') &&
       swRes.text.includes('.vcf') &&
       swRes.text.includes('/api/') &&
@@ -158,6 +158,10 @@ async function runPwaAppTests(): Promise<void> {
     assert(
       String(apkRes.headers['content-type'] || '').includes('application/vnd.android.package-archive'),
       'APK route should serve application/vnd.android.package-archive'
+    );
+    assert(
+      String(apkRes.headers['cache-control'] || '').includes('no-store'),
+      'APK route should disable stale caching via Cache-Control: no-store'
     );
     assert(
       apkRes.buffer.length > 20000 && apkRes.buffer.subarray(0, 4).toString('hex') === '504b0304',

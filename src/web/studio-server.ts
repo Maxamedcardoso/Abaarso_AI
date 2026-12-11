@@ -488,9 +488,11 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       }
       const stat = fs.statSync(apkFilePath);
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-      res.setHeader('Content-Disposition', 'attachment; filename="CARDOSO-AI.apk"');
+      res.setHeader('Content-Disposition', 'attachment; filename="CARDOSO-AI-v1.0.4.apk"');
       res.setHeader('Content-Length', String(stat.size));
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       fs.createReadStream(apkFilePath).pipe(res);
     } catch (err: any) {
       res.status(500).json({ status: 'error', message: err?.message || 'APK download failed' });

@@ -1594,6 +1594,9 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
                   <button class="btn btn-ghost btn-sm" type="button" id="athanNativeAlarmPermBtn" onclick="openNativeAlarmSettings()" style="display:none;width:100%;border-color:rgba(245,158,11,0.5);color:#f59e0b;">
                     ⏰ Ogolow Exact Alarm-ka Android (Waqtiga saxda ah)
                   </button>
+                  <a class="btn btn-sm" id="athanApkUpdateBtn" href="/download/cardoso-ai.apk?v=1.0.4" style="display:none;width:100%;background:linear-gradient(135deg,#06b6d4,#2563eb);color:#fff;text-decoration:none;justify-content:center;">
+                    📲 Cusbooneysii APK-ga (v1.0.4 — Eedan &amp; Notification Offline)
+                  </a>
                 </div>
 
                 <div style="font-size:0.74rem;font-weight:700;color:var(--muted);margin-bottom:0.2rem;">Dooro Salaadaha Eedanku Kuu Soo Dhacayo:</div>
