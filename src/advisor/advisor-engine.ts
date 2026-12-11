@@ -57,6 +57,8 @@ export interface ProcessMessageOutput {
   language: string;
   latencyMs: number;
   replyMedia?: OutgoingMedia;
+  /** Optional secondary media replies (e.g. uncompressed 4K Master Document right after inline preview photo) */
+  extraReplyMedia?: OutgoingMedia[];
 }
 
 export class StudentAdvisorEngine {
@@ -422,10 +424,26 @@ export class StudentAdvisorEngine {
     //       Supports: (a) photo + caption ("sawir i quruxi", "background-ka xeeb ka dhig"),
     //       (b) reply/quote to an existing photo in DM or Group (when @tagged or @cardoso),
     //       (c) follow-up edit ("sawirkan ii quruxi" right after sending a photo, or iterative tweaks!).
-    const directImage =
-      media?.type === 'image' && media.dataBase64
-        ? { dataBase64: media.dataBase64, mimeType: media.mimeType || 'image/jpeg' }
-        : undefined;
+    const isDirectImageMedia = Boolean(
+      media?.dataBase64 &&
+        (media.type === 'image' ||
+          (media.type === 'document' &&
+            (/^image\/(jpeg|jpg|png|webp)/i.test(media.mimeType || '') ||
+              /\.(?:jpe?g|png|webp)$/i.test(media.fileName || ''))))
+    );
+    const directImage = isDirectImageMedia && media?.dataBase64
+      ? {
+          dataBase64: media.dataBase64,
+          mimeType:
+            media.mimeType && media.mimeType.startsWith('image/')
+              ? media.mimeType
+              : /\.png$/i.test(media.fileName || '')
+                ? 'image/png'
+                : /\.webp$/i.test(media.fileName || '')
+                  ? 'image/webp'
+                  : 'image/jpeg',
+        }
+      : undefined;
     if (directImage) {
       this.rememberChatImage(chatId, directImage.dataBase64, directImage.mimeType);
     }
@@ -486,10 +504,22 @@ export class StudentAdvisorEngine {
 
       if (edited) {
         this.planGuard?.recordUsage('image');
-        // Cache the newly edited image so iterative follow-up edits ("hadda iftiin yar ku dar") build on it!
-        this.rememberChatImage(chatId, edited.buffer.toString('base64'), edited.mimeType);
+        // Cache the compact high-res edited image so iterative follow-up edits ("hadda iftiin yar ku dar") stay fast!
+        const cacheBuf = edited.cacheBuffer || edited.buffer;
+        this.rememberChatImage(chatId, cacheBuf.toString('base64'), edited.mimeType);
         await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'user', content, languageDetected: lang, timestamp });
         await this.memory.saveMessage({ studentId: student.studentId, chatId, role: 'model', content: edited.caption, languageDetected: lang, timestamp: Date.now() });
+
+        const extraReplyMedia: OutgoingMedia[] = [];
+        if (edited.deliverAs4kDocument && edited.master4kBuffer && edited.master4kBuffer.length > 0) {
+          extraReplyMedia.push({
+            type: 'document',
+            dataBuffer: edited.master4kBuffer,
+            mimeType: 'image/jpeg',
+            fileName: edited.master4kFileName || 'CARDOSO_4K_Photoshop.jpg',
+            caption: edited.master4kCaption,
+          });
+        }
 
         return {
           replyText: edited.caption,
@@ -503,6 +533,7 @@ export class StudentAdvisorEngine {
             mimeType: edited.mimeType,
             caption: edited.caption,
           },
+          ...(extraReplyMedia.length > 0 ? { extraReplyMedia } : {}),
         };
       }
 

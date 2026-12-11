@@ -90,6 +90,22 @@ async function runTests(): Promise<void> {
   assert(PhotoEditorService.isPhotoEditRequest('iftiin gali wuu madow yahay', { hasDirectImage: true }), 'Matches Somali lighting fix on photo');
   assert(PhotoEditorService.isPhotoEditRequest('!edit background-ka studio ka dhig', true), 'Matches explicit !edit command');
   assert(PhotoEditorService.isPhotoEditRequest('@quruxi', true), 'Matches explicit @quruxi command');
+  assert(PhotoEditorService.isPhotoEditRequest('!4k', true), 'Matches explicit !4k command');
+  assert(PhotoEditorService.isPhotoEditRequest('!photoshop', true), 'Matches explicit !photoshop command');
+  assert(PhotoEditorService.isPhotoEditRequest('!passport', true), 'Matches explicit !passport command');
+  assert(PhotoEditorService.isPhotoEditRequest('!restore', true), 'Matches explicit !restore command');
+  assert(PhotoEditorService.isPhotoEditRequest('sawir 4k ka dhig oo sida photoshop oo kale u quruxi', false), 'Matches user exact 4K Photoshop request even without photo yet');
+  assert(PhotoEditorService.isPhotoEditRequest('4k file', { hasRecentImage: true }), 'Matches "4k file" follow-up on recent edited photo');
+  assert(PhotoEditorService.supportsNative4KImageConfig('gemini-3.1-flash-image-preview'), 'Recognizes gemini-3.1-flash-image-preview native 4K support');
+  assert(PhotoEditorService.supportsNative4KImageConfig('gemini-3-pro-image-preview'), 'Recognizes gemini-3-pro-image-preview native 4K support');
+  assert(!PhotoEditorService.supportsNative4KImageConfig('gemini-2.5-flash-image'), 'Correctly excludes gemini-2.5-flash-image from imageSize:4K');
+  assert(PhotoEditorService.detectPhotoshopStyle('passport photo background cad ka dhig') === 'passport_id', 'Detects passport_id Photoshop mode');
+  assert(PhotoEditorService.detectPhotoshopStyle('sawir duug ah oo shiiqsan dib u soo noolee') === 'restore_old', 'Detects restore_old Photoshop mode');
+  assert(PhotoEditorService.detectPhotoshopStyle('sawir 4k ka dhig sida photoshop') === 'photoshop_4k_pro', 'Detects photoshop_4k_pro master mode');
+  assert(PhotoEditorService.resolveClosestAspectRatio({ width: 720, height: 1280 }) === '9:16', 'Locks portrait 720x1280 photo to 9:16 aspect ratio');
+  assert(PhotoEditorService.resolveClosestAspectRatio({ width: 320, height: 240 }) === '4:3', 'Locks landscape 320x240 photo to 4:3 aspect ratio');
+  const scaledPortrait = PhotoEditorService.computeScaledDimensions({ width: 720, height: 1280 }, 3840);
+  assert(scaledPortrait.width === 2160 && scaledPortrait.height === 3840, `Computes exact 4K portrait dimensions (${scaledPortrait.width}x${scaledPortrait.height})`);
   assert(PhotoEditorService.isPhotoEditRequest('edit this photo and make it studio portrait', true), 'Matches English edit request');
   assert(PhotoEditorService.isPhotoEditRequest('عدل الصورة وجمّل الإضاءة', true), 'Matches Arabic edit request');
   assert(PhotoEditorService.isPhotoEditRequest('hadda madow iyo caddaan ka dhig', { hasRecentImage: true }), 'Matches iterative follow-up on recent chat photo');
@@ -127,6 +143,17 @@ async function runTests(): Promise<void> {
   assert(Boolean(beautified && beautified.buffer.length > 1000), `FFmpeg beautified output is non-empty (${beautified?.buffer.length} bytes)`);
   assert(Boolean(beautified && beautified.buffer[0] === 0xff && beautified.buffer[1] === 0xd8), 'FFmpeg beautified output is valid JPEG');
   assert(beautified?.preset === 'studio_beautify', 'Selected studio_beautify preset for "sawir i quruxi"');
+  const beautifiedDims = PhotoEditorService.readImageDimensions(beautified?.buffer);
+  assert(
+    Boolean(beautifiedDims && beautifiedDims.width === 3840 && beautifiedDims.height === 2880 && beautified?.is4k),
+    `Real FFmpeg 4K Photoshop mastering produced true 4K UHD JPEG (${beautifiedDims?.width}x${beautifiedDims?.height})`
+  );
+
+  const restoreEnhanced = await PhotoEditorService.enhancePhotoLocallyWithFfmpeg(sampleJpeg, 'image/jpeg', 'sawir duug ah oo shiiqsan restore garee');
+  assert(
+    Boolean(restoreEnhanced && restoreEnhanced.preset === 'restore_clarity' && restoreEnhanced.is4k && restoreEnhanced.buffer.length > 1000),
+    `Real FFmpeg restore_clarity 4K preset succeeded (${restoreEnhanced?.width}x${restoreEnhanced?.height})`
+  );
 
   const bwEnhanced = await PhotoEditorService.enhancePhotoLocallyWithFfmpeg(sampleJpeg, 'image/jpeg', 'madow iyo caddaan ka dhig');
   assert(Boolean(bwEnhanced && bwEnhanced.preset === 'bw_portrait' && bwEnhanced.buffer.length > 1000), 'Real FFmpeg bw_portrait preset succeeded');
@@ -204,6 +231,67 @@ async function runTests(): Promise<void> {
   assert(
     Boolean(geminiResult && !/cardoso|bot|ninyow|ninyahow/i.test(geminiResult.caption)),
     `Stealth group caption hides bot identity & respects gender safety: "${geminiResult?.caption}"`
+  );
+
+  // ─── 3b. Native 4K Gemini 3 imageConfig + aspectRatio + 400->2K graceful retry + Hybrid 4K Mastering ───
+  const native4kCalls: Array<{ url: string; body: any }> = [];
+  const native4kFetcher: any = async (url: string, init: any) => {
+    const parsedBody = JSON.parse(init.body);
+    native4kCalls.push({ url, body: parsedBody });
+    // First call: gemini-3.1-flash-image-preview with imageSize:"4K" -> simulate 400 tier limit -> must retry SAME model with "2K"!
+    if (native4kCalls.length === 1) {
+      return { ok: false, status: 400, text: async () => '4K_NOT_ENABLED_ON_FREE_TIER' };
+    }
+    // Second call: gemini-3.1-flash-image-preview with imageSize:"2K" -> returns sample JPEG, then Hybrid 4K Master elevates to 3840px!
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { inlineData: { mimeType: 'image/jpeg', data: sampleJpeg.toString('base64') } },
+              ],
+            },
+          },
+        ],
+      }),
+    };
+  };
+
+  const native4kResult = await PhotoEditorService.editPhoto({
+    imageBase64: sampleJpeg.toString('base64'),
+    mimeType: 'image/jpeg',
+    instruction: 'sawir 4k ka dhig oo sida photoshop u quruxi',
+    language: 'so',
+    apiKeys: ['fake-4k-key'],
+    geminiModels: ['gemini-3.1-flash-image-preview'],
+    fetcher: native4kFetcher,
+    isStealthGroup: false,
+  });
+
+  assert(native4kCalls.length === 2, `Native 4K model made 2 attempts (4K -> 2K retry, got ${native4kCalls.length})`);
+  assert(
+    native4kCalls[0]?.body?.generationConfig?.imageConfig?.imageSize === '4K' &&
+      native4kCalls[0]?.body?.generationConfig?.imageConfig?.aspectRatio === '4:3',
+    'Attempt 1 requested native imageConfig { imageSize: "4K", aspectRatio: "4:3" }'
+  );
+  assert(
+    native4kCalls[1]?.body?.generationConfig?.imageConfig?.imageSize === '2K',
+    'Attempt 2 automatically downgraded imageSize from 4K to 2K on HTTP 400'
+  );
+  assert(
+    Boolean(
+      native4kResult &&
+        native4kResult.engine === 'gemini_ai' &&
+        native4kResult.is4kMastered &&
+        native4kResult.deliverAs4kDocument &&
+        native4kResult.master4kBuffer &&
+        native4kResult.width === 3840 &&
+        native4kResult.height === 2880
+    ),
+    `Hybrid AI + 4K Mastering produced true 3840x2880 Master Buffer + deliverAs4kDocument=true (${native4kResult?.width}x${native4kResult?.height})`
   );
 
   // ─── 4. Fallback seamlessly drops to FFmpeg studio enhancer if Gemini fails completely ───
@@ -481,6 +569,94 @@ async function runTests(): Promise<void> {
       mockTransport
     );
     assert(sentMediaReplies.length === mediaBeforeCmd + 1, 'Non-admin "!edit" photo command works publicly in group');
+
+    // 5g. DM: "sawir 4k ka dhig oo sida photoshop oo kale u quruxi" -> delivers crisp inline Preview + Uncompressed 4K Master Document!
+    const mediaBefore4kDoc = sentMediaReplies.length;
+    await router.handleIncomingMessage(
+      {
+        id: 'dm_4k_photoshop_doc_1',
+        senderId: DM_JID,
+        chatId: DM_JID,
+        isGroup: false,
+        isMentioned: true,
+        content: 'sawir 4k ka dhig oo sida photoshop oo kale u quruxi',
+        senderName: 'Safa Mohamed',
+        rawTimestamp: Date.now(),
+        media: {
+          type: 'image',
+          mimeType: 'image/jpeg',
+          dataBase64: sampleJpeg.toString('base64'),
+        },
+      } as any,
+      mockTransport
+    );
+    const preview4k = sentMediaReplies[mediaBefore4kDoc];
+    const doc4k = sentMediaReplies[mediaBefore4kDoc + 1];
+    const doc4kDims = PhotoEditorService.readImageDimensions(doc4k?.media?.dataBuffer);
+    assert(
+      sentMediaReplies.length === mediaBefore4kDoc + 2 &&
+        preview4k?.media?.type === 'image' &&
+        doc4k?.media?.type === 'document' &&
+        doc4k?.media?.fileName === 'CARDOSO_4K_Photoshop_3840x2880.jpg' &&
+        doc4kDims?.width === 3840 &&
+        doc4kDims?.height === 2880,
+      `4K Photoshop request delivered BOTH inline Preview + Uncompressed 4K Master Document (${doc4k?.media?.fileName}, ${doc4kDims?.width}x${doc4kDims?.height})`
+    );
+
+    // 5h. DM: Raw photo sent as WhatsApp Document (image/jpeg) + "!photoshop" -> edits cleanly to 4K!
+    const mediaBeforeRawDoc = sentMediaReplies.length;
+    await router.handleIncomingMessage(
+      {
+        id: 'dm_raw_doc_photo_1',
+        senderId: DM_JID,
+        chatId: DM_JID,
+        isGroup: false,
+        isMentioned: true,
+        content: '!photoshop',
+        senderName: 'Safa Mohamed',
+        rawTimestamp: Date.now(),
+        media: {
+          type: 'document',
+          mimeType: 'image/jpeg',
+          fileName: 'RAW_CAMERA_PHOTO.jpg',
+          dataBase64: sampleJpeg.toString('base64'),
+        },
+      } as any,
+      mockTransport
+    );
+    assert(
+      sentMediaReplies.length === mediaBeforeRawDoc + 2 &&
+        sentMediaReplies[mediaBeforeRawDoc]?.media?.type === 'image' &&
+        sentMediaReplies[mediaBeforeRawDoc + 1]?.media?.type === 'document',
+      'Raw WhatsApp Document image + "!photoshop" edited cleanly into 4K preview + 4K uncompressed document'
+    );
+
+    // 5i. Group Chat: Non-admin user invokes "!4k" on a photo -> allowed publicly and delivers 4K preview + file!
+    const mediaBeforeGroup4k = sentMediaReplies.length;
+    await router.handleIncomingMessage(
+      {
+        id: 'grp_nonadmin_4k_1',
+        senderId: '252634700099@s.whatsapp.net',
+        chatId: GROUP_JID,
+        isGroup: true,
+        isMentioned: true,
+        content: '!4k',
+        senderName: 'Layla',
+        rawTimestamp: Date.now(),
+        media: {
+          type: 'image',
+          mimeType: 'image/jpeg',
+          dataBase64: sampleJpeg.toString('base64'),
+        },
+      } as any,
+      mockTransport
+    );
+    assert(
+      sentMediaReplies.length === mediaBeforeGroup4k + 2 &&
+        sentMediaReplies[mediaBeforeGroup4k]?.media?.type === 'image' &&
+        sentMediaReplies[mediaBeforeGroup4k + 1]?.media?.type === 'document',
+      'Non-admin "!4k" command works publicly in group and delivers 4K preview + uncompressed 4K file'
+    );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

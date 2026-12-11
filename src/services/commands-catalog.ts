@@ -506,6 +506,15 @@ export const COMMAND_CATEGORIES: CommandCategory[] = [
         example: '@cod ii sharax sida ganacsi online ah loo bilaabo',
       },
       {
+        cmd: '!4k / !photoshop / !quruxi / !blur / !passport / !restore',
+        role: 'public',
+        roleLabel: 'QOF KASTA',
+        desc: 'Studio-ga 4K Photoshop: Sawir soo dir (ama reply ku qabo) si uu 4K Ultra-HD (3840px) ugu qurxiyo sida Adobe Photoshop — nadiifinta maqaarka dabiiciga ah, iftiin studio 85mm, DSLR background blur, beddelka dharka/background-ka, passport photo, soo-nooleynta sawirrada duugga ah, iyo dirista faylka 4K ee aan WhatsApp yarayn!',
+        example: '(Sawir) !4k   /   !photoshop suit madow ii gali   /   !blur   /   !passport   /   !restore',
+        note: 'Haddii aad qorto "4k" ama "!photoshop", wuxuu kuu soo dirayaa Preview + Faylka 4K ee aan la yarayn (Zero-Compression Document). Reply ku qabo sawirka si aad wax kale uga saxdo!',
+        isNew: true,
+      },
+      {
         cmd: '@sawir <sharaxaad> / !sawir',
         role: 'public',
         roleLabel: 'QOF KASTA',

@@ -649,7 +649,15 @@ SHURUUCDA DUGSIIYA:
     const text = (message.content || '').trim();
     // Allow a captionless non-View-Once image to pause briefly in the human burst window so if the
     // user sends a photo and immediately types "sawirkan ii quruxi" 1-3s later, both combine cleanly into 1 reply!
-    const isCaptionlessImage = Boolean(msgMedia && msgMedia.type === 'image' && !msgMedia.isViewOnce && !text);
+    const isCaptionlessImage = Boolean(
+      msgMedia &&
+        !msgMedia.isViewOnce &&
+        !text &&
+        (msgMedia.type === 'image' ||
+          (msgMedia.type === 'document' &&
+            (/^image\/(jpeg|jpg|png|webp)/i.test(msgMedia.mimeType || '') ||
+              /\.(?:jpe?g|png|webp)$/i.test(msgMedia.fileName || ''))))
+    );
     if (msgMedia && !isCaptionlessImage) return false;
     if (message.isStoryReply) return false;
     // In groups: allow follow-up lines from the SAME sender who JUST tagged the bot (active burst)
@@ -657,9 +665,9 @@ SHURUUCDA DUGSIIYA:
     if (message.isGroup && !message.isMentioned && !hasActiveBurst) return false;
     if (!isCaptionlessImage && (!text || text.length > 500)) return false;
     if (text.startsWith('🏷️ [WhatsApp Sticker')) return false;
-    // Never batch explicit slash/bang commands or direct media-generation triggers (@cod / @sawir / @image / @edit)
+    // Never batch explicit slash/bang commands or direct media-generation triggers (@cod / @sawir / @image / @edit / @4k / @photoshop)
     if (text && /^[!./#]/.test(text)) return false;
-    if (text && /^@(?:cod|sawir|image|edit|quruxi|hagaaji)\b/i.test(text)) return false;
+    if (text && /^@(?:cod|sawir|image|edit|quruxi|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur)\b/i.test(text)) return false;
     if (text && /^(?:views|vcf|status\s*views)$/i.test(text)) return false;
     // Never buffer messages coming from another bot
     const peerCheck = checkBotPeerIncoming({
@@ -4427,21 +4435,17 @@ SHURUUCDA DUGSIIYA:
     const hasCardosoText = lowerText.includes('@cardoso');
     const hasVoiceCommand = !hasCardosoText && (lowerText.includes('@cod') || lowerText.startsWith('!cod') || /\b@cod\b/i.test(lowerText));
     const hasImageCommand = lowerText.includes('@sawir') || lowerText.startsWith('!sawir') || lowerText.includes('@image') || lowerText.startsWith('!image') || /\b@sawir\b/i.test(lowerText);
+    const editCommandMatch = lowerText.match(
+      /^(?:[!./#@])(edit|quruxi|qurux|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur)\b/i
+    );
     const hasEditCommand =
-      lowerText.includes('@edit') ||
-      lowerText.startsWith('!edit') ||
-      lowerText.includes('@quruxi') ||
-      lowerText.startsWith('!quruxi') ||
-      lowerText.includes('@hagaaji') ||
-      lowerText.startsWith('!hagaaji') ||
-      /\b@(?:edit|quruxi|hagaaji)\b/i.test(lowerText);
+      Boolean(editCommandMatch) ||
+      /\b@(?:edit|quruxi|qurux|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur)\b/i.test(lowerText);
     const hasPrefix =
       lowerText.startsWith('!cardoso') ||
       lowerText.startsWith('!cod') ||
       lowerText.startsWith('!sawir') ||
-      lowerText.startsWith('!edit') ||
-      lowerText.startsWith('!quruxi') ||
-      lowerText.startsWith('!hagaaji') ||
+      Boolean(editCommandMatch && /^[!./#]/.test(lowerText)) ||
       lowerText.startsWith(this.config.messaging.prefix.toLowerCase());
     const hasMention = message.isMentioned || routerDirectTag.isMentioned || hasCardosoText || hasVoiceCommand || hasImageCommand || hasEditCommand;
     const isMediaWithNoText = !text && !!(message as any).media;
@@ -4467,12 +4471,18 @@ SHURUUCDA DUGSIIYA:
 
     // Clean prefix and mention from query
     let queryText = text;
-    for (const p of ['!cardoso', '@cardoso', '!cod', '@cod', '!sawir', '@sawir', '!image', '@image', '!edit', '@edit', '!quruxi', '@quruxi', '!hagaaji', '@hagaaji', this.config.messaging.prefix]) {
+    for (const p of [
+      '!cardoso', '@cardoso', '!cod', '@cod', '!sawir', '@sawir', '!image', '@image',
+      '!edit', '@edit', '!quruxi', '@quruxi', '!qurux', '@qurux', '!hagaaji', '@hagaaji',
+      '!4k', '@4k', '!photoshop', '@photoshop', '!ps', '@ps', '!hd', '@hd',
+      '!upscale', '@upscale', '!restore', '@restore', '!passport', '@passport', '!blur', '@blur',
+      this.config.messaging.prefix,
+    ]) {
       if (queryText.toLowerCase().startsWith(p.toLowerCase())) {
         queryText = queryText.slice(p.length).trim();
       }
     }
-    // Also strip inline mentions like "@cardoso", "@cod", "@sawir", "@edit"
+    // Also strip inline mentions like "@cardoso", "@cod", "@sawir", "@edit", "@4k", "@photoshop"
     queryText = queryText
       .replace(/@cardoso\b/gi, '')
       .replace(/@cod\b/gi, '')
@@ -4480,7 +4490,16 @@ SHURUUCDA DUGSIIYA:
       .replace(/@image\b/gi, '')
       .replace(/@edit\b/gi, '')
       .replace(/@quruxi\b/gi, '')
+      .replace(/@qurux\b/gi, '')
       .replace(/@hagaaji\b/gi, '')
+      .replace(/@4k\b/gi, '')
+      .replace(/@photoshop\b/gi, '')
+      .replace(/@ps\b/gi, '')
+      .replace(/@hd\b/gi, '')
+      .replace(/@upscale\b/gi, '')
+      .replace(/@restore\b/gi, '')
+      .replace(/@passport\b/gi, '')
+      .replace(/@blur\b/gi, '')
       .trim();
 
     // Strip raw self-tag tokens (@25263..., @063..., @<botLid>) in group chats so AI sees clean human text
@@ -4505,9 +4524,23 @@ SHURUUCDA DUGSIIYA:
       }
     }
 
-    // If user initiated with @edit / !edit / @quruxi / !quruxi / @hagaaji / !hagaaji, preserve photo-edit context
+    // If user initiated with an explicit photo-edit command (!4k, !photoshop, !passport, !restore, !blur, !edit, !quruxi, !hagaaji),
+    // preserve the exact Photoshop mode context!
     if (hasEditCommand) {
-      queryText = queryText ? `sawirkan ii quruxi: ${queryText}` : 'sawirkan ii quruxi';
+      const cmdKey = (editCommandMatch?.[1] || '').toLowerCase();
+      let modePrefix = 'sawirkan ii quruxi';
+      if (cmdKey === '4k' || cmdKey === 'hd' || cmdKey === 'upscale' || /\b@(?:4k|hd|upscale)\b/i.test(lowerText)) {
+        modePrefix = 'sawirkan 4k photoshop ka dhig oo quruxi';
+      } else if (cmdKey === 'photoshop' || cmdKey === 'ps' || /\b@(?:photoshop|ps)\b/i.test(lowerText)) {
+        modePrefix = 'sawirkan sida photoshop 4k u quruxi';
+      } else if (cmdKey === 'passport' || /\b@passport\b/i.test(lowerText)) {
+        modePrefix = 'sawirkan passport photo 4k ka dhig';
+      } else if (cmdKey === 'restore' || /\b@restore\b/i.test(lowerText)) {
+        modePrefix = 'sawirkan duug ah 4k restore dib u soo noolee';
+      } else if (cmdKey === 'blur' || /\b@blur\b/i.test(lowerText)) {
+        modePrefix = 'sawirkan background blur bokeh 4k ka dhig';
+      }
+      queryText = queryText ? `${modePrefix}: ${queryText}` : modePrefix;
     } else if (hasImageCommand) {
       // If user initiated with @sawir or !sawir, preserve image command context
       if (!queryText) {
@@ -4575,7 +4608,7 @@ SHURUUCDA DUGSIIYA:
     if (
       !isAdminUser &&
       /^[!./#][a-zA-Z0-9_-]+/i.test(text) &&
-      !/^[!./#](?:cardoso|views|vcf|tirtir|clear|join|salaad|eedan|athan|help|code|run|koodh|leaderboard|xididka|guulaha|transcribe|rogcodka|podcast|pdf|buug|guide|edit|quruxi|qurux|hagaaji|sawir|image)\b/i.test(text)
+      !/^[!./#](?:cardoso|views|vcf|tirtir|clear|join|salaad|eedan|athan|help|code|run|koodh|leaderboard|xididka|guulaha|transcribe|rogcodka|podcast|pdf|buug|guide|edit|quruxi|qurux|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur|sawir|image)\b/i.test(text)
     ) {
       console.log(`⛔ [Security Block] Unauthorized non-admin prefix command "${text}" from ${message.senderId} — staying 100% silent.`);
       return { handled: true, reason: 'Unauthorized admin command blocked' };
@@ -4677,6 +4710,17 @@ SHURUUCDA DUGSIIYA:
           delivered = await transport.sendMessage(message.chatId, uploadFailText, {
             replyToMessageId: message.id,
           });
+        } else if (advisorResult.extraReplyMedia && advisorResult.extraReplyMedia.length > 0) {
+          // Deliver uncompressed 4K Master Document (or extra attachments) right underneath the instant chat preview!
+          for (const extraMedia of advisorResult.extraReplyMedia) {
+            try {
+              await transport.sendMedia(message.chatId, extraMedia, {
+                replyToMessageId: message.id,
+              });
+            } catch (extraErr: any) {
+              console.warn(`[Router] Secondary 4K media delivery notice: ${extraErr?.message || extraErr}`);
+            }
+          }
         }
       } else if (advisorResult.replyMedia.type === 'audio') {
         // Send ONLY the voice note (no duplicated text message, as explicitly requested by user)

@@ -3552,7 +3552,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         if (sentMediaMsg?.key?.id) {
           if (deliveryChatId !== 'status@broadcast') {
             this.cacheRawMessage(sentMediaMsg);
-            if (media.type === 'image' && Buffer.isBuffer(media.dataBuffer) && media.dataBuffer.length > 0) {
+            const isCacheableSentImage =
+              Buffer.isBuffer(media.dataBuffer) &&
+              media.dataBuffer.length > 0 &&
+              (media.type === 'image' ||
+                (media.type === 'document' &&
+                  /^image\/(jpeg|jpg|png|webp)/i.test(media.mimeType || '') &&
+                  media.dataBuffer.length <= 8_500_000));
+            if (isCacheableSentImage) {
               this.sentImageBuffers.delete(sentMediaMsg.key.id);
               this.sentImageBuffers.set(sentMediaMsg.key.id, {
                 dataBase64: media.dataBuffer.toString('base64'),
