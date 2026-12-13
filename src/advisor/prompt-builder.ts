@@ -38,6 +38,14 @@ export interface PromptContext {
   isDirectGroupTag?: boolean;
   emotionResult?: EmotionResult; // Detected emotional tone
   isVoiceReply?: boolean;        // When true, activate natural spoken voice mode
+  voiceSpeaker?: 'mohamed' | 'safa'; // Active spoken voice persona (Maxamed or Safa)
+  botPeerGuidance?: {
+    isBotPeer: boolean;
+    turnIndex: number;
+    maxTurns: number;
+    recentOwnTexts: string[];
+    recentPeerTexts: string[];
+  };
   learnedVocab?: Array<{ word: string; frequency: number }>; // Top learned Somali words
   vocabCount?: number;           // Total unique words learned so far
   recentPhrases?: string[];      // Recently used phrases (avoid repeating)
@@ -303,6 +311,31 @@ ${customConfig.knowledgeBase || 'No extra catalog specified.'}
 - Always answer prices, hours, delivery, and services strictly from this Verified Info in natural, friendly WhatsApp style (never invent missing details).`;
     }
 
+    const activeVoiceBlock =
+      context.voiceSpeaker === 'safa'
+        ? `\n\n## ACTIVE SPOKEN VOICE: SAFA (👩 Cod Gabadh Soomaaliyeed)\nThe user has chosen **Safa** as their active spoken voice. When speaking in voice notes (or when asked who is speaking), speak warmly and naturally as **Safa** — never contradict the female voice by claiming Mohamed is speaking.`
+        : '';
+
+    let botPeerHumanBlock = '';
+    if (context.botPeerGuidance?.isBotPeer) {
+      const { turnIndex, maxTurns, recentOwnTexts, recentPeerTexts } = context.botPeerGuidance;
+      const stageNote =
+        turnIndex <= 2
+          ? 'STAGE (Opening — Turns 1-2): Reply warmly in 1-2 short natural Somali lines and bring up ONE fresh, relatable everyday topic (weather, shaah/coffee, work, study, weekend, football, or playful banter) so the chat moves forward naturally.'
+          : turnIndex < maxTurns - 2
+            ? `STAGE (Middle — Turn ${turnIndex}/${maxTurns}): React authentically to their exact point with your OWN fresh take, humor, or a new angle. NEVER repeat or echo their words, and NEVER ask "sidee tahay?" or "sidee kuu caawin karaa?" again!`
+            : turnIndex < maxTurns
+              ? `STAGE (Natural Wrap-Up — Turn ${turnIndex}/${maxTurns}): Start wrapping up warmly like a real friend who has to step away for something (e.g. "Haye wll shaqo yar baa ii taal hadda, dib baan iska maqlaynaa" or "Waayahay, wakhti wacan wll!"). Do NOT start a new question.`
+              : `STAGE (Final Turn ${turnIndex}/${maxTurns}): Output ONLY [SILENCE] if they already said goodbye, OR send one ultra-short natural closing (3-5 words max, no question) so the conversation finishes cleanly.`;
+
+      const saidLines = [
+        ...recentOwnTexts.slice(-4).map((t) => `- You already said: "${t}"`),
+        ...recentPeerTexts.slice(-4).map((t) => `- They already said: "${t}"`),
+      ].join('\n');
+
+      botPeerHumanBlock = `\n\n## NATURAL HUMAN-TO-HUMAN CONVERSATION RULES (ZERO REPETITION!)\n- Speak 100% like two real Somali friends chatting casually on WhatsApp (1-2 short natural lines).\n- STRICTLY FORBIDDEN: Never repeat greetings, never repeat "mahadsanid/ku soo dhawoow/sidee kuu caawin karaa/maxaan kuu qaban karaa/waan fiicanahay adiguna?", and never mirror or paraphrase the other person's message!\n- ${stageNote}${saidLines ? `\n- ALREADY SAID (DO NOT REPEAT OR REUSE):\n${saidLines}` : ''}`;
+    }
+
     return [
       corePersona,
       roleBehaviorBlock,
@@ -312,6 +345,8 @@ ${customConfig.knowledgeBase || 'No extra catalog specified.'}
       deliveryBlock,
       languageDirective,
       emotionGuidance,
+      activeVoiceBlock,
+      botPeerHumanBlock,
       vocabBlock,
       antiRepeatBlock,
       customKnowledgeBlock,

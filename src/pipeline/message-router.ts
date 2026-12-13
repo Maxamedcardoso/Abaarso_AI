@@ -20,6 +20,7 @@ import { ViewsHubError, ViewsHubService, normalizeViewsPhone } from '../services
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 import {
   BotPingPongGuard,
+  botPeerRegistry,
   checkBotPeerIncoming,
   stripCardosoPeerMark,
 } from './bot-peer-guard.js';
@@ -127,6 +128,20 @@ export class MessageRouter {
     this.isOwnerTenant = this.tenantId === 'owner';
     this.burstWindowMsOverride = options?.burstWindowMs;
     this.enablePingPongGuardOverride = options?.enablePingPongGuard;
+    // Sync persisted natural bot-to-bot chat toggle & default voice speaker on startup
+    if (this.memory?.getBotConfig) {
+      this.memory
+        .getBotConfig()
+        .then((cfg) => {
+          if (cfg && typeof cfg.botToBotChat === 'boolean') {
+            botPeerRegistry.setBotToBotChatEnabled(this.tenantId, cfg.botToBotChat);
+          }
+          if (cfg?.voiceSpeaker === 'safa' || cfg?.voiceSpeaker === 'mohamed') {
+            VoiceReplyService.setDefaultSpeaker(this.tenantId, cfg.voiceSpeaker);
+          }
+        })
+        .catch(() => { });
+    }
     if (options?.viewsHub) {
       this.viewsHub = options.viewsHub;
     } else if (this.isOwnerTenant && memory instanceof SQLiteStudentMemory) {
@@ -585,13 +600,13 @@ SHURUUCDA DUGSIIYA:
     const dmTraceBlock =
       dmTraces.length > 0
         ? `\n\n📨 *DM TRACE (5-tii u dambeysay):*\n` +
-          dmTraces
-            .slice(0, 5)
-            .map((t, idx) => {
-              const shortJid = t.chatId.split('@')[0].slice(-9);
-              return `${idx + 1}. \`${formatClock(t.timestamp)}\` *${t.stage}* (${shortJid}) — ${t.detail.slice(0, 65)}`;
-            })
-            .join('\n')
+        dmTraces
+          .slice(0, 5)
+          .map((t, idx) => {
+            const shortJid = t.chatId.split('@')[0].slice(-9);
+            return `${idx + 1}. \`${formatClock(t.timestamp)}\` *${t.stage}* (${shortJid}) — ${t.detail.slice(0, 65)}`;
+          })
+          .join('\n')
         : '';
 
     const health =
@@ -651,12 +666,12 @@ SHURUUCDA DUGSIIYA:
     // user sends a photo and immediately types "sawirkan ii quruxi" 1-3s later, both combine cleanly into 1 reply!
     const isCaptionlessImage = Boolean(
       msgMedia &&
-        !msgMedia.isViewOnce &&
-        !text &&
-        (msgMedia.type === 'image' ||
-          (msgMedia.type === 'document' &&
-            (/^image\/(jpeg|jpg|png|webp)/i.test(msgMedia.mimeType || '') ||
-              /\.(?:jpe?g|png|webp)$/i.test(msgMedia.fileName || ''))))
+      !msgMedia.isViewOnce &&
+      !text &&
+      (msgMedia.type === 'image' ||
+        (msgMedia.type === 'document' &&
+          (/^image\/(jpeg|jpg|png|webp)/i.test(msgMedia.mimeType || '') ||
+            /\.(?:jpe?g|png|webp)$/i.test(msgMedia.fileName || ''))))
     );
     if (msgMedia && !isCaptionlessImage) return false;
     if (message.isStoryReply) return false;
@@ -667,7 +682,7 @@ SHURUUCDA DUGSIIYA:
     if (text.startsWith('🏷️ [WhatsApp Sticker')) return false;
     // Never batch explicit slash/bang commands or direct media-generation triggers (@cod / @sawir / @image / @edit / @4k / @photoshop)
     if (text && /^[!./#]/.test(text)) return false;
-    if (text && /^@(?:cod|sawir|image|edit|quruxi|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur)\b/i.test(text)) return false;
+    if (text && /^@(?:cod|safa|maxamed|mohamed|sawir|image|edit|quruxi|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur)\b/i.test(text)) return false;
     if (text && /^(?:views|vcf|status\s*views)$/i.test(text)) return false;
     // Never buffer messages coming from another bot
     const peerCheck = checkBotPeerIncoming({
@@ -678,8 +693,9 @@ SHURUUCDA DUGSIIYA:
       content: message.content,
       isFromMe: message.isFromMe,
       isGroup: message.isGroup,
+      allowHumanBotChat: botPeerRegistry.isBotToBotChatEnabled(this.tenantId),
     });
-    if (peerCheck.blocked) return false;
+    if (peerCheck.blocked || peerCheck.isBotPeer || message.isBotPeer) return false;
     return true;
   }
 
@@ -805,21 +821,21 @@ SHURUUCDA DUGSIIYA:
       msgs.length === 1
         ? latest
         : {
-            ...latest,
-            media: (latest as any).media || (latestWithMedia as any)?.media,
-            isMentioned: msgs.some((m) => Boolean(m.isMentioned)),
-            isDirectPersonalTag: msgs.some((m) => Boolean(m.isDirectPersonalTag)),
-            isReplyingToEditedPhoto: msgs.some((m) => Boolean(m.isReplyingToEditedPhoto)),
-            isMassMention: msgs.every((m) => Boolean(m.isMassMention)),
-            quotedMessageId: latest.quotedMessageId || firstWithQuote?.quotedMessageId,
-            quotedParticipant: latest.quotedParticipant || firstWithQuote?.quotedParticipant,
-            quotedText: latest.quotedText || firstWithQuote?.quotedText,
-            mentionedJids: mergedMentionedJids.length > 0 ? mergedMentionedJids : latest.mentionedJids,
-            content: msgs
-              .map((m) => (m.content || '').trim())
-              .filter(Boolean)
-              .join('\n'),
-          };
+          ...latest,
+          media: (latest as any).media || (latestWithMedia as any)?.media,
+          isMentioned: msgs.some((m) => Boolean(m.isMentioned)),
+          isDirectPersonalTag: msgs.some((m) => Boolean(m.isDirectPersonalTag)),
+          isReplyingToEditedPhoto: msgs.some((m) => Boolean(m.isReplyingToEditedPhoto)),
+          isMassMention: msgs.every((m) => Boolean(m.isMassMention)),
+          quotedMessageId: latest.quotedMessageId || firstWithQuote?.quotedMessageId,
+          quotedParticipant: latest.quotedParticipant || firstWithQuote?.quotedParticipant,
+          quotedText: latest.quotedText || firstWithQuote?.quotedText,
+          mentionedJids: mergedMentionedJids.length > 0 ? mergedMentionedJids : latest.mentionedJids,
+          content: msgs
+            .map((m) => (m.content || '').trim())
+            .filter(Boolean)
+            .join('\n'),
+        };
 
     if (msgs.length > 1) {
       console.log(`💬 [BurstBatch] Combined ${msgs.length} rapid messages from ${latest.senderName || latest.senderId} into 1 natural reply.`);
@@ -910,8 +926,20 @@ SHURUUCDA DUGSIIYA:
     const rawText = message.content || '';
     const text = stripCardosoPeerMark(rawText).trim();
 
-    // 1a. Multi-Layer Bot-to-Bot Anti-Loop Shield (Two bots MUST NEVER talk to each other!)
+    // 1a. Multi-Layer Bot-to-Bot Anti-Loop & Natural Human Bot-Chat Director
+    let isPeerBotConversation = Boolean(message.isBotPeer);
+    let botPeerGuidance: import('./bot-peer-guard.js').BotPeerTurnGuidance | undefined;
     if (!message.isFromMe) {
+      // Ensure latest persisted botToBotChat flag is reflected when SQLite memory is attached
+      if (this.memory?.getBotConfig && !botPeerRegistry.isBotToBotChatEnabled(this.tenantId)) {
+        try {
+          const bCfg = await this.memory.getBotConfig();
+          if (bCfg && typeof bCfg.botToBotChat === 'boolean') {
+            botPeerRegistry.setBotToBotChatEnabled(this.tenantId, bCfg.botToBotChat);
+          }
+        } catch { }
+      }
+      const allowHumanBotChat = botPeerRegistry.isBotToBotChatEnabled(this.tenantId);
       const peerCheck = checkBotPeerIncoming({
         tenantId: this.tenantId,
         senderId: message.senderId,
@@ -920,21 +948,31 @@ SHURUUCDA DUGSIIYA:
         content: rawText,
         isFromMe: message.isFromMe,
         isGroup: message.isGroup,
+        allowHumanBotChat,
       });
       if (peerCheck.blocked) {
         console.log(`🛡️ [BotPeerGuard:${this.tenantId}] Dropped bot-to-bot message from ${message.senderPhone || message.senderId}: ${peerCheck.reason}`);
         return { handled: false, reason: peerCheck.reason || 'Bot-to-bot loop prevented' };
       }
+      if (peerCheck.isBotPeer) {
+        isPeerBotConversation = true;
+      }
 
-      if (this.shouldUsePingPongGuard(transport) && !/^[!./#]/.test(text)) {
+      if ((this.shouldUsePingPongGuard(transport) || isPeerBotConversation) && !/^[!./#]/.test(text)) {
         // Use consistent server wall-clock when live burst debounce is active so phone/WhatsApp
         // second-rounded rawTimestamp skew NEVER causes false ping-pong mutes on real humans!
         const turnNow = this.resolveBurstWindowMs(transport) > 0 ? Date.now() : (message.rawTimestamp || Date.now());
-        const pingPongCheck = this.pingPongGuard.checkIncomingTurn(message.chatId, turnNow);
+        const pingPongCheck = this.pingPongGuard.checkIncomingTurn(message.chatId, turnNow, {
+          text,
+          senderId: message.senderId,
+          isVoice: (message as any).media?.type === 'audio',
+          isBotPeer: isPeerBotConversation,
+        });
         if (pingPongCheck.blocked) {
           console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${pingPongCheck.reason} (${message.chatId})`);
           return { handled: false, reason: pingPongCheck.reason || 'Bot ping-pong loop prevented' };
         }
+        botPeerGuidance = pingPongCheck.botPeerGuidance;
       }
     }
 
@@ -1190,21 +1228,21 @@ SHURUUCDA DUGSIIYA:
           await transport.sendMessage(
             feedbackChatId,
             `🎙️ *CARDOSO AI — SAFA & MOHAMED PODCAST STUDIO* ✨\n\n` +
-              `• \`!podcast\` — Warbixinta CARDOSO AI (Safa & Mohamed)\n` +
-              `• \`!podcast <Mawduuc> 3min\` — Dood kulul oo 3 daqiiqo ah (1 ilaa 5 daqiiqo)\n` +
-              `• \`!podcast debate <Mawduuc> 2m\` — Dood & kala aragti duwanaan\n` +
-              `• \`!podcast study <Cashar> 3m\` — Cashar & Su'aal-Jawaab\n` +
-              `• \`!podcast story <Mawduuc> 2m\` — Sheeko macaan\n` +
-              `• \`!podcast ad <Ganacsigaaga> 1m\` — Xayeysiis Radio Commercial\n` +
-              `• \`!podcast diini <Mawduuc> 2m\` — Wacdi & Aqoon Diini ah (Cod Saafi ah)\n` +
-              `• \`!podcast video <Mawduuc> 1m\` — Muuqaal Status/TikTok (MP4 + Mowjad)\n` +
-              `• \`!podcast status\` — Codka CARDOSO AI toos u dhig WhatsApp Status! 🎙️\n` +
-              `• \`!podcast status <Mawduuc> 1m\` — Podcast cusub oo toos Voice Status u noqda!\n` +
-              `• \`!podcast status video <Mawduuc> 1m\` — Video Audiogram toos Status u noqda!\n` +
-              `• Gudaha *Broadcast List* ku qor \`!podcast ...\` ama \`!cod <qoraalkaaga>\` si dadka liiska loogu wada diro!\n` +
-              `• Reply ku samee *Voice Note / Podcast* adigoo qoraya \`!status\` si aad Status ugu dhigto!\n` +
-              `• Reply ku samee *PDF / Sawir / Qoraal dheer* adigoo qoraya \`!podcast 2m\`!\n` +
-              `• Ama soo dir link maqaal: \`!podcast https://... 2m\``,
+            `• \`!podcast\` — Warbixinta CARDOSO AI (Safa & Mohamed)\n` +
+            `• \`!podcast <Mawduuc> 3min\` — Dood kulul oo 3 daqiiqo ah (1 ilaa 5 daqiiqo)\n` +
+            `• \`!podcast debate <Mawduuc> 2m\` — Dood & kala aragti duwanaan\n` +
+            `• \`!podcast study <Cashar> 3m\` — Cashar & Su'aal-Jawaab\n` +
+            `• \`!podcast story <Mawduuc> 2m\` — Sheeko macaan\n` +
+            `• \`!podcast ad <Ganacsigaaga> 1m\` — Xayeysiis Radio Commercial\n` +
+            `• \`!podcast diini <Mawduuc> 2m\` — Wacdi & Aqoon Diini ah (Cod Saafi ah)\n` +
+            `• \`!podcast video <Mawduuc> 1m\` — Muuqaal Status/TikTok (MP4 + Mowjad)\n` +
+            `• \`!podcast status\` — Codka CARDOSO AI toos u dhig WhatsApp Status! 🎙️\n` +
+            `• \`!podcast status <Mawduuc> 1m\` — Podcast cusub oo toos Voice Status u noqda!\n` +
+            `• \`!podcast status video <Mawduuc> 1m\` — Video Audiogram toos Status u noqda!\n` +
+            `• Gudaha *Broadcast List* ku qor \`!podcast ...\` ama \`!cod <qoraalkaaga>\` si dadka liiska loogu wada diro!\n` +
+            `• Reply ku samee *Voice Note / Podcast* adigoo qoraya \`!status\` si aad Status ugu dhigto!\n` +
+            `• Reply ku samee *PDF / Sawir / Qoraal dheer* adigoo qoraya \`!podcast 2m\`!\n` +
+            `• Ama soo dir link maqaal: \`!podcast https://... 2m\``,
             feedbackOpts
           );
           return { handled: true, reason: 'Podcast help sent' };
@@ -1256,10 +1294,10 @@ SHURUUCDA DUGSIIYA:
           let sourceMedia =
             message.media && (message.media.type === 'document' || message.media.type === 'image')
               ? {
-                  type: message.media.type,
-                  mimeType: message.media.mimeType,
-                  dataBase64: message.media.dataBase64,
-                }
+                type: message.media.type,
+                mimeType: message.media.mimeType,
+                dataBase64: message.media.dataBase64,
+              }
               : undefined;
 
           if (parsedCmd.sourceUrl) {
@@ -1342,9 +1380,9 @@ SHURUUCDA DUGSIIYA:
                 await transport.sendMessage(
                   feedbackChatId,
                   `📢 *CARDOSO AI — PODCAST VIDEO BROADCAST* ✅\n` +
-                    `📋 *Liiska:* ${dispatch.listName}\n` +
-                    `🎬 *Mawduuca:* ${effectiveTitle || 'CARDOSO AI'}\n` +
-                    `📨 *Loo diray:* ${dispatch.delivered}/${dispatch.total} qof${dispatch.failed > 0 ? ` (${dispatch.failed} fashilmay)` : ''}`
+                  `📋 *Liiska:* ${dispatch.listName}\n` +
+                  `🎬 *Mawduuca:* ${effectiveTitle || 'CARDOSO AI'}\n` +
+                  `📨 *Loo diray:* ${dispatch.delivered}/${dispatch.total} qof${dispatch.failed > 0 ? ` (${dispatch.failed} fashilmay)` : ''}`
                 );
               }
               return {
@@ -1390,10 +1428,10 @@ SHURUUCDA DUGSIIYA:
               await transport.sendMessage(
                 feedbackChatId,
                 `📢 *CARDOSO AI — PODCAST BROADCAST LIST* ✅\n` +
-                  `📋 *Liiska:* ${dispatch.listName}\n` +
-                  `🎙️ *Mawduuca:* ${effectiveTitle || 'CARDOSO AI — Safa & Mohamed'}\n` +
-                  `📨 *Loo diray:* ${dispatch.delivered}/${dispatch.total} qof${dispatch.failed > 0 ? ` (${dispatch.failed} fashilmay)` : ''}\n` +
-                  `⏱️ *Dhererka:* ${audioResult.seconds}s`
+                `📋 *Liiska:* ${dispatch.listName}\n` +
+                `🎙️ *Mawduuca:* ${effectiveTitle || 'CARDOSO AI — Safa & Mohamed'}\n` +
+                `📨 *Loo diray:* ${dispatch.delivered}/${dispatch.total} qof${dispatch.failed > 0 ? ` (${dispatch.failed} fashilmay)` : ''}\n` +
+                `⏱️ *Dhererka:* ${audioResult.seconds}s`
               );
             }
             return {
@@ -1562,8 +1600,8 @@ SHURUUCDA DUGSIIYA:
           const hasPromoImg = Boolean(promo.imageBuffer && promo.imageBuffer.length > 0);
           const promoCaption = effectiveOwnerLink
             ? `${introStatusMsg}\n\n` +
-              `Waa kan anigana ${hasPromoImg ? 'sawirkayga iyo link-gayga' : 'link-gayga'} WhatsApp, fadlan adiguna status-kaaga iigu dhig! 📲✨\n` +
-              `🔗 ${effectiveOwnerLink}`
+            `Waa kan anigana ${hasPromoImg ? 'sawirkayga iyo link-gayga' : 'link-gayga'} WhatsApp, fadlan adiguna status-kaaga iigu dhig! 📲✨\n` +
+            `🔗 ${effectiveOwnerLink}`
             : introStatusMsg;
 
           if (hasPromoImg && promo.imageBuffer && typeof transport.sendMedia === 'function') {
@@ -1811,8 +1849,8 @@ SHURUUCDA DUGSIIYA:
         await transport.sendMessage(
           message.chatId,
           `📘 *CARDOSO AI — Xeerarka & Dhammaan Amarrada*\n\n` +
-            `• Qor \`!maamul\` si aad u aragto liiska degdegga ah\n` +
-            `• Web Dashboard Rules & PDF: ${this.publicBaseUrl ? `${this.publicBaseUrl}/rules` : '/rules'}`
+          `• Qor \`!maamul\` si aad u aragto liiska degdegga ah\n` +
+          `• Web Dashboard Rules & PDF: ${this.publicBaseUrl ? `${this.publicBaseUrl}/rules` : '/rules'}`
         );
         return { handled: true, reason: 'Sent rules & commands fallback info (!rules)' };
       }
@@ -2112,18 +2150,18 @@ SHURUUCDA DUGSIIYA:
         await transport.sendMessage(
           message.chatId,
           `📊 *CODBIXINTA & TARTANKA AQOONTA (!poll)*\n\n` +
-            `1️⃣ *Tartan AI oo Toos ah (Waqtiga + Digniin 1 Daqiiqo Ka Hor + Guulaystayaasha):*\n` +
-            `• \`!poll +Diinta Islaamka\` _(5 su'aalood • 10 daqiiqo)_\n` +
-            `• \`!poll Taariikhda Soomaalida +10\` _(10 su'aalood • 10 daqiiqo)_\n` +
-            `• \`!poll +Sayniska +5 5m\` _(waqti gaar ah: 5 daqiiqo)_\n\n` +
-            `2️⃣ *Kaftan, Xujooyin & Xubnaha Group-ka:*\n` +
-            `• \`!poll +Kaftan +5\` — Xujooyin & kaftan Soomaaliyeed oo qosol badan 😂\n` +
-            `• \`!poll +Xubnaha +5\` — Kaftan Poll ay doorashooyinkiisu yihiin dadka group-ka ku jira 🎭\n` +
-            `• \`!poll liiska\` — Soo ururi magacyada & lambarada xubnaha group-ka (DM gaar ah)\n\n` +
-            `3️⃣ *Maamulka & Codbixin Gacan-ku-samays ah:*\n` +
-            `• \`!poll status\` — eeg waqtiga hadhay & inta codaysay\n` +
-            `• \`!poll stop\` / \`!poll result\` — soo xidh ama arag natiijadii u dambaysay\n` +
-            `• \`!poll Su'aasha | Dooro 1 | Dooro 2 | Dooro 3\``
+          `1️⃣ *Tartan AI oo Toos ah (Waqtiga + Digniin 1 Daqiiqo Ka Hor + Guulaystayaasha):*\n` +
+          `• \`!poll +Diinta Islaamka\` _(5 su'aalood • 10 daqiiqo)_\n` +
+          `• \`!poll Taariikhda Soomaalida +10\` _(10 su'aalood • 10 daqiiqo)_\n` +
+          `• \`!poll +Sayniska +5 5m\` _(waqti gaar ah: 5 daqiiqo)_\n\n` +
+          `2️⃣ *Kaftan, Xujooyin & Xubnaha Group-ka:*\n` +
+          `• \`!poll +Kaftan +5\` — Xujooyin & kaftan Soomaaliyeed oo qosol badan 😂\n` +
+          `• \`!poll +Xubnaha +5\` — Kaftan Poll ay doorashooyinkiisu yihiin dadka group-ka ku jira 🎭\n` +
+          `• \`!poll liiska\` — Soo ururi magacyada & lambarada xubnaha group-ka (DM gaar ah)\n\n` +
+          `3️⃣ *Maamulka & Codbixin Gacan-ku-samays ah:*\n` +
+          `• \`!poll status\` — eeg waqtiga hadhay & inta codaysay\n` +
+          `• \`!poll stop\` / \`!poll result\` — soo xidh ama arag natiijadii u dambaysay\n` +
+          `• \`!poll Su'aasha | Dooro 1 | Dooro 2 | Dooro 3\``
         );
         return { handled: true, reason: 'poll help displayed' };
       }
@@ -2257,7 +2295,7 @@ SHURUUCDA DUGSIIYA:
                   if (mapped && String(mapped).endsWith('@s.whatsapp.net')) {
                     effectiveJid = String(mapped);
                   }
-                } catch {}
+                } catch { }
               }
               const rawDigits = effectiveJid.endsWith('@s.whatsapp.net')
                 ? effectiveJid.split('@')[0].split(':')[0].replace(/\D/g, '')
@@ -3093,7 +3131,7 @@ SHURUUCDA DUGSIIYA:
       const feedbackChatId = this.resolveOwnerFeedbackChatId(message, transport);
 
       if (this.whatsappManager.listBroadcastLists().length === 0) {
-        await this.whatsappManager.syncAllBroadcastListsFromWhatsApp().catch(() => {});
+        await this.whatsappManager.syncAllBroadcastListsFromWhatsApp().catch(() => { });
       }
 
       // Optional explicit selector token: `all`/`dhammaan`, `#1`, `1763812345@broadcast`, or an exact custom list name
@@ -3147,9 +3185,9 @@ SHURUUCDA DUGSIIYA:
           await transport.sendMessage(
             feedbackChatId,
             `📢 *Broadcast List lama helin weli!*\n` +
-              `Hal mar ku dar liiskaaga adigoo qoraya:\n` +
-              `\`!bclist add 1763812345@broadcast 25263xxxxxxx, 25263yyyyyyy\`\n` +
-              `Ama fur Broadcast List-kaaga WhatsApp oo hal fariin gaaban (\`Salaam\`) dir si bot-ku si toos ah u qabto.`
+            `Hal mar ku dar liiskaaga adigoo qoraya:\n` +
+            `\`!bclist add 1763812345@broadcast 25263xxxxxxx, 25263yyyyyyy\`\n` +
+            `Ama fur Broadcast List-kaaga WhatsApp oo hal fariin gaaban (\`Salaam\`) dir si bot-ku si toos ah u qabto.`
           );
           return { handled: true, reason: 'No broadcast list found for !bc command' };
         }
@@ -3265,10 +3303,10 @@ SHURUUCDA DUGSIIYA:
         await transport.sendMessage(
           feedbackChatId,
           `📢 *[WHATSAPP BROADCAST LISTS (0)]*\n\n` +
-            `Weli ma jiro Broadcast List kuu diiwaangashan.\n` +
-            `• Fur Broadcast List-kaaga WhatsApp oo dir hal fariin gaaban (sida \`Salaam\`) si bot-ku si toos ah u qabto xubnaha, ama gudaha Broadcast List-ka ku qor:\n` +
-            `\`!bclist add 25263xxxxxxx, 25263yyyyyyy\`\n` +
-            `• Kadib toos u isticmaal \`!podcast ...\` iyo \`!cod <qoraalkaaga>\`!`
+          `Weli ma jiro Broadcast List kuu diiwaangashan.\n` +
+          `• Fur Broadcast List-kaaga WhatsApp oo dir hal fariin gaaban (sida \`Salaam\`) si bot-ku si toos ah u qabto xubnaha, ama gudaha Broadcast List-ka ku qor:\n` +
+          `\`!bclist add 25263xxxxxxx, 25263yyyyyyy\`\n` +
+          `• Kadib toos u isticmaal \`!podcast ...\` iyo \`!cod <qoraalkaaga>\`!`
         );
       } else {
         const lines = lists.map(
@@ -3277,43 +3315,218 @@ SHURUUCDA DUGSIIYA:
         await transport.sendMessage(
           feedbackChatId,
           `📢 *[WHATSAPP BROADCAST LISTS (${lists.length})]*\n\n` +
-            lines.join('\n\n') +
-            `\n\n💡 *Amarro Fudud (ka qor Self-Chat):*\n` +
-            `• \`!bclist name #1 Ardayda\` — Magac u bixi liiska #1\n` +
-            `• \`!bc podcast #1 <Mawduuc> 2m\` — Podcast u dir liiska #1\n` +
-            `• \`!bc podcast all <Mawduuc> 2m\` — Podcast u wada dir DHAMMAAN liisaska\n` +
-            `• \`!bc cod all <Qoraalkaaga>\` — Codka Mohamed u wada dir DHAMMAAN liisaska\n` +
-            `• \`!bclist add #1 25263xxxxxxx, 25263yyyyyyy\` — Xubno ku dar liiska #1`
+          lines.join('\n\n') +
+          `\n\n💡 *Amarro Fudud (ka qor Self-Chat):*\n` +
+          `• \`!bclist name #1 Ardayda\` — Magac u bixi liiska #1\n` +
+          `• \`!bc podcast #1 <Mawduuc> 2m\` — Podcast u dir liiska #1\n` +
+          `• \`!bc podcast all <Mawduuc> 2m\` — Podcast u wada dir DHAMMAAN liisaska\n` +
+          `• \`!bc cod all <Qoraalkaaga>\` — Codka Mohamed u wada dir DHAMMAAN liisaska\n` +
+          `• \`!bclist add #1 25263xxxxxxx, 25263yyyyyyy\` — Xubno ku dar liiska #1`
         );
       }
       return { handled: true, reason: 'Broadcast lists status displayed' };
     }
 
-    // Send Mohamed's Human Voice Note directly inside a WhatsApp Broadcast List: !cod <qoraal>
+    // ─── 1g.4. Natural Human-Like Bot-to-Bot Conversation Toggle (!botchat on | off | <number> <fariin>) ──
+    const botChatCmdMatch = text.match(/^[!./#](?:botchat|sheekobot)(?:\s+([\s\S]*))?$/i);
+    if (botChatCmdMatch && isAdminUser) {
+      const arg = (botChatCmdMatch[1] || '').trim();
+      const argLower = arg.toLowerCase();
+      if (/^(?:on|shid|fur|enable)$/i.test(argLower)) {
+        botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
+        if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
+        await transport.sendMessage(
+          message.chatId,
+          `🤖 *Sheekada Laba Bot (Human-Like Mode) WAA LA SHIDAY!* ✅\n\n` +
+          `• Laba CARDOSO bot hadda waxay u wada sheekaysan karaan **sidii dadka caadiga ah** (6–8 fariimood oo aan hadal ku celcelin, mawduucyo cusub, iyo macasalaamo dabiici ah!).\n` +
+          `• _Si aad u damiso qor:_ \`!botchat off\``,
+          { replyToMessageId: message.id }
+        );
+        return { handled: true, reason: 'Bot-to-bot human chat enabled' };
+      }
+      if (/^(?:off|dami|xidh|disable)$/i.test(argLower)) {
+        botPeerRegistry.setBotToBotChatEnabled(this.tenantId, false);
+        if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: false });
+        await transport.sendMessage(
+          message.chatId,
+          `🛡️ *Sheekada Laba Bot WAA LA XIDHAY!* ✅\n\n_Laba bot hadda marnaba isuma jawaabi doonaan._`,
+          { replyToMessageId: message.id }
+        );
+        return { handled: true, reason: 'Bot-to-bot human chat disabled' };
+      }
+      const startMatch = arg.match(/^([0-9+]{7,15})\s+([\s\S]+)$/);
+      if (startMatch) {
+        const targetJid = this.whatsappManager.normalizeToJid(startMatch[1]);
+        const opener = startMatch[2].trim();
+        botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
+        if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
+        this.pingPongGuard.resetChat(targetJid);
+        await transport.sendMessage(targetJid, opener);
+        this.pingPongGuard.recordBotReply(targetJid, Date.now(), { text: opener, isVoice: false });
+        await transport.sendMessage(
+          message.chatId,
+          `💬 *Sheeko Dabiici ah ayaa loo bilaabay* \`${targetJid}\`!\n• Fariinta koowaad: _"${opener}"_\n• _Labada bot waxay sidii dadka u wada sheekaysanayaan (0% celcelin, ilaa 8 wareeg)._`,
+          { replyToMessageId: message.id }
+        );
+        return { handled: true, reason: 'Bot-to-bot natural chat started' };
+      }
+      const isOn = botPeerRegistry.isBotToBotChatEnabled(this.tenantId);
+      await transport.sendMessage(
+        message.chatId,
+        `🤖 *Sheekada Laba Bot (Human-Like Mode)*\n\n` +
+        `• *Xaaladda hadda:* ${isOn ? '✅ SHIDAN (Sidii dadka · 0% celcelin)' : '🚫 XIDHAN'}\n\n` +
+        `• \`!botchat on\` — Shid sheekada dabiiciga ah ee labada bot\n` +
+        `• \`!botchat off\` — Xidh (laba bot isuma jawaabaan)\n` +
+        `• \`!botchat 25263xxxxxxx Asc waran maanta?\` — U bilow sheeko dabiici ah!`,
+        { replyToMessageId: message.id }
+      );
+      return { handled: true, reason: 'Bot-to-bot human chat status displayed' };
+    }
+
+    // ─── 1g.5. Voice Speaker Switcher: Safa (👩) or Maxamed (👨) ────────────────
+    // 1) Admin bot-wide default voice: !setvoice safa | !setvoice maxamed (also tolerates typos like !setvocice / !setvoce / !setvoic)
+    const setDefaultVoiceMatch = text.match(/^[!./#](?:set[-_]?vo[ices]{2,6}|cod[-_]?default|default[-_]?voice)\s+(safa|ubax|gabadh|female|maxamed|mohamed|muuse|wiil|male)\b/i);
+    if (setDefaultVoiceMatch && isAdminUser) {
+      const chosenDefault: 'mohamed' | 'safa' = /^(?:safa|ubax|gabadh|female)$/i.test(setDefaultVoiceMatch[1]) ? 'safa' : 'mohamed';
+      VoiceReplyService.setDefaultSpeaker(this.tenantId, chosenDefault);
+      if (this.memory?.saveBotConfig) {
+        await this.memory.saveBotConfig({ voiceSpeaker: chosenDefault });
+      }
+      // Clear stale per-user overrides so ALL users immediately hear the newly chosen bot-wide speaker
+      if (this.memory?.clearAllUserVoiceOverrides) {
+        await this.memory.clearAllUserVoiceOverrides();
+      }
+      const label = chosenDefault === 'safa' ? 'Safa 👩 (so-SO-UbaxNeural)' : 'Maxamed 👨 (so-SO-MuuseNeural)';
+      const confirmVoiceText = chosenDefault === 'safa'
+        ? 'Haye! Hadda codka rasmiga ah ee bot-ka waxaa laga dhigay Safa.'
+        : 'Haye! Hadda codka rasmiga ah ee bot-ka waxaa laga dhigay Maxamed.';
+      await transport.sendMessage(
+        message.chatId,
+        `🎙️ *Codka Rasmiga ah ee Bot-ka Waa La Beddelay!* ✅\n\n• *Codka cusub:* ${label}\n• _Qof kasta wuxuu sidoo kale gaarkiisa ugu beddeli karaa \`!safa\` ama \`!maxamed\`._`,
+        { replyToMessageId: message.id }
+      );
+      if (transport.sendMedia) {
+        try {
+          const sample = await VoiceReplyService.synthesizeVoice(confirmVoiceText, 'so', { speaker: chosenDefault, humanMaster: true });
+          if (sample) {
+            await transport.sendMedia(message.chatId, {
+              type: 'audio',
+              dataBuffer: sample.buffer,
+              mimeType: sample.mimeType || 'audio/ogg; codecs=opus',
+              ptt: true,
+              seconds: sample.seconds,
+              waveform: sample.waveform,
+            });
+          }
+        } catch { }
+      }
+      return { handled: true, reason: `Bot default voice switched to ${chosenDefault}` };
+    }
+
+    // 2) Any user (DM or Group): !safa / @safa / !maxamed / !mohamed / !cod safa / !cod maxamed / !voice
+    const directSpeakerCmd = text.match(/^[!./#@](?:(safa|ubax)|(maxamed|mohamed|muuse))$/i)
+      || text.match(/^[!./#@](?:cod|voice)\s+(?:(safa|ubax|gabadh|female)|(maxamed|mohamed|muuse|wiil|male))$/i);
+    if (directSpeakerCmd && !this.whatsappManager.isBroadcastListJid(message.chatId)) {
+      const chosenSpeaker: 'mohamed' | 'safa' = directSpeakerCmd[1] ? 'safa' : 'mohamed';
+      if (this.memory) {
+        try {
+          const stu = await this.memory.getOrCreateStudent(message.senderId);
+          await this.memory.updateUserProfile(stu.studentId, { preferredVoice: chosenSpeaker });
+        } catch { }
+      }
+      const confirmSpoken =
+        chosenSpeaker === 'safa'
+          ? 'Haye walaal! Hadda anigaa ah Safa. Wixii hadda ka dambeeya codkayga Safa ayaan kugula hadli doonaa! Haddii aad mar kale rabto Maxamed, qor !maxamed.'
+          : 'Haye walaal! Hadda anigaa ah Maxamed. Wixii hadda ka dambeeya codkayga Maxamed ayaan kugula hadli doonaa! Haddii aad mar kale rabto Safa, qor !safa.';
+      const confirmCard =
+        chosenSpeaker === 'safa'
+          ? `👩 *Codkaaga Waxaa Loo Beddelay: SAFA* ✅\n\n_Wixii hadda ka dambeeya codka Safa ayaad maqlaysaa! Si aad Maxamed ugu noqoto qor:_ \`!maxamed\``
+          : `👨 *Codkaaga Waxaa Loo Beddelay: MAXAMED* ✅\n\n_Wixii hadda ka dambeeya codka Maxamed ayaad maqlaysaa! Si aad Safa ugu beddesho qor:_ \`!safa\``;
+      let sentVoice = false;
+      if (transport.sendMedia) {
+        try {
+          const synth = await VoiceReplyService.synthesizeVoice(confirmSpoken, 'so', {
+            speaker: chosenSpeaker,
+            humanMaster: true,
+          });
+          if (synth) {
+            sentVoice = await transport.sendMedia(
+              message.chatId,
+              {
+                type: 'audio',
+                dataBuffer: synth.buffer,
+                mimeType: synth.mimeType || 'audio/ogg; codecs=opus',
+                ptt: true,
+                seconds: synth.seconds,
+                waveform: synth.waveform,
+              },
+              { replyToMessageId: message.id }
+            );
+          }
+        } catch { }
+      }
+      if (!sentVoice) {
+        await transport.sendMessage(message.chatId, confirmCard, { replyToMessageId: message.id });
+      }
+      return { handled: true, reason: `User preferred voice switched to ${chosenSpeaker}` };
+    }
+
+    if (/^[!./#](?:voice|cod-xulo|codxulo)$/i.test(text)) {
+      let currentVoice: 'mohamed' | 'safa' = 'mohamed';
+      if (this.memory) {
+        try {
+          const stu = await this.memory.getOrCreateStudent(message.senderId);
+          const botCfg = this.memory.getBotConfig ? await this.memory.getBotConfig() : undefined;
+          currentVoice = stu.preferredVoice || botCfg?.voiceSpeaker || 'mohamed';
+        } catch { }
+      }
+      await transport.sendMessage(
+        message.chatId,
+        `🎙️ *DOORASHADA CODKA (SAFA / MAXAMED)*\n\n` +
+        `• *Codka kuu shidan hadda:* ${currentVoice === 'safa' ? '👩 Safa (Gabadh)' : '👨 Maxamed (Wiil)'}\n\n` +
+        `🔄 *Sida loo beddelo (Hal amar):*\n` +
+        `• \`!safa\` — U beddel codka **Safa** 👩\n` +
+        `• \`!maxamed\` — U beddel codka **Maxamed** 👨\n` +
+        `• \`@cod safa <su'aal>\` ama \`@cod maxamed <su'aal>\` — Hal mar ku hadal codkaad rabto!`,
+        { replyToMessageId: message.id }
+      );
+      return { handled: true, reason: 'Voice selection status displayed' };
+    }
+
+    // Send Human Voice Note directly inside a WhatsApp Broadcast List: !cod [safa|maxamed] <qoraal>
     if (
       this.whatsappManager.isBroadcastListJid(message.chatId) &&
       isAdminUser &&
       /^[!./#]?cod(?:\s+([\s\S]+))?$/i.test(text)
     ) {
       const match = text.match(/^[!./#]?cod(?:\s+([\s\S]+))?$/i);
-      const voiceText = (match?.[1] || message.quotedText || '').trim();
+      let rawVoiceArg = (match?.[1] || message.quotedText || '').trim();
+      const botCfg = this.memory?.getBotConfig ? await this.memory.getBotConfig().catch(() => undefined) : undefined;
+      let bcSpeaker: 'mohamed' | 'safa' = botCfg?.voiceSpeaker || 'mohamed';
+      const spkPrefix = rawVoiceArg.match(/^(safa|ubax|maxamed|mohamed|muuse)\s+([\s\S]+)$/i);
+      if (spkPrefix) {
+        bcSpeaker = /^(?:safa|ubax)$/i.test(spkPrefix[1]) ? 'safa' : 'mohamed';
+        rawVoiceArg = spkPrefix[2].trim();
+      }
+      const voiceText = rawVoiceArg;
+      const bcSpeakerName = bcSpeaker === 'safa' ? 'Safa' : 'Mohamed';
       const feedbackChatId = this.resolveOwnerFeedbackChatId(message, transport);
 
       if (!voiceText) {
         await transport.sendMessage(
           feedbackChatId,
-          `🎙️ *Codka Broadcast List-ka:*\nGudaha Broadcast List-ka ku qor:\n\`!cod Salaan dhammaan asxaabta, caawa barnaamij cusub baa soo baxaya!\`\n\nWaxaa codka Mohamed toos loogu diri doonaa dhammaan dadka liiska ku jira! ✨`
+          `🎙️ *Codka Broadcast List-ka:*\nGudaha Broadcast List-ka ku qor:\n\`!cod Salaan dhammaan asxaabta...\` *(ama \`!cod safa ...\` / \`!cod maxamed ...\`)*\n\nWaxaa codka *${bcSpeakerName}* toos loogu diri doonaa dhammaan dadka liiska ku jira! ✨`
         );
         return { handled: true, reason: 'Broadcast list voice help sent' };
       }
 
       try {
         const synthesized = await VoiceReplyService.synthesizeVoice(voiceText, 'so', {
-          speaker: 'mohamed',
+          speaker: bcSpeaker,
           humanMaster: true,
         });
         if (!synthesized || typeof transport.sendMedia !== 'function') {
-          await transport.sendMessage(feedbackChatId, '⚠️ Codka Mohamed hadda lama samayn karin — mar kale isku day.');
+          await transport.sendMessage(feedbackChatId, `⚠️ Codka ${bcSpeakerName} hadda lama samayn karin — mar kale isku day.`);
           return { handled: true, reason: 'Broadcast list voice synthesis failed' };
         }
 
@@ -3333,16 +3546,16 @@ SHURUUCDA DUGSIIYA:
           }
           await transport.sendMessage(
             feedbackChatId,
-            this.buildEmptyBroadcastListNotice(message.chatId, 'Codka Mohamed')
+            this.buildEmptyBroadcastListNotice(message.chatId, `Codka ${bcSpeakerName}`)
           );
         } else {
           await transport.sendMessage(
             feedbackChatId,
             `📢 *CARDOSO AI — CODKA BROADCAST LIST* ✅\n` +
-              `📋 *Liiska:* ${dispatch.listName}\n` +
-              `🎙️ *Codka:* Mohamed (Human Voice Note)\n` +
-              `📨 *Loo diray:* ${dispatch.delivered}/${dispatch.total} qof${dispatch.failed > 0 ? ` (${dispatch.failed} fashilmay)` : ''}\n` +
-              `⏱️ *Dhererka:* ${synthesized.seconds}s`
+            `📋 *Liiska:* ${dispatch.listName}\n` +
+            `🎙️ *Codka:* ${bcSpeakerName} (Human Voice Note)\n` +
+            `📨 *Loo diray:* ${dispatch.delivered}/${dispatch.total} qof${dispatch.failed > 0 ? ` (${dispatch.failed} fashilmay)` : ''}\n` +
+            `⏱️ *Dhererka:* ${synthesized.seconds}s`
           );
         }
         return {
@@ -3355,16 +3568,22 @@ SHURUUCDA DUGSIIYA:
       }
     }
 
-    // Send Somali voice note directly to a number: !cod <number> <fariin>
-    if (/^[!./#]?cod\s+([0-9+]+)\s+([\s\S]+)$/i.test(text) && isAdminUser) {
-      const match = text.match(/^[!./#]?cod\s+([0-9+]+)\s+([\s\S]+)$/i);
-      const targetNumber = match![1].trim();
-      const voiceText = match![2].trim();
+    // Send Somali voice note directly to a number: !cod [safa|maxamed] <number> <fariin>
+    if (/^[!./#]?cod\s+(?:(safa|ubax|maxamed|mohamed|muuse)\s+)?([0-9+]+)\s+([\s\S]+)$/i.test(text) && isAdminUser) {
+      const match = text.match(/^[!./#]?cod\s+(?:(safa|ubax|maxamed|mohamed|muuse)\s+)?([0-9+]+)\s+([\s\S]+)$/i);
+      const explicitSpk = match?.[1];
+      const targetNumber = match![2].trim();
+      const voiceText = match![3].trim();
       const targetJid = this.whatsappManager.normalizeToJid(targetNumber);
+      const botCfg = this.memory?.getBotConfig ? await this.memory.getBotConfig().catch(() => undefined) : undefined;
+      const numSpeaker: 'mohamed' | 'safa' = explicitSpk
+        ? (/^(?:safa|ubax)$/i.test(explicitSpk) ? 'safa' : 'mohamed')
+        : (botCfg?.voiceSpeaker || 'mohamed');
+      const numSpeakerName = numSpeaker === 'safa' ? 'Safa' : 'Mohamed';
 
       try {
         const synthesized = await VoiceReplyService.synthesizeVoice(voiceText, 'so', {
-          speaker: 'mohamed',
+          speaker: numSpeaker,
           humanMaster: true,
         });
         if (synthesized && transport.sendMedia) {
@@ -3376,7 +3595,7 @@ SHURUUCDA DUGSIIYA:
             seconds: synthesized.seconds,
             waveform: synthesized.waveform,
           });
-          await transport.sendMessage(message.chatId, `🎙️ Cod Soomaali ah (Mohamed) si guul leh ayaa loogu diray: *${targetJid}* (${synthesized.seconds}s)`);
+          await transport.sendMessage(message.chatId, `🎙️ Cod Soomaali ah (${numSpeakerName}) si guul leh ayaa loogu diray: *${targetJid}* (${synthesized.seconds}s)`);
         } else {
           await transport.sendMessage(targetJid, voiceText);
           await transport.sendMessage(message.chatId, `⚠️ Codka lama samayn karin, qoraal ahaan ayaa loogu diray ${targetJid}`);
@@ -4140,9 +4359,9 @@ SHURUUCDA DUGSIIYA:
           await transport.sendMessage(
             replyChat,
             `ℹ️ Fadlan kala saar *Magaca Group-ka* iyo *Fariinta* adigoo adeegsanaya \`|\` ama \`+\`:\n\n` +
-              `Tusaale:\n\`!dir-group Magaca Group-ka | Fariintaada halkan ku qor\`\n` +
-              `Ama:\n\`!dir-group Magaca Group-ka + Fariintaada halkan ku qor\`\n\n` +
-              `💡 Qor \`!dir-group list\` si aad u aragto magacyada & lambarrada group-yadaada.`
+            `Tusaale:\n\`!dir-group Magaca Group-ka | Fariintaada halkan ku qor\`\n` +
+            `Ama:\n\`!dir-group Magaca Group-ka + Fariintaada halkan ku qor\`\n\n` +
+            `💡 Qor \`!dir-group list\` si aad u aragto magacyada & lambarrada group-yadaada.`
           );
         }
         return { handled: true, reason: 'Group DM broadcast missing group separator' };
@@ -4423,13 +4642,13 @@ SHURUUCDA DUGSIIYA:
     const { botPhones, botLids } = this.resolveBotIdentity(transport);
     const routerDirectTag = message.isGroup
       ? detectDirectGroupMention({
-          text,
-          mentionedJids: message.mentionedJids,
-          groupMentions: message.groupMentions,
-          isReplyingToBot: false,
-          botPhones,
-          botLids,
-        })
+        text,
+        mentionedJids: message.mentionedJids,
+        groupMentions: message.groupMentions,
+        isReplyingToBot: false,
+        botPhones,
+        botLids,
+      })
       : { isMentioned: false, isMassMention: false, matchType: 'none' as const };
 
     const hasCardosoText = lowerText.includes('@cardoso');
@@ -4501,6 +4720,16 @@ SHURUUCDA DUGSIIYA:
       .replace(/@passport\b/gi, '')
       .replace(/@blur\b/gi, '')
       .trim();
+
+    // Detect optional per-turn speaker override in `@cod safa <su'aal>` or `!cod maxamed <su'aal>`
+    let explicitVoiceSpeakerOverride: 'mohamed' | 'safa' | undefined;
+    if (hasVoiceCommand) {
+      const ovMatch = queryText.match(/^(safa|ubax|maxamed|mohamed|muuse)\s+([\s\S]+)$/i);
+      if (ovMatch) {
+        explicitVoiceSpeakerOverride = /^(?:safa|ubax)$/i.test(ovMatch[1]) ? 'safa' : 'mohamed';
+        queryText = ovMatch[2].trim();
+      }
+    }
 
     // Strip raw self-tag tokens (@25263..., @063..., @<botLid>) in group chats so AI sees clean human text
     if (message.isGroup) {
@@ -4576,7 +4805,11 @@ SHURUUCDA DUGSIIYA:
         const bareGender = UserProfiler.detectGender(message.senderName);
         const humanPingReply = pickBareGroupTagReply(bareGender);
         await transport.sendMessage(message.chatId, humanPingReply, { replyToMessageId: message.id });
-        this.pingPongGuard.recordBotReply(message.chatId, Date.now());
+        this.pingPongGuard.recordBotReply(message.chatId, Date.now(), {
+          text: humanPingReply,
+          senderId: message.senderId,
+          isVoice: false,
+        });
         return { handled: true, reason: 'Bare group tag natural human reply' };
       } else {
         queryText = '!help';
@@ -4608,7 +4841,7 @@ SHURUUCDA DUGSIIYA:
     if (
       !isAdminUser &&
       /^[!./#][a-zA-Z0-9_-]+/i.test(text) &&
-      !/^[!./#](?:cardoso|views|vcf|tirtir|clear|join|salaad|eedan|athan|help|code|run|koodh|leaderboard|xididka|guulaha|transcribe|rogcodka|podcast|pdf|buug|guide|edit|quruxi|qurux|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur|sawir|image)\b/i.test(text)
+      !/^[!./#](?:cardoso|views|vcf|tirtir|clear|join|salaad|eedan|athan|help|code|run|koodh|leaderboard|xididka|guulaha|transcribe|rogcodka|podcast|pdf|buug|guide|edit|quruxi|qurux|hagaaji|4k|photoshop|ps|hd|upscale|restore|passport|blur|sawir|image|safa|maxamed|mohamed|cod|voice|cod-xulo|codxulo)\b/i.test(text)
     ) {
       console.log(`⛔ [Security Block] Unauthorized non-admin prefix command "${text}" from ${message.senderId} — staying 100% silent.`);
       return { handled: true, reason: 'Unauthorized admin command blocked' };
@@ -4642,8 +4875,25 @@ SHURUUCDA DUGSIIYA:
     if (this.memory?.findMatchingAutoReply) {
       const autoReply = await this.memory.findMatchingAutoReply(queryText || text);
       if (autoReply) {
+        if (this.shouldUsePingPongGuard(transport) && !message.isFromMe) {
+          const autoLoopCheck = this.pingPongGuard.checkOutgoingReplyRepetition(
+            message.chatId,
+            autoReply,
+            Date.now(),
+            message.senderId
+          );
+          if (autoLoopCheck.blocked) {
+            console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${autoLoopCheck.reason} (${message.chatId})`);
+            return { handled: true, reason: autoLoopCheck.reason || 'Auto-reply loop prevented' };
+          }
+        }
         console.log(`⚡ [Router Auto-Reply] Jawaab toos ah oo kaydsan ayaa loo helay "${text}": "${autoReply.substring(0, 45)}..."`);
         await transport.sendMessage(message.chatId, autoReply, { replyToMessageId: message.id });
+        this.pingPongGuard.recordBotReply(message.chatId, Date.now(), {
+          text: autoReply,
+          senderId: message.senderId,
+          isVoice: false,
+        });
         return { handled: true, reason: 'Matched custom auto-reply' };
       }
     }
@@ -4670,12 +4920,36 @@ SHURUUCDA DUGSIIYA:
       rawContent: text,
       senderName: message.senderName,
       whatsappContext,
+      preferredVoiceSpeaker: explicitVoiceSpeakerOverride,
+      botPeerGuidance,
     });
 
     // Respect optional [SILENCE] token from AI output
     const trimmedReply = (advisorResult.replyText || '').trim();
     if (!trimmedReply || trimmedReply === '[SILENCE]' || trimmedReply.includes('[SILENCE]')) {
       return { handled: true, reason: 'Silent on empty/silenced reply' };
+    }
+
+    // Anti-Loop Outgoing Repetition Shield: if two bots are bouncing the same phrases back & forth, stay silent!
+    if ((this.shouldUsePingPongGuard(transport) || isPeerBotConversation) && !message.isFromMe && !/^[!./#]/.test(text)) {
+      const outNow = this.resolveBurstWindowMs(transport) > 0 ? Date.now() : (message.rawTimestamp || Date.now());
+      const outRepCheck = this.pingPongGuard.checkOutgoingReplyRepetition(
+        message.chatId,
+        trimmedReply,
+        outNow,
+        message.senderId,
+        isPeerBotConversation
+      );
+      if (outRepCheck.blocked) {
+        console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${outRepCheck.reason} (${message.chatId})`);
+        return { handled: true, reason: outRepCheck.reason || 'Outgoing repetition loop prevented' };
+      }
+    }
+
+    // Human-like reading & typing pacing when chatting with another bot on live WhatsApp (4–7s, never instant robotic spam!)
+    if (isPeerBotConversation && this.resolveBurstWindowMs(transport) > 0) {
+      const humanDelayMs = 4000 + Math.floor(Math.random() * 3000);
+      await new Promise((resolve) => setTimeout(resolve, humanDelayMs));
     }
 
     // In stealth human group tag mode, NEVER leak technical AI error/quota banners into a group!
@@ -4755,7 +5029,11 @@ SHURUUCDA DUGSIIYA:
     const replyTs = this.resolveBurstWindowMs(transport) > 0
       ? Date.now()
       : Math.max(Date.now(), message.rawTimestamp || Date.now());
-    this.pingPongGuard.recordBotReply(message.chatId, replyTs);
+    this.pingPongGuard.recordBotReply(message.chatId, replyTs, {
+      text: advisorResult.replyText,
+      senderId: message.senderId,
+      isVoice: advisorResult.replyMedia?.type === 'audio',
+    });
     console.log(`✅ [Router:${this.tenantId}] Jawaabtii si guul leh ayaa loogu diray WhatsApp!`);
 
     return { handled: true };
@@ -4814,8 +5092,8 @@ SHURUUCDA DUGSIIYA:
     const defaultCity = phone.startsWith('251')
       ? 'Jigjiga'
       : phone.startsWith('254')
-      ? 'Nairobi'
-      : 'Hargeysa';
+        ? 'Nairobi'
+        : 'Hargeysa';
     const displayName =
       (extraArg && extraArg.length >= 2 && extraArg.length <= 45 ? extraArg : '') ||
       (message.senderName && message.senderName.trim().length >= 2 ? message.senderName.trim() : '') ||
@@ -4897,13 +5175,13 @@ SHURUUCDA DUGSIIYA:
 
         const vcfCaption = batchCompleted
           ? `🔥 *HAMBALYO! Batch #${targetBatch} (${cfg.batchTarget}/${cfg.batchTarget}) WUU BUUXSAMAY!*\n` +
-            `📥 Waa kan faylka *.vcf* (${generated.count} Contacts + VIP) — *Guji ➔ Import All Contacts!*\n` +
-            `📦 *Batch #${nextBatchOpened}* hadda ayuu si toos ah u furmay — qor \`!views\` si aad ugu biirto!`
+          `📥 Waa kan faylka *.vcf* (${generated.count} Contacts + VIP) — *Guji ➔ Import All Contacts!*\n` +
+          `📦 *Batch #${nextBatchOpened}* hadda ayuu si toos ah u furmay — qor \`!views\` si aad ugu biirto!`
           : `${mentionTag}✅ *${alreadyJoined ? 'Waa kan faylkaagii' : 'Waad ku biirtay'} Batch #${targetBatch} (${batchCount}/${cfg.batchTarget} Qof)!*\n` +
-            `📥 *${generated.count} Contacts (+VIP)* — Guji faylkan *.vcf* ➔ *Import All Contacts* (2 ilbiriqsi!)\n` +
-            (message.isGroup
-              ? `🔥 Qof kasta oo kooxda jooga oo raba 200+ Status Views bilaash ah ha qoro \`!views\`!`
-              : `✅ Markaad save gareyso, Status Views-kaagu toos ayay u kacayaan!` + (viewsUrl ? `\n🔗 ${viewsUrl}` : ''));
+          `📥 *${generated.count} Contacts (+VIP)* — Guji faylkan *.vcf* ➔ *Import All Contacts* (2 ilbiriqsi!)\n` +
+          (message.isGroup
+            ? `🔥 Qof kasta oo kooxda jooga oo raba 200+ Status Views bilaash ah ha qoro \`!views\`!`
+            : `✅ Markaad save gareyso, Status Views-kaagu toos ayay u kacayaan!` + (viewsUrl ? `\n🔗 ${viewsUrl}` : ''));
 
         await transport.sendMedia(
           message.chatId,
@@ -4997,14 +5275,14 @@ SHURUUCDA DUGSIIYA:
 
       const caption = options?.completed
         ? `🔥 *HAMBALYO! Batch #${batchNumber} (${cfg.batchTarget}/${cfg.batchTarget}) WUU BUUXSAMAY!* 🔥\n\n` +
-          `📥 Waa kan faylka *.vcf* oo dhammaystiran (*${generated.count} Contacts + ${generated.vipCount} VIP*).\n` +
-          `👆 *Guji faylkan ➔ Import All Contacts* (2 ilbiriqsi gudahood dhammaan dadka kooxda ayaa kuu save garoobaya!)\n\n` +
-          (options.nextBatch ? `📦 *Batch #${options.nextBatch}* hadda ayuu si toos ah u furmay!` : '') +
-          (viewsUrl ? `\n🔗 ${viewsUrl}` : '')
+        `📥 Waa kan faylka *.vcf* oo dhammaystiran (*${generated.count} Contacts + ${generated.vipCount} VIP*).\n` +
+        `👆 *Guji faylkan ➔ Import All Contacts* (2 ilbiriqsi gudahood dhammaan dadka kooxda ayaa kuu save garoobaya!)\n\n` +
+        (options.nextBatch ? `📦 *Batch #${options.nextBatch}* hadda ayuu si toos ah u furmay!` : '') +
+        (viewsUrl ? `\n🔗 ${viewsUrl}` : '')
         : `📥 *CARDOSO Views Hub — Batch #${batchNumber} (.vcf)*\n` +
-          `👥 *${generated.count} Contacts* (${generated.vipCount} VIP Pinned)\n` +
-          `👆 *Guji faylkan ➔ Import All Contacts* si dhammaan Contacts-ku 2 ilbiriqsi kuugu save garoobaan!` +
-          (viewsUrl ? `\n🔗 ${viewsUrl}` : '');
+        `👥 *${generated.count} Contacts* (${generated.vipCount} VIP Pinned)\n` +
+        `👆 *Guji faylkan ➔ Import All Contacts* si dhammaan Contacts-ku 2 ilbiriqsi kuugu save garoobaan!` +
+        (viewsUrl ? `\n🔗 ${viewsUrl}` : '');
 
       await transport.sendMedia(
         groupJid,
@@ -5194,7 +5472,7 @@ SHURUUCDA DUGSIIYA:
             }
           }
         }
-      } catch {}
+      } catch { }
     }
 
     if (resolved.length === 0) {
@@ -5337,7 +5615,7 @@ SHURUUCDA DUGSIIYA:
           createdAtDate,
         };
       }
-    } catch {}
+    } catch { }
 
     return ctx;
   }

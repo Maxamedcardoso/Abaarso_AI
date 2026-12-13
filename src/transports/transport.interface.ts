@@ -31,6 +31,7 @@ export interface IncomingMessage {
   isMassMention?: boolean;       // True if message used @all / @everyone / @dhammaan / mass-tag (stay silent)
   isDirectPersonalTag?: boolean; // True if bot's own number/LID was directly tagged/mentioned in a group (stealth human mode)
   isReplyingToEditedPhoto?: boolean; // True if message directly quotes/replies to a photo edited by this bot
+  isBotPeer?: boolean;           // True if message originated from another CARDOSO/AI bot peer in natural bot-chat mode
   media?: MessageMedia;          // Attached image, audio voice note, or PDF document
 }
 

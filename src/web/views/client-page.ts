@@ -178,9 +178,26 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
               </div>
             </div>
 
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="field-label">Magaca Meheradda / Mulkiilaha</label>
+                <input class="field" id="cfgBusinessName" placeholder="Tusaale: Hargeysa Electronics / Cabdi Maxamed" />
+              </div>
+              <div class="form-group">
+                <label class="field-label">🎙️ Codka Bot-ka (Safa / Maxamed)</label>
+                <select class="field" id="cfgVoiceSpeaker">
+                  <option value="mohamed">👨 Maxamed (Wiil — so-SO-MuuseNeural)</option>
+                  <option value="safa">👩 Safa (Gabadh — so-SO-UbaxNeural)</option>
+                </select>
+              </div>
+            </div>
+
             <div class="form-group">
-              <label class="field-label">Magaca Meheradda / Mulkiilaha</label>
-              <input class="field" id="cfgBusinessName" placeholder="Tusaale: Hargeysa Electronics / Cabdi Maxamed" />
+              <label class="field-label">🤖 Sheekada Laba Bot (Human-Like)</label>
+              <select class="field" id="cfgBotToBotChat">
+                <option value="on">✅ Shidan (Sidii Dadka · 0% Celcelin)</option>
+                <option value="off">🚫 Xidhan (Laba Bot Isuma Jawaabaan)</option>
+              </select>
             </div>
 
             <div class="form-group">
@@ -533,6 +550,10 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
         document.getElementById('cfgBusinessName').value = data.config.businessName || '';
         document.getElementById('cfgSystemRole').value = data.config.systemRole || '';
         document.getElementById('cfgKnowledgeBase').value = data.config.knowledgeBase || '';
+        const cfgVoiceEl = document.getElementById('cfgVoiceSpeaker');
+        if (cfgVoiceEl) cfgVoiceEl.value = data.config.voiceSpeaker === 'safa' ? 'safa' : 'mohamed';
+        const cfgBotChatEl = document.getElementById('cfgBotToBotChat');
+        if (cfgBotChatEl) cfgBotChatEl.value = data.config.botToBotChat === false ? 'off' : 'on';
         if (data.tenant) {
           document.getElementById('cfgCategory').value = data.tenant.category || 'personal';
           const keyEl = document.getElementById('customGeminiKey');
@@ -674,6 +695,8 @@ export function renderClientPortalHTML(tenantId: string, token: string, category
           businessName: document.getElementById('cfgBusinessName').value,
           systemRole: document.getElementById('cfgSystemRole').value,
           knowledgeBase: document.getElementById('cfgKnowledgeBase').value,
+          voiceSpeaker: (document.getElementById('cfgVoiceSpeaker') || {}).value || 'mohamed',
+          botToBotChat: ((document.getElementById('cfgBotToBotChat') || {}).value || 'on') === 'on',
         }),
       });
       const data = await res.json();

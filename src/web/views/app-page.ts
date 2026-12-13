@@ -1327,6 +1327,10 @@ export function renderPwaAppHTML(options?: RenderAppPageOptions): string {
             <span class="voice-label-text" id="prayerAlertTopLabel">Eedan: Off</span>
           </button>
 
+          <button class="icon-btn" type="button" id="voiceSpeakerToggleBtn" onclick="toggleVoiceSpeaker()" title="Beddel codka: Maxamed ama Safa">
+            <span class="voice-label-text" id="voiceSpeakerLabel">👨 Maxamed</span>
+          </button>
+
           <button class="icon-btn" type="button" id="autoVoiceToggleBtn" onclick="toggleAutoVoice()" title="Jawaab kasta cod ha la socdo">
             <svg class="ico-svg ico-sm" id="autoVoiceIcon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
             <span class="voice-label-text" id="autoVoiceLabel">Cod: Off</span>
@@ -2056,6 +2060,7 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
       tenantToken: INITIAL_TENANT_TOKEN,
       userName: '',
       autoVoice: false,
+      voiceSpeaker: 'mohamed',
       theme: 'dark',
       busy: false,
       messages: [],
@@ -2070,6 +2075,8 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
     try {
       state.userName = localStorage.getItem('cardoso_app_user_name') || '';
       state.autoVoice = localStorage.getItem('cardoso_app_auto_voice') === '1';
+      const savedSpk = localStorage.getItem('cardoso_app_voice_speaker');
+      if (savedSpk === 'safa' || savedSpk === 'mohamed') state.voiceSpeaker = savedSpk;
       const savedTheme = localStorage.getItem('cardoso_app_theme');
       if (savedTheme === 'light' || savedTheme === 'dark') state.theme = savedTheme;
     } catch {}
@@ -2099,7 +2106,23 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
       if (sb) sb.classList.toggle('collapsed');
     }
 
+    function updateVoiceSpeakerUI() {
+      const btn = document.getElementById('voiceSpeakerToggleBtn');
+      const lbl = document.getElementById('voiceSpeakerLabel');
+      if (lbl) lbl.textContent = state.voiceSpeaker === 'safa' ? '👩 Safa' : '👨 Maxamed';
+      if (btn) btn.classList.toggle('active', state.voiceSpeaker === 'safa');
+    }
+
+    function toggleVoiceSpeaker() {
+      state.voiceSpeaker = state.voiceSpeaker === 'safa' ? 'mohamed' : 'safa';
+      state.ttsCache = {};
+      try { localStorage.setItem('cardoso_app_voice_speaker', state.voiceSpeaker); } catch {}
+      updateVoiceSpeakerUI();
+      showToast(state.voiceSpeaker === 'safa' ? '👩 Codka: Safa' : '👨 Codka: Maxamed');
+    }
+
     function updateAutoVoiceUI() {
+      updateVoiceSpeakerUI();
       const btn = document.getElementById('autoVoiceToggleBtn');
       const label = document.getElementById('autoVoiceLabel');
       const icon = document.getElementById('autoVoiceIcon');
@@ -2516,10 +2539,11 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
       btnEl.disabled = true;
       btnEl.textContent = 'Cod...';
       try {
+        const ttsLang = state.voiceSpeaker === 'safa' ? (language === 'en' ? 'en_female' : 'so_female') : (language || 'so');
         const res = await fetch('/api/app/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text, language: language || 'so' })
+          body: JSON.stringify({ text: text, language: ttsLang })
         });
         if (!res.ok) {
           const err = await res.json().catch(function() { return {}; });
@@ -2712,6 +2736,7 @@ Mohamed: [calm] Ku soo dhawaada CARDOSO AI Studio — nabad gelyo iyo horumar wa
             message: displayText,
             senderName: state.userName || undefined,
             wantVoice: Boolean(forceVoiceOnce || state.autoVoice),
+            voiceSpeaker: state.voiceSpeaker,
             media: mediaPayload,
             tenantId: state.tenantId || undefined,
             token: state.tenantToken || undefined

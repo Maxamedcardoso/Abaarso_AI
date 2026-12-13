@@ -159,7 +159,7 @@ export class SQLiteStudentMemory implements IStudentMemory {
     `);
 
     // Safe schema migrations — add profile columns if they don't exist yet
-    const profileColumns = ['first_name TEXT', 'interests TEXT', 'occupation TEXT'];
+    const profileColumns = ['first_name TEXT', 'interests TEXT', 'occupation TEXT', 'preferred_voice TEXT'];
     for (const colDef of profileColumns) {
       const colName = colDef.split(' ')[0];
       try {
@@ -167,6 +167,16 @@ export class SQLiteStudentMemory implements IStudentMemory {
       } catch {
         // Column already exists — safe to ignore
       }
+    }
+    try {
+      this.db.exec(`ALTER TABLE bot_custom_config ADD COLUMN voice_speaker TEXT DEFAULT 'mohamed';`);
+    } catch {
+      // Column already exists — safe to ignore
+    }
+    try {
+      this.db.exec(`ALTER TABLE bot_custom_config ADD COLUMN bot_to_bot_chat INTEGER DEFAULT 1;`);
+    } catch {
+      // Column already exists — safe to ignore
     }
   }
 
@@ -185,10 +195,12 @@ export class SQLiteStudentMemory implements IStudentMemory {
       this.db.prepare('UPDATE students SET last_active_at = ?, total_messages = total_messages + 1 WHERE student_id = ?')
         .run(now, existing.student_id);
 
+      const pv = String(existing.preferred_voice || '').toLowerCase();
       return {
         studentId: existing.student_id,
         rawIdentifier: idHash,
         preferredLanguage: existing.preferred_language || 'so',
+        preferredVoice: pv === 'safa' ? 'safa' : pv === 'mohamed' ? 'mohamed' : undefined,
         firstName: existing.first_name || undefined,
         interests: existing.interests || undefined,
         occupation: existing.occupation || undefined,
@@ -315,7 +327,7 @@ export class SQLiteStudentMemory implements IStudentMemory {
     };
   }
 
-  public async updateUserProfile(studentId: string, updates: { firstName?: string; interests?: string; occupation?: string; preferredLanguage?: string }): Promise<void> {
+  public async updateUserProfile(studentId: string, updates: { firstName?: string; interests?: string; occupation?: string; preferredLanguage?: string; preferredVoice?: 'mohamed' | 'safa' }): Promise<void> {
     if (!this.db) throw new Error('Database not initialized');
 
     const setClauses: string[] = [];
@@ -325,11 +337,23 @@ export class SQLiteStudentMemory implements IStudentMemory {
     if (updates.interests !== undefined) { setClauses.push('interests = ?'); values.push(updates.interests); }
     if (updates.occupation !== undefined) { setClauses.push('occupation = ?'); values.push(updates.occupation); }
     if (updates.preferredLanguage !== undefined) { setClauses.push('preferred_language = ?'); values.push(updates.preferredLanguage); }
+    if (updates.preferredVoice !== undefined) {
+      const normalized = updates.preferredVoice === 'safa' ? 'safa' : 'mohamed';
+      setClauses.push('preferred_voice = ?');
+      values.push(normalized);
+    }
 
     if (setClauses.length === 0) return;
 
     values.push(studentId);
     this.db.prepare(`UPDATE students SET ${setClauses.join(', ')} WHERE student_id = ?`).run(...values);
+  }
+
+  public async clearAllUserVoiceOverrides(): Promise<void> {
+    if (!this.db) return;
+    try {
+      this.db.prepare('UPDATE students SET preferred_voice = NULL').run();
+    } catch {}
   }
 
   public async saveBroadcastContact(contact: { jid: string; name?: string; firstName?: string; phone?: string }): Promise<void> {
@@ -551,25 +575,42 @@ export class SQLiteStudentMemory implements IStudentMemory {
   }
 
   /**
-   * Saves custom bot persona & business knowledge base
+   * Saves custom bot persona, voice speaker (Safa/Mohamed), bot-to-bot chat mode, & business knowledge base
    */
-  public async saveBotConfig(config: { botName?: string; businessName?: string; systemRole?: string; knowledgeBase?: string }): Promise<void> {
+  public async saveBotConfig(config: { botName?: string; businessName?: string; systemRole?: string; knowledgeBase?: string; voiceSpeaker?: 'mohamed' | 'safa'; botToBotChat?: boolean }): Promise<void> {
     if (!this.db) return;
     try {
+      const existing = await this.getBotConfig();
+      const nextBotName = config.botName !== undefined ? (config.botName || 'CARDOSO AI') : existing.botName;
+      const nextBizName = config.businessName !== undefined ? config.businessName : existing.businessName;
+      const nextRole = config.systemRole !== undefined ? config.systemRole : existing.systemRole;
+      const nextKB = config.knowledgeBase !== undefined ? config.knowledgeBase : existing.knowledgeBase;
+      const nextVoice: 'mohamed' | 'safa' =
+        config.voiceSpeaker === 'safa'
+          ? 'safa'
+          : config.voiceSpeaker === 'mohamed'
+            ? 'mohamed'
+            : (existing.voiceSpeaker || 'mohamed');
+      const nextBotChat = config.botToBotChat !== undefined ? Boolean(config.botToBotChat) : existing.botToBotChat;
+
       this.db.prepare(`
-        INSERT INTO bot_custom_config (id, bot_name, business_name, system_role, knowledge_base, updated_at)
-        VALUES ('default', ?, ?, ?, ?, ?)
+        INSERT INTO bot_custom_config (id, bot_name, business_name, system_role, knowledge_base, voice_speaker, bot_to_bot_chat, updated_at)
+        VALUES ('default', ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
-          bot_name = COALESCE(excluded.bot_name, bot_custom_config.bot_name),
-          business_name = COALESCE(excluded.business_name, bot_custom_config.business_name),
-          system_role = COALESCE(excluded.system_role, bot_custom_config.system_role),
-          knowledge_base = COALESCE(excluded.knowledge_base, bot_custom_config.knowledge_base),
+          bot_name = excluded.bot_name,
+          business_name = excluded.business_name,
+          system_role = excluded.system_role,
+          knowledge_base = excluded.knowledge_base,
+          voice_speaker = excluded.voice_speaker,
+          bot_to_bot_chat = excluded.bot_to_bot_chat,
           updated_at = excluded.updated_at;
       `).run(
-        config.botName || 'CARDOSO AI',
-        config.businessName || '',
-        config.systemRole || '',
-        config.knowledgeBase || '',
+        nextBotName,
+        nextBizName,
+        nextRole,
+        nextKB,
+        nextVoice,
+        nextBotChat ? 1 : 0,
         Date.now()
       );
     } catch (err: any) {
@@ -578,22 +619,26 @@ export class SQLiteStudentMemory implements IStudentMemory {
   }
 
   /**
-   * Retrieves custom bot persona & business knowledge base
+   * Retrieves custom bot persona, voice speaker (Safa/Mohamed), bot-to-bot chat mode, & business knowledge base
    */
-  public async getBotConfig(): Promise<{ botName: string; businessName: string; systemRole: string; knowledgeBase: string }> {
-    if (!this.db) return { botName: 'CARDOSO AI', businessName: '', systemRole: '', knowledgeBase: '' };
+  public async getBotConfig(): Promise<{ botName: string; businessName: string; systemRole: string; knowledgeBase: string; voiceSpeaker: 'mohamed' | 'safa'; botToBotChat: boolean }> {
+    if (!this.db) return { botName: 'CARDOSO AI', businessName: '', systemRole: '', knowledgeBase: '', voiceSpeaker: 'mohamed', botToBotChat: true };
     try {
       const row: any = this.db.prepare(
-        'SELECT bot_name as botName, business_name as businessName, system_role as systemRole, knowledge_base as knowledgeBase FROM bot_custom_config WHERE id = ?'
+        'SELECT bot_name as botName, business_name as businessName, system_role as systemRole, knowledge_base as knowledgeBase, voice_speaker as voiceSpeaker, bot_to_bot_chat as botToBotChat FROM bot_custom_config WHERE id = ?'
       ).get('default');
+      const vs = String(row?.voiceSpeaker || 'mohamed').toLowerCase() === 'safa' ? 'safa' : 'mohamed';
+      const botChat = row?.botToBotChat === undefined || row?.botToBotChat === null ? true : Number(row.botToBotChat) !== 0;
       return {
         botName: row?.botName || 'CARDOSO AI',
         businessName: row?.businessName || '',
         systemRole: row?.systemRole || '',
         knowledgeBase: row?.knowledgeBase || '',
+        voiceSpeaker: vs,
+        botToBotChat: botChat,
       };
     } catch {
-      return { botName: 'CARDOSO AI', businessName: '', systemRole: '', knowledgeBase: '' };
+      return { botName: 'CARDOSO AI', businessName: '', systemRole: '', knowledgeBase: '', voiceSpeaker: 'mohamed', botToBotChat: true };
     }
   }
 

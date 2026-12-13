@@ -196,6 +196,14 @@ export const COMMAND_CATEGORIES: CommandCategory[] = [
         example: '!maamul',
       },
       {
+        cmd: '!botchat on / off / <lambar> <fariin>',
+        role: 'admin',
+        roleLabel: 'ADMIN ONLY',
+        desc: 'Shid ama xidh sheekada dabiiciga ah ee laba bot (sidii dadka — 0% hadal celcelin, ilaa 8 wareeg oo macasalaamo dabiici ah ku xidhma), ama toos u bilow sheeko.',
+        example: '!botchat on   /   !botchat off   /   !botchat 25263xxxxxxx Asc waran?',
+        isNew: true,
+      },
+      {
         cmd: '!cardoso on / off / stats',
         role: 'admin',
         roleLabel: 'ADMIN ONLY',
@@ -497,6 +505,14 @@ export const COMMAND_CATEGORIES: CommandCategory[] = [
         roleLabel: 'ADMIN ONLY',
         desc: 'Qoraalkaaga u rog Cod Soomaali dabiici ah (WhatsApp PTT Voice Note) oo toos ugu dir lambarkaas.',
         example: '!cod 252634xxxxxx Asc walaal, dalabkaagii waa diyaar!',
+      },
+      {
+        cmd: '!safa / !maxamed / !voice',
+        role: 'public',
+        roleLabel: 'QOF KASTA',
+        desc: 'Dooro ama beddel codka aad rabto inuu bot-ku kugula hadlo — Safa 👩 (Gabadh) ama Maxamed 👨 (Wiil). Admin-ku wuxuu default guud uga dhigi karaa !setvoice safa / !setvoice maxamed.',
+        example: '!safa   /   !maxamed   /   @cod safa ii sharax casharkan',
+        isNew: true,
       },
       {
         cmd: '@cod <su\'aal> / Soo Duub Cod',

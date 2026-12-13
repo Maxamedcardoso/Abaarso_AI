@@ -33,6 +33,7 @@ import { AppConfig } from '../config/env.js';
 import { BotCategory, PlanTier } from '../tenants/plan-catalog.js';
 import { TenantManager } from '../tenants/tenant-manager.js';
 import { normalizeSubscriptionPhone, TenantRecord } from '../tenants/tenant-registry.js';
+import { botPeerRegistry } from '../pipeline/bot-peer-guard.js';
 import { getCategoryStarterTemplate } from '../tenants/tenant-templates.js';
 import {
   buildWebManifest,
@@ -520,11 +521,11 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         .trim();
       return `<style>${compactCss}</style>`;
     });
-    // 2. Safely strip leading/trailing indentation per line (preserving newlines so JS // comments & ASI stay 100% intact)
+    // 2. Safely strip leading/trailing indentation, HTML comments, and standalone JS // comment lines
     out = out
       .split('\n')
       .map((line) => line.trim())
-      .filter((line) => line.length > 0 && !/^<!--[\s\S]*-->$/.test(line))
+      .filter((line) => line.length > 0 && !/^<!--[\s\S]*-->$/.test(line) && !/^\/\//.test(line))
       .join('\n');
     return out;
   };
@@ -566,7 +567,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
           ? zlib.brotliCompressSync(raw, {
             params: {
               [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
-              [zlib.constants.BROTLI_PARAM_QUALITY]: 10,
+              [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
             },
           })
           : gzip;
@@ -1002,6 +1003,13 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       }
 
       const target = await resolveAppTarget(req.body?.tenantId, req.body?.token);
+      const rawSpeaker = String(req.body?.voiceSpeaker || '').trim().toLowerCase();
+      const requestedSpeaker: 'mohamed' | 'safa' | undefined =
+        rawSpeaker === 'safa' || rawSpeaker === 'ubax'
+          ? 'safa'
+          : rawSpeaker === 'mohamed' || rawSpeaker === 'maxamed' || rawSpeaker === 'muuse'
+            ? 'mohamed'
+            : undefined;
       const output = await target.engine.processMessage({
         rawSenderId: `pwa_${sessionKey}`,
         chatId: `pwa_chat_${sessionKey}`,
@@ -1011,6 +1019,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         media: mediaPayload,
         forceVoiceReply: false,
         forbidVoiceReply: true,
+        preferredVoiceSpeaker: requestedSpeaker,
       });
 
       let replyMedia:
@@ -1025,7 +1034,13 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
           caption: output.replyMedia.caption,
         };
       } else if (wantVoice && output.replyText && output.replyText !== '[SILENCE]') {
-        const mp3 = await VoiceReplyService.synthesizeMp3ForWeb(output.replyText, output.language || 'so');
+        const effSpeaker = output.voiceSpeaker || requestedSpeaker || 'mohamed';
+        const baseLang = output.language || 'so';
+        const ttsLang =
+          effSpeaker === 'safa'
+            ? (baseLang === 'en' ? 'en_female' : 'so_female')
+            : baseLang;
+        const mp3 = await VoiceReplyService.synthesizeMp3ForWeb(output.replyText, ttsLang);
         if (mp3) {
           replyMedia = {
             type: 'audio',
@@ -1539,13 +1554,26 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     if (!pair || !tenantManager) return;
     const { tenant, ctx } = pair;
     try {
-      const { category, botName, businessName, systemRole, knowledgeBase } = req.body || {};
+      const { category, botName, businessName, systemRole, knowledgeBase, voiceSpeaker, botToBotChat } = req.body || {};
+      const cleanVoice: 'mohamed' | 'safa' | undefined =
+        voiceSpeaker === 'safa' ? 'safa' : voiceSpeaker === 'mohamed' ? 'mohamed' : undefined;
+      const cleanBotChat: boolean | undefined =
+        typeof botToBotChat === 'boolean' ? botToBotChat : undefined;
       await ctx.memory.saveBotConfig({
         botName: (botName || '').trim(),
         businessName: (businessName || '').trim(),
         systemRole: (systemRole || '').trim(),
         knowledgeBase: (knowledgeBase || '').trim(),
+        ...(cleanVoice ? { voiceSpeaker: cleanVoice } : {}),
+        ...(cleanBotChat !== undefined ? { botToBotChat: cleanBotChat } : {}),
       });
+      if (cleanVoice) {
+        VoiceReplyService.setDefaultSpeaker(tenant.id, cleanVoice);
+        await ctx.memory.clearAllUserVoiceOverrides?.();
+      }
+      if (cleanBotChat !== undefined) {
+        botPeerRegistry.setBotToBotChatEnabled(tenant.id, cleanBotChat);
+      }
       if (category) {
         tenantManager.updateTenantAndRefresh(tenant.id, { category: sanitizeCategory(category) });
       }
@@ -2449,7 +2477,17 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         const rawBuf = Buffer.from(String(audioBase64).replace(/^data:[^;]+;base64,/, ''), 'base64');
         opusBuffer = await VoiceReplyService.convertMediaToOggOpusStrict(rawBuf);
       } else if (text && String(text).trim()) {
-        const synth = await VoiceReplyService.synthesizeVoice(String(text).trim(), 'so');
+        const ownerCfg = await getOwnerRefs().memory.getBotConfig().catch(() => undefined);
+        const bcSpk: 'mohamed' | 'safa' =
+          req.body?.speaker === 'safa'
+            ? 'safa'
+            : req.body?.speaker === 'mohamed'
+              ? 'mohamed'
+              : (ownerCfg?.voiceSpeaker || 'mohamed');
+        const synth = await VoiceReplyService.synthesizeVoice(String(text).trim(), 'so', {
+          speaker: bcSpk,
+          humanMaster: true,
+        });
         if (synth) {
           opusBuffer = synth.buffer.slice(0, 4).toString('ascii') === 'OggS'
             ? synth.buffer
@@ -2547,13 +2585,26 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   app.post('/api/config', async (req: Request, res: Response) => {
     try {
       const { memory } = getOwnerRefs();
-      const { botName, businessName, systemRole, knowledgeBase } = req.body;
+      const { botName, businessName, systemRole, knowledgeBase, voiceSpeaker, botToBotChat } = req.body;
+      const cleanVoice: 'mohamed' | 'safa' | undefined =
+        voiceSpeaker === 'safa' ? 'safa' : voiceSpeaker === 'mohamed' ? 'mohamed' : undefined;
+      const cleanBotChat: boolean | undefined =
+        typeof botToBotChat === 'boolean' ? botToBotChat : undefined;
       await memory.saveBotConfig({
         botName: (botName || '').trim(),
         businessName: (businessName || '').trim(),
         systemRole: (systemRole || '').trim(),
         knowledgeBase: (knowledgeBase || '').trim(),
+        ...(cleanVoice ? { voiceSpeaker: cleanVoice } : {}),
+        ...(cleanBotChat !== undefined ? { botToBotChat: cleanBotChat } : {}),
       });
+      if (cleanVoice) {
+        VoiceReplyService.setDefaultSpeaker('owner', cleanVoice);
+        await memory.clearAllUserVoiceOverrides?.();
+      }
+      if (cleanBotChat !== undefined) {
+        botPeerRegistry.setBotToBotChatEnabled('owner', cleanBotChat);
+      }
       tenantManager?.markTenantDirty('owner', ['db'], true);
       res.json({
         status: 'ok',

@@ -48,6 +48,14 @@ export interface ProcessMessageInput {
   rawContent?: string;
   senderName?: string;
   whatsappContext?: WhatsAppLiveContext;
+  preferredVoiceSpeaker?: 'mohamed' | 'safa';
+  botPeerGuidance?: {
+    isBotPeer: boolean;
+    turnIndex: number;
+    maxTurns: number;
+    recentOwnTexts: string[];
+    recentPeerTexts: string[];
+  };
 }
 
 export interface ProcessMessageOutput {
@@ -56,6 +64,7 @@ export interface ProcessMessageOutput {
   intent: string;
   language: string;
   latencyMs: number;
+  voiceSpeaker?: 'mohamed' | 'safa';
   replyMedia?: OutgoingMedia;
   /** Optional secondary media replies (e.g. uncompressed 4K Master Document right after inline preview photo) */
   extraReplyMedia?: OutgoingMedia[];
@@ -179,12 +188,17 @@ export class StudentAdvisorEngine {
       knownGender = UserProfiler.detectGender(input.senderName);
     }
     const isReturning = student.totalMessagesCount > 2;
-    let cachedCustomConfig: { botName?: string; businessName?: string; systemRole?: string; knowledgeBase?: string } | undefined;
+    let cachedCustomConfig: { botName?: string; businessName?: string; systemRole?: string; knowledgeBase?: string; voiceSpeaker?: 'mohamed' | 'safa' } | undefined;
     if (this.memory instanceof SQLiteStudentMemory) {
       try {
         cachedCustomConfig = await this.memory.getBotConfig();
       } catch {}
     }
+    let activeVoiceSpeaker: 'mohamed' | 'safa' =
+      input.preferredVoiceSpeaker ||
+      student.preferredVoice ||
+      cachedCustomConfig?.voiceSpeaker ||
+      'mohamed';
 
     // 3c. Fetch recent isolated conversation history early so silence & greeting closure are context-aware
     const storedHistory = await this.memory.getConversationHistory(student.studentId, 14);
@@ -256,7 +270,7 @@ export class StudentAdvisorEngine {
       businessName: cachedCustomConfig?.businessName || this.ownerDisplayName,
       isReturning,
     });
-    if (instantReply && !media) {
+    if (instantReply && !media && !input.botPeerGuidance?.isBotPeer) {
       // Still learn vocab & save message for context
       if (this.memory instanceof SQLiteStudentMemory) {
         this.memory.learnVocabFromText(content);
@@ -363,6 +377,59 @@ export class StudentAdvisorEngine {
       }
     }
 
+    // 5.54. Natural Somali/English Voice Speaker Switcher (Safa 👩 <-> Maxamed 👨)
+    // Allows ANY user to switch between Safa (so-SO-UbaxNeural) and Maxamed (so-SO-MuuseNeural) naturally!
+    if (!media) {
+      const switchClean = content.trim();
+      const wantsSwitchToSafa =
+        /\b(?:(?:codka|cod|voice|botka|kaaliyaha)?\s*(?:safa|ubax|gabadh(?:a)?)\s+(?:ka\s+dhig|ku\s+badal|ku\s+beddel|dooro|iigu\s+hadal|ii\s+daar|iigu\s+jawaab)|(?:waxaan\s+rabaa|iigu\s+badal|iigu\s+beddel|ku\s+badal|ku\s+beddel|ka\s+dhig|dooro|switch\s+to|change\s+(?:voice\s+)?to|use)\s+(?:codka\s+)?(?:safa|ubax|gabadh(?:a)?|female\s+voice))\b/i.test(
+          switchClean
+        );
+      const wantsSwitchToMohamed =
+        !wantsSwitchToSafa &&
+        /\b(?:(?:codka|cod|voice|botka|kaaliyaha)?\s*(?:maxamed|mohamed|muuse|wiil(?:ka)?)\s+(?:ka\s+dhig|ku\s+badal|ku\s+beddel|dooro|iigu\s+hadal|ii\s+daar|iigu\s+jawaab)|(?:waxaan\s+rabaa|iigu\s+badal|iigu\s+beddel|ku\s+badal|ku\s+beddel|ka\s+dhig|dooro|switch\s+to|change\s+(?:voice\s+)?to|use)\s+(?:codka\s+)?(?:maxamed|mohamed|muuse|wiil(?:ka)?|male\s+voice))\b/i.test(
+          switchClean
+        );
+
+      if (wantsSwitchToSafa || wantsSwitchToMohamed) {
+        const chosenSpeaker: 'mohamed' | 'safa' = wantsSwitchToSafa ? 'safa' : 'mohamed';
+        activeVoiceSpeaker = chosenSpeaker;
+        await this.memory.updateUserProfile(student.studentId, { preferredVoice: chosenSpeaker });
+
+        const confirmText =
+          chosenSpeaker === 'safa'
+            ? (lang === 'en'
+                ? 'Done! I switched your voice to Safa. From now on, whenever I send you a voice note, you will hear Safa speaking. You can switch back to Maxamed anytime by typing !maxamed.'
+                : 'Haye walaal! Hadda waxaan kuu beddelay codka Safa. Wixii hadda ka dambeeya marka aad cod i waydiiso ama voice note ii soo dirto, codka Safa ayaad maqlaysaa! Haddii aad mar kale rabto Maxamed, qor !maxamed.')
+            : (lang === 'en'
+                ? 'Done! I switched your voice to Maxamed. From now on, whenever I send you a voice note, you will hear Maxamed speaking. You can switch to Safa anytime by typing !safa.'
+                : 'Haye walaal! Hadda waxaan kuu beddelay codka Maxamed. Wixii hadda ka dambeeya marka aad cod i waydiiso ama voice note ii soo dirto, codka Maxamed ayaad maqlaysaa! Haddii aad mar kale rabto Safa, qor !safa.');
+
+        const voiceConfirm = !input.forbidVoiceReply
+          ? await VoiceReplyService.synthesizeVoice(confirmText, lang, { speaker: chosenSpeaker, humanMaster: true })
+          : null;
+
+        return {
+          replyText: confirmText,
+          studentId: student.studentId,
+          intent: 'general',
+          language: lang,
+          voiceSpeaker: chosenSpeaker,
+          latencyMs: Date.now() - startTime,
+          replyMedia: voiceConfirm
+            ? {
+                type: 'audio',
+                dataBuffer: voiceConfirm.buffer,
+                mimeType: voiceConfirm.mimeType || 'audio/ogg; codecs=opus',
+                ptt: true,
+                seconds: voiceConfirm.seconds,
+                waveform: voiceConfirm.waveform,
+              }
+            : undefined,
+        };
+      }
+    }
+
     // 5.55. Handle pure Voice-Note request (e.g. "@cod", "!cod", "@cardoso cod isoo duub")
     // If user asked a specific question with @cod (e.g. "@cod sidee wax loo bartaa?"),
     // we want Gemini to answer the actual question, then synthesize voice at step 11.5!
@@ -373,25 +440,38 @@ export class StudentAdvisorEngine {
       (!cleanNoCod ||
        /^(?:@?cod|!cod|cod\s+i[si]oo?\s+duub|cod\s+ii?\s+duub|cod\s+ahaan\s*(?:ku\s+jawaab)?|cod\s+iigu\s+(?:soo\s+)?jawaab|codka?\s*(?:ah\s+ku\s+jawaab)?|voice\s+note|send\s+(?:a\s+)?voice(?:\s+note)?)[.!،\s]*$/i.test(content.trim()));
     if (isPureVoiceRequest) {
+      const speakerDisplay = activeVoiceSpeaker === 'safa' ? 'Safa' : 'Maxamed';
       const voicePrompt = lang === 'en'
-        ? 'You are recording a rich, warm, engaging spoken WhatsApp voice note welcoming the user (duration around 45 to 60 seconds). Greet them with great warmth and respect, introduce yourself as CARDOSO AI created by Mohamed Dahir, describe the wide range of questions and topics you can help with (learning, advice, science, general knowledge, web searches, languages, images), ask how their day is going, and invite them to speak or ask about anything on their mind. Speak naturally in 3 substantial conversational paragraphs.'
-        : 'Waxaad duubaysaa cod WhatsApp ah oo diirran, qoto dheer oo soconaya muddo fiican (qiyaastii 45 ilaa 60 ilbiriqsi). Qofka si heer sare ah oo saaxiibtinimo leh u soo dhawee, is-bar adigoo ah CARDOSO AI oo uu sameeyay Maxamed Daahir, u sharax waxyaabaha ballaadhan ee aad qaban karto (suaalo kasta, cilmiga, waxbarashada, talooyinka, baadhista tooska ah ee internet-ka, sawirrada), weydii sida uu maanta yahay, kuna dhiirrigeli inuu suxool kasta ama mawduuc kasta cod ama qoraal kuula wadaago. U hadal si dabiici ah oo cod maqal ah u macaan oo 3 cutub oo faahfaahsan ka kooban.';
+        ? `You are recording a rich, warm, engaging spoken WhatsApp voice note welcoming the user (duration around 45 to 60 seconds) as ${speakerDisplay} on CARDOSO AI. Greet them with great warmth and respect, describe the wide range of questions and topics you can help with, ask how their day is going, and invite them to speak or ask about anything on their mind.`
+        : `Waxaad duubaysaa cod WhatsApp ah oo diirran, qoto dheer oo soconaya muddo fiican adigoo ku hadlaya codka ${speakerDisplay} ee CARDOSO AI. Qofka si heer sare ah oo saaxiibtinimo leh u soo dhawee, u sharax waxyaabaha ballaadhan ee aad qaban karto (su'aalo kasta, cilmiga, waxbarashada, talooyinka, sawirrada), weydii sida uu maanta yahay, kuna dhiirrigeli inuu su'aal kasta cod ama qoraal kuula wadaago.`;
       const sysInstruction = PromptBuilder.buildSystemInstruction({
         detectedLanguage: lang,
         isGroupChat: isGroup,
         isVoiceReply: true,
+        voiceSpeaker: activeVoiceSpeaker,
         emotionResult,
       });
       const aiVoiceResult = await this.ai.generateResponse(voicePrompt, [], { systemInstruction: sysInstruction, studentId: student.studentId });
-      const voiceReply = await VoiceReplyService.synthesizeVoice(aiVoiceResult.text, lang);
+      const voiceReply = await VoiceReplyService.synthesizeVoice(aiVoiceResult.text, lang, {
+        speaker: activeVoiceSpeaker,
+        humanMaster: true,
+      });
       return {
         replyText: aiVoiceResult.text,
         studentId: student.studentId,
         intent: 'general',
         language: lang,
+        voiceSpeaker: activeVoiceSpeaker,
         latencyMs: Date.now() - startTime,
         replyMedia: voiceReply
-          ? { type: 'audio', dataBuffer: voiceReply.buffer, mimeType: voiceReply.mimeType || 'audio/mpeg', ptt: true }
+          ? {
+              type: 'audio',
+              dataBuffer: voiceReply.buffer,
+              mimeType: voiceReply.mimeType || 'audio/ogg; codecs=opus',
+              ptt: true,
+              seconds: voiceReply.seconds,
+              waveform: voiceReply.waveform,
+            }
           : undefined,
       };
     }
@@ -403,19 +483,30 @@ export class StudentAdvisorEngine {
 
     if (isVoiceCapabilityQuery) {
       const guidanceText = lang === 'en'
-        ? `🎙️ *Yes, absolutely! I can speak with voice!* ✨\n\nTo talk with me using voice:\n1. *Use the command \`@cod\`*: Type \`@cod\` followed by your question (e.g. \`@cod explain how computers work\`).\n2. *Send a Voice Note*: Record a WhatsApp voice note directly, and I will listen and reply back in voice! 🔊✅`
-        : `🎙️ *Dabcan, waan kula hadli karaa cod ahaan!* ✨\n\nSi aan cod kuugu soo duubo, labadan hab midkood raac:\n1. *Isticmaal *@cod*:* Qor *@cod* iyo wixii aad doonayso (tusaale: *@cod ii sharax mawduucan*).\n2. *Toos Cod Ii Soo Duub:* WhatsApp-ka toos cod iigu soo dir (ama codkaaga reply u gal), aniguna markiiba cod ayaan kuugu soo jawaabayaa! 🔊✅`;
+        ? `🎙️ *Yes, absolutely! I can speak with voice!* ✨\n\nTo talk with me using voice:\n1. *Use \`@cod\`*: Type \`@cod\` followed by your question.\n2. *Send a Voice Note*: Record a WhatsApp voice note directly, and I will reply in voice!\n3. *Choose Safa or Maxamed*: Type \`!safa\` for Safa 👩 or \`!maxamed\` for Maxamed 👨 anytime! 🔊✅`
+        : `🎙️ *Dabcan, waan kula hadli karaa cod ahaan!* ✨\n\nSi aan cod kuugu soo duubo:\n1. *Isticmaal *@cod*:* Qor *@cod* iyo wixii aad doonayso (tusaale: *@cod ii sharax mawduucan*).\n2. *Toos Cod Ii Soo Duub:* WhatsApp-ka cod iigu soo dir, aniguna markiiba cod baan kuugu soo jawaabayaa!\n3. *Dooro Safa ama Maxamed:* Qor \`!safa\` (codka Safa 👩) ama \`!maxamed\` (codka Maxamed 👨) mar kasta! 🔊✅`;
 
-      // Demonstrate voice capability by synthesizing this response as a voice note!
-      const demoVoice = await VoiceReplyService.synthesizeVoice(guidanceText, lang);
+      // Demonstrate voice capability by synthesizing this response in the active chosen voice!
+      const demoVoice = await VoiceReplyService.synthesizeVoice(guidanceText, lang, {
+        speaker: activeVoiceSpeaker,
+        humanMaster: true,
+      });
       return {
         replyText: guidanceText,
         studentId: student.studentId,
         intent: 'general',
         language: lang,
+        voiceSpeaker: activeVoiceSpeaker,
         latencyMs: Date.now() - startTime,
         replyMedia: demoVoice
-          ? { type: 'audio', dataBuffer: demoVoice.buffer, mimeType: demoVoice.mimeType || 'audio/mpeg', ptt: true }
+          ? {
+              type: 'audio',
+              dataBuffer: demoVoice.buffer,
+              mimeType: demoVoice.mimeType || 'audio/ogg; codecs=opus',
+              ptt: true,
+              seconds: demoVoice.seconds,
+              waveform: demoVoice.waveform,
+            }
           : undefined,
       };
     }
@@ -845,6 +936,8 @@ export class StudentAdvisorEngine {
       awayMode: this.isAwayMode?.(),
       emotionResult,
       isVoiceReply: wantsVoice,
+      voiceSpeaker: activeVoiceSpeaker,
+      botPeerGuidance: input.botPeerGuidance,
       learnedVocab,
       vocabCount,
       recentPhrases,
@@ -1140,11 +1233,12 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
           voiceEmotion = transcriptEmotion.tone;
         }
       }
-      console.log(`🎙️ [AdvisorEngine] Voice reply la doonayaa — synthesizing Mohamed Human Voice (emotion=${voiceEmotion})...`);
+      const voiceLabel = activeVoiceSpeaker === 'safa' ? 'Safa' : 'Mohamed';
+      console.log(`🎙️ [AdvisorEngine] Voice reply la doonayaa — synthesizing ${voiceLabel} Human Voice (emotion=${voiceEmotion})...`);
       try {
         const voiceResult = await VoiceReplyService.synthesizeVoice(aiResult.text, lang, {
           emotion: voiceEmotion,
-          speaker: 'mohamed',
+          speaker: activeVoiceSpeaker,
           humanMaster: true,
         });
         if (voiceResult) {
@@ -1157,7 +1251,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
             seconds: voiceResult.seconds,
             waveform: voiceResult.waveform,
           };
-          console.log(`✅ [AdvisorEngine] Mohamed Human Voice Note (PTT ${voiceResult.seconds}s) la diyaariyay — ${voiceResult.buffer.length} bytes`);
+          console.log(`✅ [AdvisorEngine] ${voiceLabel} Human Voice Note (PTT ${voiceResult.seconds}s) la diyaariyay — ${voiceResult.buffer.length} bytes`);
         }
       } catch (voiceErr) {
         console.warn('[AdvisorEngine] Voice synthesis error:', voiceErr);
@@ -1195,6 +1289,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       studentId: student.studentId,
       intent: intentResult.intent,
       language: lang,
+      voiceSpeaker: activeVoiceSpeaker,
       latencyMs: Date.now() - startTime,
       replyMedia,
     };

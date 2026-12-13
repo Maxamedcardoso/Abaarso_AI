@@ -1,0 +1,468 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import http from 'http';
+import vm from 'vm';
+import { PassThrough } from 'stream';
+import {
+  BotPingPongGuard,
+  CARDOSO_PEER_MARK,
+  botPeerRegistry,
+  checkBotPeerIncoming,
+  tagOutboundBotText,
+} from '../src/pipeline/bot-peer-guard.js';
+import { SQLiteStudentMemory } from '../src/memory/sqlite-memory.js';
+import { QuotaTracker } from '../src/ai/quota-tracker.js';
+import { AIOrchestrator } from '../src/ai/ai-orchestrator.js';
+import { StudentAdvisorEngine } from '../src/advisor/advisor-engine.js';
+import { MessageRouter } from '../src/pipeline/message-router.js';
+import { ConsoleSimulatorTransport } from '../src/transports/console-simulator.js';
+import { createStudioServer } from '../src/web/studio-server.js';
+import { config } from '../src/config/env.js';
+import { IMessagingTransport, IncomingMessage, OutgoingMedia, OutgoingMessageOptions } from '../src/transports/transport.interface.js';
+import { VoiceReplyService } from '../src/services/voice-reply.service.js';
+import { PromptBuilder } from '../src/advisor/prompt-builder.js';
+import { renderAdminDashboardHTML } from '../src/web/views/admin-page.js';
+import { renderClientPortalHTML } from '../src/web/views/client-page.js';
+import { renderPwaAppHTML } from '../src/web/views/app-page.js';
+
+function assert(condition: unknown, message: string): void {
+  if (!condition) {
+    throw new Error(`Assertion failed: ${message}`);
+  }
+}
+
+function assertScriptsParse(html: string, label: string): void {
+  const matches = Array.from(html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi));
+  assert(matches.length > 0, `${label}: expected inline <script>`);
+  for (let i = 0; i < matches.length; i++) {
+    new vm.Script(matches[i][1], { filename: `${label}-script-${i}.js` });
+  }
+}
+
+async function runTests(): Promise<void> {
+  console.log('\n🧪 Running Bot-to-Bot Anti-Loop & Safa/Maxamed Voice Switcher Test Suite...\n');
+
+  // ─── 1. URL-Ending Outbound Tagging & OTP Safety ───
+  const taggedUrl = tagOutboundBotText('Ku biir: https://cardoso.example/app');
+  assert(
+    taggedUrl.includes(CARDOSO_PEER_MARK) && taggedUrl.endsWith('https://cardoso.example/app'),
+    'URL-ending bot message should carry invisible peer mark at start without corrupting URL'
+  );
+  assert(!tagOutboundBotText('482910').includes(CARDOSO_PEER_MARK), 'Short numeric OTP should stay untagged');
+  console.log('  ✅ PASS: Cross-server peer tagging preserves URLs & OTPs');
+
+  // ─── 2. Repetitive Two-Bot Loop (slow 5s AI replies repeating same message) ───
+  const repGuard = new BotPingPongGuard();
+  let now = 1_750_000_000_000;
+  const botChat = '252639000111@s.whatsapp.net';
+  assert(
+    !repGuard.checkIncomingTurn(botChat, now, { text: 'Walaal sidee tahay maxaan kuu qaban karaa?' }).blocked,
+    'First turn from unknown peer should be allowed'
+  );
+  repGuard.recordBotReply(botChat, now + 1500, { text: 'Waan fiicanahay walaal, adiguna?' });
+  now += 7000; // 5.5s later — slower than 1.8s fast threshold!
+  const rep2 = repGuard.checkIncomingTurn(botChat, now, { text: 'Walaal sidee tahay maxaan kuu qaban karaa?' });
+  assert(rep2.blocked, 'Exact duplicate incoming bot message right after reply must break loop immediately');
+  console.log('  ✅ PASS: Slow AI-vs-AI repetitive message loop stopped automatically');
+
+  // ─── 3. Echo Mirror Loop (Bot B repeating Bot A's reply back) ───
+  const echoGuard = new BotPingPongGuard();
+  let echoNow = 1_750_000_100_000;
+  const echoChat = '252639000222@s.whatsapp.net';
+  echoGuard.checkIncomingTurn(echoChat, echoNow, { text: 'Asc sxb waran?' });
+  echoGuard.recordBotReply(echoChat, echoNow + 1200, { text: 'Wa calaykumus salaam walaal, wax walba waa nabad gelyo!' });
+  echoNow += 8000;
+  const echoRes = echoGuard.checkIncomingTurn(echoChat, echoNow, {
+    text: 'Wa calaykumus salaam walaal wax walba waa nabad gelyo',
+  });
+  assert(echoRes.blocked, 'Bot-to-bot echo mirror loop must be blocked immediately');
+  console.log('  ✅ PASS: Bot-to-bot echo mirror loop stopped automatically');
+
+  // ─── 4. AI-to-AI Polite Courtesy Ping-Pong Loop (5-10s turns!) ───
+  const courtesyGuard = new BotPingPongGuard();
+  let cNow = 1_750_000_200_000;
+  const cChat = '252639000333@s.whatsapp.net';
+  assert(!courtesyGuard.checkIncomingTurn(cChat, cNow, { text: 'Asc walaal' }).blocked, 'Initial greeting allowed');
+  courtesyGuard.recordBotReply(cChat, cNow + 1500, { text: 'Wa calaykumus salaam walaal, sidee kuu caawin karaa?' });
+  cNow += 9000;
+  assert(
+    !courtesyGuard.checkIncomingTurn(cChat, cNow, { text: 'Waad mahadsan tahay walaal, maxaan kuu qaban karaa?' }).blocked,
+    'First courtesy exchange observed'
+  );
+  courtesyGuard.recordBotReply(cChat, cNow + 1500, { text: 'Ku soo dhawoow walaal, haddii aad wax u baahan tahay ii sheeg!' });
+  cNow += 9000;
+  const cBlocked = courtesyGuard.checkIncomingTurn(cChat, cNow, {
+    text: 'Mahadsanid walaal, mar walba diyaar baan ahay!',
+  });
+  assert(cBlocked.blocked, '2nd consecutive AI-to-AI polite courtesy loop turn must break automatically');
+  console.log('  ✅ PASS: AI-to-AI polite courtesy ping-pong loop broken automatically');
+
+  // ─── 5. Outgoing Self-Repetition Loop & Group-Scoped Isolation & Real Human Safety ───
+  const groupGuard = new BotPingPongGuard();
+  let gNow = 1_750_000_300_000;
+  const grpJid = '120363888777@g.us';
+  const badBot = '252639111000@s.whatsapp.net';
+  const realHuman = '252639222000@s.whatsapp.net';
+  // Bad bot triggers echo loop in group
+  groupGuard.checkIncomingTurn(grpJid, gNow, { text: 'Haye waran', senderId: badBot });
+  groupGuard.recordBotReply(grpJid, gNow + 1000, {
+    text: 'Waan fiicanahay walaal maxaa ku cusub maanta?',
+    senderId: badBot,
+  });
+  const badBlocked = groupGuard.checkIncomingTurn(grpJid, gNow + 6000, {
+    text: 'Waan fiicanahay walaal maxaa ku cusub maanta',
+    senderId: badBot,
+  });
+  assert(badBlocked.blocked, 'Looping bot in group must be muted');
+  // Real human in the SAME group must stay completely unblocked!
+  const humanMsgs = [
+    'Asc maxaa cusub maanta?',
+    'Qiimaha kooraska Python waa imisa?',
+    'Goormaa fasalku bilaabmayaa?',
+    'Xagee laga iska diiwaangeliyaa?',
+    'Shahaado ma leedahay koorsadu?',
+    'Hagaag berri baan imanayaa insha Allah',
+  ];
+  for (let i = 0; i < humanMsgs.length; i++) {
+    const hCheck = groupGuard.checkIncomingTurn(grpJid, gNow + 10000 + i * 5000, {
+      text: humanMsgs[i],
+      senderId: realHuman,
+    });
+    assert(!hCheck.blocked, `Real human turn #${i + 1} in group must NEVER be falsely muted`);
+    groupGuard.recordBotReply(grpJid, gNow + 11500 + i * 5000, {
+      text: `Jawaab gaar ah #${i + 1} ee su'aashaada ${i + 1}`,
+      senderId: realHuman,
+    });
+  }
+  console.log('  ✅ PASS: Group-scoped isolation mutes looping bot without affecting real humans');
+
+  // ─── 6. Voice-Note-to-Voice-Note Bot Bounce Loop ───
+  const vGuard = new BotPingPongGuard();
+  let vNow = 1_750_000_400_000;
+  const vChat = '252639000444@s.whatsapp.net';
+  vGuard.checkIncomingTurn(vChat, vNow, { text: '[Voice 1]', isVoice: true });
+  vGuard.recordBotReply(vChat, vNow + 2000, { text: 'Wa calaykumus salaam walaal', isVoice: true });
+  vNow += 12000;
+  vGuard.checkIncomingTurn(vChat, vNow, { text: '[Voice 2]', isVoice: true });
+  vGuard.recordBotReply(vChat, vNow + 2000, { text: 'Waan fiicanahay', isVoice: true });
+  vNow += 12000;
+  vGuard.checkIncomingTurn(vChat, vNow, { text: '[Voice 3]', isVoice: true });
+  vGuard.recordBotReply(vChat, vNow + 2000, { text: 'Mahadsanid', isVoice: true });
+  vNow += 12000;
+  const vBlocked = vGuard.checkIncomingTurn(vChat, vNow, { text: '[Voice 4]', isVoice: true });
+  assert(vBlocked.blocked, 'Consecutive bot-to-bot voice note bounces must break automatically');
+  console.log('  ✅ PASS: Bot-to-bot voice-note bounce loop broken automatically');
+
+  // ─── 6b. Natural Human-Like Bot-to-Bot Conversation Mode (Non-Repeating Arc + Clean Goodbye + 8-Turn Cap) ───
+  botPeerRegistry.clearForTests();
+  botPeerRegistry.registerOwnIdentity('bot_a', '252634100001@s.whatsapp.net');
+  botPeerRegistry.registerOwnIdentity('bot_b', '252634100002@s.whatsapp.net');
+  botPeerRegistry.setBotToBotChatEnabled('bot_a', true);
+
+  const peerAllowed = checkBotPeerIncoming({
+    tenantId: 'bot_a',
+    senderId: '252634100002@s.whatsapp.net',
+    chatId: '252634100002@s.whatsapp.net',
+    content: tagOutboundBotText('Asc wll, maanta Hargeysa hawadeedu sidee tahay?'),
+    allowHumanBotChat: botPeerRegistry.isBotToBotChatEnabled('bot_a'),
+  });
+  assert(
+    peerAllowed.blocked === false && peerAllowed.isBotPeer === true,
+    'When botToBotChat is enabled, peer CARDOSO bot is allowed with isBotPeer=true'
+  );
+
+  // External dumb auto-responder MUST STILL be blocked even when botToBotChat is ON!
+  const dumbAutoStillBlocked = checkBotPeerIncoming({
+    tenantId: 'bot_a',
+    senderId: '252634199999@s.whatsapp.net',
+    chatId: '252634199999@s.whatsapp.net',
+    content: 'This is an automated reply. Press 1 for sales.',
+    allowHumanBotChat: true,
+  });
+  assert(dumbAutoStillBlocked.blocked === true, 'External automated templates remain blocked even when botToBotChat is ON');
+
+  // Multi-turn non-repeating human conversation arc -> stops cleanly on natural goodbye or repetition
+  const natGuard = new BotPingPongGuard();
+  const peerJid = '252634100002@s.whatsapp.net';
+  let nNow = 1_760_000_000_000;
+  const t1 = natGuard.checkIncomingTurn(peerJid, nNow, {
+    text: 'Asc wll, maanta hawada Hargeysa sidee tahay?',
+    isBotPeer: true,
+  });
+  assert(!t1.blocked && t1.botPeerGuidance?.turnIndex === 1, 'Bot-to-bot human turn #1 allowed with guidance');
+  const promptWithGuidance = PromptBuilder.buildSystemInstruction({
+    detectedLanguage: 'so',
+    botPeerGuidance: t1.botPeerGuidance,
+  });
+  assert(
+    promptWithGuidance.includes('NATURAL HUMAN-TO-HUMAN CONVERSATION RULES') &&
+      promptWithGuidance.includes('STRICTLY FORBIDDEN'),
+    'PromptBuilder injects anti-repetition human conversation rules for peer bot turns'
+  );
+  natGuard.recordBotReply(peerJid, nNow + 5000, {
+    text: 'Wcs wll, qabow yar baa jira saaka shaah baan cabbayaa. Adna xagee ku sugan tahay?',
+  });
+
+  // Turn 2: fresh new topic allowed
+  nNow += 12000;
+  const t2 = natGuard.checkIncomingTurn(peerJid, nNow, {
+    text: 'Anigu xafiiska ayaan fadhiyaa oo koodh baan qorayaa, galabta maxaad qorshaysatay?',
+    isBotPeer: true,
+  });
+  assert(!t2.blocked && t2.botPeerGuidance?.turnIndex === 2, 'Bot-to-bot fresh turn #2 allowed');
+  // Outgoing repetition strictly blocked in bot-to-bot mode
+  const strictDupOut = natGuard.checkOutgoingReplyRepetition(
+    peerJid,
+    'Wcs wll, qabow yar baa jira saaka shaah baan cabbayaa. Adna xagee ku sugan tahay?',
+    nNow + 2000,
+    undefined,
+    true
+  );
+  assert(strictDupOut.blocked, 'Strict bot-to-bot outgoing check suppresses repeated reply immediately');
+
+  // Natural goodbye after turn 3 ends conversation silently (no endless goodbye loop!)
+  const byeGuard = new BotPingPongGuard();
+  let bNow = 1_760_000_500_000;
+  byeGuard.checkIncomingTurn(peerJid, bNow, { text: 'Asc sxb shaah ma cabtay saaka?', isBotPeer: true });
+  byeGuard.recordBotReply(peerJid, bNow + 5000, { text: 'Wcs haa shaah macaan baan cabay, adna?' });
+  bNow += 12000;
+  byeGuard.checkIncomingTurn(peerJid, bNow, { text: 'Anigu qaxwo baan qaatay, ciyaarta caawa ma daawanaysaa?', isBotPeer: true });
+  byeGuard.recordBotReply(peerJid, bNow + 5000, { text: 'Haa wlhi caawa waa kulan adag, waan sugi la ahay!' });
+  bNow += 12000;
+  const byeStop = byeGuard.checkIncomingTurn(peerJid, bNow, {
+    text: 'Haye sxb shaqo wacan, dib baan iska maqlaynaa nabadgelyo!',
+    isBotPeer: true,
+  });
+  assert(byeStop.blocked, 'Natural goodbye on turn >= 3 closes bot-to-bot chat cleanly without looping');
+  botPeerRegistry.clearForTests();
+  console.log('  ✅ PASS: Natural Human-Like Bot-to-Bot Chat (fresh arc, strict zero-repeat & clean goodbye stop)');
+
+  // ─── 7. Safa & Maxamed Persistence, WhatsApp Switcher, Natural Switch & Web Dashboards ───
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardoso-voice-switch-test-'));
+  const dbPath = path.join(tmpDir, 'voice-switch.db');
+  const memory = new SQLiteStudentMemory(dbPath);
+  await memory.initialize();
+
+  // Mock VoiceReplyService.synthesizeVoice offline so tests run 100% deterministically without network!
+  const capturedSpeakers: Array<string> = [];
+  const origSynthesize = VoiceReplyService.synthesizeVoice;
+  (VoiceReplyService as any).synthesizeVoice = async (text: string, _lang?: string, opts?: any) => {
+    capturedSpeakers.push(opts?.speaker || 'mohamed');
+    return {
+      buffer: Buffer.from('OggS-fake-opus-audio-buffer-for-test'),
+      mimeType: 'audio/ogg; codecs=opus',
+      seconds: 3,
+      waveform: new Uint8Array(64).fill(40),
+    };
+  };
+
+  try {
+    // 7a. SQLite persistence for both per-user preferredVoice & bot-wide voiceSpeaker
+    const stu = await memory.getOrCreateStudent('252639888111@s.whatsapp.net');
+    assert(stu.preferredVoice === undefined, 'New user starts with no personal voice override');
+    await memory.updateUserProfile(stu.studentId, { preferredVoice: 'safa' });
+    const stuReloaded = await memory.getOrCreateStudent('252639888111@s.whatsapp.net');
+    assert(stuReloaded.preferredVoice === 'safa', 'Per-user preferredVoice="safa" should persist in SQLite');
+
+    await memory.saveBotConfig({ botName: 'CARDOSO AI', voiceSpeaker: 'safa' });
+    const cfgAfterSafa = await memory.getBotConfig();
+    assert(cfgAfterSafa.voiceSpeaker === 'safa', 'Bot-wide voiceSpeaker="safa" should persist in SQLite');
+    // Partial save without voiceSpeaker must preserve existing voiceSpeaker
+    await memory.saveBotConfig({ businessName: 'Test Biz' });
+    const cfgPreserved = await memory.getBotConfig();
+    assert(cfgPreserved.voiceSpeaker === 'safa' && cfgPreserved.businessName === 'Test Biz', 'Partial saveBotConfig should preserve voiceSpeaker');
+    console.log('  ✅ PASS: SQLite persistence for per-user preferredVoice & bot-wide voiceSpeaker');
+
+    // 7b. Natural Somali voice switcher in StudentAdvisorEngine
+    const testConfig = {
+      ...config,
+      security: { ...config.security, adminPhoneNumbers: ['252634949642'] },
+      messaging: { ...config.messaging, mode: 'app' as const },
+    };
+    const quota = new QuotaTracker(100, 14);
+    const ai = new AIOrchestrator(testConfig, quota, 'fake-key');
+    const engine = new StudentAdvisorEngine(memory, ai);
+
+    capturedSpeakers.length = 0;
+    const natSafa = await engine.processMessage({
+      rawSenderId: '252639888222@s.whatsapp.net',
+      chatId: '252639888222@s.whatsapp.net',
+      isGroup: false,
+      content: 'codka safa ka dhig',
+    });
+    assert(
+      natSafa.voiceSpeaker === 'safa' && capturedSpeakers[0] === 'safa' && natSafa.replyMedia?.type === 'audio',
+      'Natural "codka safa ka dhig" should switch user to Safa and reply in Safa voice'
+    );
+
+    capturedSpeakers.length = 0;
+    const natMaxamed = await engine.processMessage({
+      rawSenderId: '252639888222@s.whatsapp.net',
+      chatId: '252639888222@s.whatsapp.net',
+      isGroup: false,
+      content: 'maxamed ku badal',
+    });
+    assert(
+      natMaxamed.voiceSpeaker === 'mohamed' && capturedSpeakers[0] === 'mohamed' && natMaxamed.replyMedia?.type === 'audio',
+      'Natural "maxamed ku badal" should switch user back to Maxamed and reply in Maxamed voice'
+    );
+    console.log('  ✅ PASS: Natural Somali voice switch ("codka safa ka dhig" / "maxamed ku badal")');
+
+    // 7c. WhatsApp MessageRouter commands (!safa, !maxamed, !voice, !setvoice safa, @cod safa <q>)
+    const sentTexts: Array<{ chatId: string; text: string }> = [];
+    const sentMedias: Array<{ chatId: string; media: OutgoingMedia }> = [];
+    const fakeTransport: IMessagingTransport = {
+      name: 'whatsapp-baileys',
+      isConnected: true,
+      async start() {},
+      async stop() {},
+      async sendMessage(chatId: string, text: string, _opts?: OutgoingMessageOptions) {
+        sentTexts.push({ chatId, text });
+        return true;
+      },
+      async sendMedia(chatId: string, media: OutgoingMedia) {
+        sentMedias.push({ chatId, media });
+        return true;
+      },
+      onMessage() {},
+    };
+
+    const router = new MessageRouter(engine, testConfig, undefined, undefined, memory, {
+      burstWindowMs: 0,
+      enablePingPongGuard: true,
+    });
+
+    const userJid = '252639888333@s.whatsapp.net';
+    const adminJid = '252634949642@s.whatsapp.net';
+    let seq = 1;
+    const mk = (senderId: string, content: string): IncomingMessage => ({
+      id: `vmsg-${seq++}`,
+      senderId,
+      senderPhone: senderId.split('@')[0],
+      chatId: senderId,
+      isGroup: false,
+      content,
+      rawTimestamp: Date.now(),
+      isMentioned: false,
+    });
+
+    // Regular non-admin user switches to Safa via !safa
+    capturedSpeakers.length = 0;
+    sentMedias.length = 0;
+    await router.handleIncomingMessage(mk(userJid, '!safa'), fakeTransport);
+    const uAfterSafa = await memory.getOrCreateStudent(userJid);
+    assert(
+      uAfterSafa.preferredVoice === 'safa' && capturedSpeakers[0] === 'safa' && sentMedias.length === 1,
+      'Non-admin !safa should save preferredVoice="safa" and send Safa voice confirmation'
+    );
+
+    // Check !voice status
+    sentTexts.length = 0;
+    await router.handleIncomingMessage(mk(userJid, '!voice'), fakeTransport);
+    assert(sentTexts.length === 1 && sentTexts[0].text.includes('Safa'), '!voice should display active Safa speaker');
+
+    // Switch back to Maxamed via !maxamed
+    capturedSpeakers.length = 0;
+    await router.handleIncomingMessage(mk(userJid, '!maxamed'), fakeTransport);
+    const uAfterMax = await memory.getOrCreateStudent(userJid);
+    assert(uAfterMax.preferredVoice === 'mohamed' && capturedSpeakers[0] === 'mohamed', '!maxamed should switch back to Maxamed');
+
+    // Reset bot-wide default to mohamed first so the !setvocice safa test genuinely proves a mohamed -> safa switch!
+    await memory.saveBotConfig({ voiceSpeaker: 'mohamed' });
+    VoiceReplyService.setDefaultSpeaker('owner', 'mohamed');
+
+    // Admin sets bot-wide default via !setvocice safa (exact typo tolerance!) — must update SQLite, VoiceReplyService default, AND clear stale per-user override
+    sentTexts.length = 0;
+    capturedSpeakers.length = 0;
+    await router.handleIncomingMessage(mk(adminJid, '!setvocice safa'), fakeTransport);
+    assert((await memory.getBotConfig()).voiceSpeaker === 'safa', 'Admin !setvocice safa (typo) should update bot-wide default to safa');
+    assert(VoiceReplyService.getDefaultSpeaker('owner') === 'safa', 'Admin !setvocice safa should update VoiceReplyService default speaker for Call-Reject/View-Once');
+    assert(capturedSpeakers[0] === 'safa', 'Admin !setvocice safa should confirm using Safa voice');
+    const uAfterBotWideSafa = await memory.getOrCreateStudent(userJid);
+    assert(
+      uAfterBotWideSafa.preferredVoice === undefined,
+      'Admin !setvoice/!setvocice safa must clear stale per-user voice overrides so ALL users immediately hear Safa'
+    );
+
+    // Admin switches back cleanly via !setvoice maxamed
+    await router.handleIncomingMessage(mk(adminJid, '!setvoice maxamed'), fakeTransport);
+    assert((await memory.getBotConfig()).voiceSpeaker === 'mohamed', 'Admin !setvoice maxamed should restore bot-wide default to mohamed');
+    assert(VoiceReplyService.getDefaultSpeaker('owner') === 'mohamed', 'Admin !setvoice maxamed should restore VoiceReplyService default to mohamed');
+    console.log('  ✅ PASS: WhatsApp !safa, !maxamed, !voice & Admin !setvoice/!setvocice bot-wide override commands');
+
+    // 7d. Express Studio Server /api/config + Dashboard & PWA HTML/JS syntax verification
+    const consoleTransport = new ConsoleSimulatorTransport();
+    const server: http.Server = createStudioServer({
+      port: 0,
+      memory,
+      engine,
+      transport: consoleTransport,
+      config: testConfig,
+      studioPasswordOverride: 'test-pass',
+    });
+
+    const invoke = (method: string, urlPath: string, body?: any): Promise<{ status: number; text: string; json: () => any }> =>
+      new Promise((resolve, reject) => {
+        const socket: any = new PassThrough();
+        socket.remoteAddress = '127.0.0.1';
+        const req: any = new http.IncomingMessage(socket);
+        req.method = method;
+        req.url = urlPath;
+        req.headers = { host: 'localhost', cookie: 'cardoso_admin_session=invalid' };
+        if (body !== undefined) {
+          const payload = JSON.stringify(body);
+          req.headers['content-type'] = 'application/json';
+          req.headers['content-length'] = String(Buffer.byteLength(payload));
+          req.push(payload);
+        }
+        req.push(null);
+        const res: any = new http.ServerResponse(req);
+        const chunks: Buffer[] = [];
+        res.write = (c: any) => { if (c) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c))); return true; };
+        res.end = (c?: any) => {
+          if (c) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c)));
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({ status: res.statusCode, text, json: () => JSON.parse(text) });
+        };
+        res.on('error', reject);
+        server.emit('request', req, res);
+      });
+
+    const adminHtml = renderAdminDashboardHTML('Owner Admin');
+    assert(
+      adminHtml.includes('id="ownVoiceSpeaker"') && adminHtml.includes('id="ownBotToBotChat"'),
+      'Admin Dashboard should render Safa/Maxamed voice & bot-to-bot human chat selectors'
+    );
+    assertScriptsParse(adminHtml, 'admin-page');
+
+    const clientHtml = renderClientPortalHTML('t_test', 'tok_test', 'personal');
+    assert(
+      clientHtml.includes('id="cfgVoiceSpeaker"') && clientHtml.includes('id="cfgBotToBotChat"'),
+      'Client Portal should render Safa/Maxamed voice & bot-to-bot human chat selectors'
+    );
+    assertScriptsParse(clientHtml, 'client-page');
+
+    const appHtml = renderPwaAppHTML({ botName: 'CARDOSO AI' });
+    assert(appHtml.includes('id="voiceSpeakerToggleBtn"') && appHtml.includes('toggleVoiceSpeaker'), 'PWA /app should render Safa/Maxamed toggle button');
+    assertScriptsParse(appHtml, 'app-page');
+
+    const livePeerHandle = (server as any).__livePeerWsHandle;
+    if (livePeerHandle?.close) livePeerHandle.close();
+    console.log('  ✅ PASS: Admin Dashboard, Client Portal & PWA /app Safa/Maxamed UI & inline JS syntax verified');
+  } finally {
+    (VoiceReplyService as any).synthesizeVoice = origSynthesize;
+    botPeerRegistry.clearForTests();
+    memory.close();
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+
+  console.log('\n🎉 ALL BOT ANTI-LOOP & SAFA/MAXAMED VOICE SWITCHER TESTS PASSED (100%)!\n');
+}
+
+runTests()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('\n❌ Test failed:', err);
+    process.exit(1);
+  });

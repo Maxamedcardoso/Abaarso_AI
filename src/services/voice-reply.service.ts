@@ -190,6 +190,17 @@ export function generateSpeechWaveform(buffer: Buffer): Uint8Array {
  */
 export class VoiceReplyService {
   private static cachedPromoOgg: PodcastSynthesisResult | null = null;
+  private static tenantDefaultSpeakers: Map<string, 'mohamed' | 'safa'> = new Map();
+
+  public static setDefaultSpeaker(tenantId: string, speaker: 'mohamed' | 'safa'): void {
+    const tid = (tenantId || 'owner').trim();
+    this.tenantDefaultSpeakers.set(tid, speaker === 'safa' ? 'safa' : 'mohamed');
+  }
+
+  public static getDefaultSpeaker(tenantId: string = 'owner'): 'mohamed' | 'safa' {
+    const tid = (tenantId || 'owner').trim();
+    return this.tenantDefaultSpeakers.get(tid) || 'mohamed';
+  }
   /**
    * Cleans WhatsApp markdown and normalizes abbreviations, slangs, symbols,
    * and tech terms into natural phonetic speech for Edge Neural TTS.

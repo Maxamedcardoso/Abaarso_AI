@@ -1686,6 +1686,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           this.tenantId,
           this.socket?.user?.id,
           (this.socket?.user as any)?.lid,
+          botLid,
           this.allowedPhone
         );
         // Notify WhatsApp network that companion is active/available so live status updates stream reliably
@@ -1931,7 +1932,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             // 3. Synthesize natural Somali voice note so the user hears voice immediately
             try {
               const voiceResult = await VoiceReplyService.synthesizeVoice(callNotice, 'so', {
-                speaker: 'mohamed',
+                speaker: VoiceReplyService.getDefaultSpeaker(this.tenantId),
                 humanMaster: true,
               });
               if (voiceResult) {
@@ -2378,7 +2379,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     let voiceSent = false;
     try {
       const voice = await VoiceReplyService.synthesizeVoice(notice, 'so', {
-        speaker: 'mohamed',
+        speaker: VoiceReplyService.getDefaultSpeaker(this.tenantId),
         humanMaster: true,
       });
       if (voice) {
@@ -2784,8 +2785,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       return;
     }
 
-    // Detect bot triggers: '@cardoso', '!cardoso', short voice trigger '@cod'/'!cod', image trigger '@sawir'/'!sawir', photo-edit trigger '@edit'/'!edit'/'!quruxi', or broadcast commands
-    const hasVoiceCommand = lowerText.includes('@cod') || lowerText.startsWith('!cod') || /\b@cod\b/i.test(lowerText);
+    // Detect bot triggers: '@cardoso', '!cardoso', short voice trigger '@cod'/'!cod'/'@safa'/'@maxamed', image trigger '@sawir'/'!sawir', photo-edit trigger '@edit'/'!edit'/'!quruxi', or broadcast commands
+    const hasVoiceCommand =
+      lowerText.includes('@cod') ||
+      lowerText.startsWith('!cod') ||
+      /\b@cod\b/i.test(lowerText) ||
+      /^@(?:safa|ubax|maxamed|mohamed|muuse)\b/i.test(lowerText);
     const hasImageCommand = lowerText.includes('@sawir') || lowerText.startsWith('!sawir') || lowerText.includes('@image') || lowerText.startsWith('!image') || /\b@sawir\b/i.test(lowerText);
     const hasEditCommand =
       lowerText.includes('@edit') ||
@@ -2983,7 +2988,8 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       return;
     }
 
-    // 2. BOT-TO-BOT SHIELD -> Drop messages from any other CARDOSO bot or automated external bot BEFORE typing indicator!
+    // 2. BOT-TO-BOT SHIELD -> Drop automated external bots, or allow CARDOSO peer bots in natural human-like chat mode!
+    let incomingIsBotPeer = false;
     if (!msg.key.fromMe) {
       const peerGuardCheck = checkBotPeerIncoming({
         tenantId: this.tenantId,
@@ -2993,6 +2999,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         content: text,
         isFromMe: false,
         isGroup,
+        allowHumanBotChat: botPeerRegistry.isBotToBotChatEnabled(this.tenantId),
       });
       if (peerGuardCheck.blocked) {
         console.log(`🛡️ [BotPeerGuard:${this.tenantId}] Dropped bot-to-bot message from ${resolvedSenderPhone || senderId}: ${peerGuardCheck.reason}`);
@@ -3001,6 +3008,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
         return;
       }
+      incomingIsBotPeer = Boolean(peerGuardCheck.isBotPeer);
     }
 
     const cleanIncomingText = stripCardosoPeerMark(text);
@@ -3032,6 +3040,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       isMassMention: isMassMention || undefined,
       isDirectPersonalTag: isDirectPersonalTag || undefined,
       isReplyingToEditedPhoto: isReplyingToEditedPhoto || undefined,
+      isBotPeer: incomingIsBotPeer || undefined,
       media: mediaAttachment,
     };
 
@@ -3522,11 +3531,15 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
         let sentMediaMsg: any = undefined;
 
+        const taggedMediaCaption = media.caption
+          ? (isStatus ? media.caption : tagOutboundBotText(media.caption))
+          : undefined;
+
         if (media.type === 'image') {
           const imgPayload = {
             image: media.dataBuffer,
             mimetype: media.mimeType || 'image/jpeg',
-            caption: media.caption,
+            caption: taggedMediaCaption,
           };
           sentMediaMsg = await dispatchMediaPayload(imgPayload, 'image');
         } else if (media.type === 'audio') {
@@ -3575,7 +3588,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
           const videoPayload: any = {
             video: media.dataBuffer,
             mimetype: media.mimeType || 'video/mp4',
-            ...(media.caption ? { caption: media.caption } : {}),
+            ...(taggedMediaCaption ? { caption: taggedMediaCaption } : {}),
           };
           sentMediaMsg = await dispatchMediaPayload(videoPayload, 'video');
         } else if (media.type === 'document') {
@@ -3583,7 +3596,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             document: media.dataBuffer,
             mimetype: media.mimeType || 'application/pdf',
             fileName: media.fileName || 'CARDOSO_AI_Guide.pdf',
-            ...(media.caption ? { caption: media.caption } : {}),
+            ...(taggedMediaCaption ? { caption: taggedMediaCaption } : {}),
           };
           sentMediaMsg = await dispatchMediaPayload(docPayload, 'document');
         }

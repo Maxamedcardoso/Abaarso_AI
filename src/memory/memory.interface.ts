@@ -18,6 +18,7 @@ export interface StudentProfile {
   studentId: string;             // Internal anonymized UUID
   rawIdentifier: string;         // WhatsApp phone number or console ID (stored securely)
   preferredLanguage?: 'so' | 'en' | 'mixed';
+  preferredVoice?: 'mohamed' | 'safa';
   firstName?: string;            // User's name if they shared it
   interests?: string;            // Topics and interests the user has mentioned
   occupation?: string;           // Job, student, etc if shared
@@ -102,7 +103,12 @@ export interface IStudentMemory {
   /**
    * Updates a user's personal profile data (name, interests, occupation)
    */
-  updateUserProfile(studentId: string, updates: { firstName?: string; interests?: string; occupation?: string; preferredLanguage?: string }): Promise<void>;
+  updateUserProfile(studentId: string, updates: { firstName?: string; interests?: string; occupation?: string; preferredLanguage?: string; preferredVoice?: 'mohamed' | 'safa' }): Promise<void>;
+
+  /**
+   * Clears per-user voice overrides when admin changes the bot-wide default voice (!setvoice)
+   */
+  clearAllUserVoiceOverrides?(): Promise<void>;
 
   /**
    * Saves or updates a contact for broadcasting
@@ -117,12 +123,12 @@ export interface IStudentMemory {
   /**
    * Saves custom bot persona & business knowledge base
    */
-  saveBotConfig?(config: { botName?: string; businessName?: string; systemRole?: string; knowledgeBase?: string }): Promise<void>;
+  saveBotConfig?(config: { botName?: string; businessName?: string; systemRole?: string; knowledgeBase?: string; voiceSpeaker?: 'mohamed' | 'safa'; botToBotChat?: boolean }): Promise<void>;
 
   /**
    * Retrieves custom bot persona & business knowledge base
    */
-  getBotConfig?(): Promise<{ botName: string; businessName: string; systemRole: string; knowledgeBase: string }>;
+  getBotConfig?(): Promise<{ botName: string; businessName: string; systemRole: string; knowledgeBase: string; voiceSpeaker?: 'mohamed' | 'safa'; botToBotChat?: boolean }>;
 
   /**
    * Saves custom instant auto-reply keyword & response
