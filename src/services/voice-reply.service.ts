@@ -339,6 +339,14 @@ export class VoiceReplyService {
       // Sharp, confident, punchy Somali clapback tone (NOT soft or timid!)
       return { rate: fmtRate(5 + rateJitter), pitch: fmtPitch(1 + pitchJitter) };
     }
+    if (emo === 'sing' || emo === 'hees' || emo === 'poetry') {
+      // Soft, soulful, lyrical Somali pacing for sweet poetic love lines & voice-note serenades
+      return { rate: fmtRate(-8 + rateJitter), pitch: fmtPitch(3 + pitchJitter) };
+    }
+    if (emo === 'romantic' || emo === 'compliment' || emo === 'sweet') {
+      // Warm, tender, smiling spoken cadence for heartfelt compliments
+      return { rate: fmtRate(-4 + rateJitter), pitch: fmtPitch(2 + pitchJitter) };
+    }
     if (emo === 'happy' || emo === 'excited' || emo === 'laugh' || /\b(?:haha|haa-haa|kkkk|hehe)\b/i.test(t)) {
       return { rate: fmtRate(4 + rateJitter), pitch: fmtPitch(3 + pitchJitter) };
     }

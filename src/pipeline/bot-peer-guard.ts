@@ -20,43 +20,65 @@ export type BotPeerSpeaker = 'safa' | 'mohamed';
 const DEFAULT_PEER_TTL_MS = 24 * 60 * 60 * 1000;       // 24 hours
 const PING_PONG_COOLDOWN_MS = 15 * 60 * 1000;          // 15 minutes mute when a bot-to-bot loop is detected
 const BOT_CHAT_REST_COOLDOWN_MS = 10 * 60 * 1000;      // 10 minutes natural break after finishing a standard bot-to-bot chat
-const ROMANCE_CHAT_REST_COOLDOWN_MS = 2 * 60 * 1000;   // Short 2-min natural breather after 28-turn Safa & Mohamed chat
+const ROMANCE_CHAT_REST_COOLDOWN_MS = 30 * 1000;       // Brief 30s breather only if a peer gets genuinely stuck repeating identical text 3x
 export const MAX_BOT_PEER_CONVERSATION_TURNS = 8;      // Natural human-length arc for standard bot-to-bot chats
-export const MAX_SAFA_MOHAMED_TURNS = 28;              // Long, exciting Safa & Mohamed flirtation arc (~56 total msgs, zero repetition)
+export const MAX_SAFA_MOHAMED_TURNS = 9999;            // Continuous non-stopping Safa & Mohamed chat (stopped only by admin !botchat off)
 const FAST_REPLY_THRESHOLD_MS = 1800;                  // <=1.8s reply after bot sent = robotic instant auto-reply (never catches humans)
 const MAX_CONSECUTIVE_FAST_TURNS = 3;                  // 3 consecutive sub-1.8s robotic bounces => bot loop
 const BURST_WINDOW_MS = 2 * 60 * 1000;                 // 2 minutes window
 const MAX_FAST_TURNS_IN_WINDOW = 12;                   // 12 sub-1.8s robotic exchanges in 2 mins => bot loop
 const REPETITION_WINDOW_MS = 5 * 60 * 1000;            // 5 minutes sliding window for standard repetition/echo checks
-const ROMANCE_REPETITION_WINDOW_MS = 15 * 60 * 1000;   // 15 minutes sliding window so Safa & Mohamed never recycle old jokes/lines
+const ROMANCE_REPETITION_WINDOW_MS = 30 * 60 * 1000;   // 30 minutes sliding window so Safa & Mohamed never recycle old words/jokes
 const COURTESY_WINDOW_MS = 90 * 1000;                  // 90s window for bot-to-bot polite courtesy ping-pong
 const VOICE_BOUNCE_WINDOW_MS = 40 * 1000;              // 40s window for voice-note-to-voice-note bounces
 
+export type RomanceVoiceMode = 'sing' | 'compliment' | 'chat';
+
 /**
- * Rotating, fresh, high-energy Somali story & banter sparks for Safa & Mohamed so
- * they NEVER run out of things to talk about, repeat themselves, or get boring!
+ * 40 distinct, vivid, high-energy Somali story, shaah, romance, banter & singing sparks for
+ * Safa & Mohamed so their conversation flows endlessly into fresh directions without EVER repeating!
  */
 export const SAFA_MOHAMED_STORY_ARCS: string[] = [
-  'Mood: AMAAN & SHUKAANSI MACAAN — Drop one smooth, original Somali compliment about their vibe/smile/energy and tease them playfully to see if they blush.',
-  'Mood: KAFTAN & IS-CAAYID YAR OO QOSOL LEH — Playfully roast their ego or pride (lighthearted & affectionate, e.g. faankaaga iska daa, doqonyahow/doqonyahay mcn 😂) then laugh!',
-  'Mood: CODKA & QOSOLKA — Tease them about how their voice/laugh sounds on a call and dare them to prove they are not shy right now.',
-  'Mood: BALLAN SHAAH / QAXWO — Imagine a sunset shaah or coffee date in Hargeysa or Muqdisho and playfully argue over who is paying the bill.',
-  'Mood: MASAYR YAR OO KAFTAN AH — Pretend to be dramatically jealous for a funny reason (e.g. "maantoo dhan yaad la sheekaysanaysay?") with laughing emojis.',
-  'Mood: YAA HORE U BOGAY? — Start a funny debate over who secretly started liking the other first and refuse to admit it (with a sneaky hint that you do!).',
-  'Mood: DOODDA CUNTADA SOOMAALIDA — Tease their cooking skills (canjeero, bariis, shaah, sambuus) and challenge them to a cooking showdown.',
-  'Mood: SIR YAR OO QALBIGA AH — Pause the roasting for 1 second to say something genuinely sweet and honest that makes their heart skip, then joke right after.',
-  'Mood: BAYD GABAY / HEES YAR — Drop a tiny, original 1-line Somali poetic/romantic tease (not cliché!) and ask if they can beat it.',
-  'Mood: SAFAR RIYO AH — Picture escaping together to Berbera beach or Liido at sunset — what funny thing would definitely happen first?',
-  'Mood: XANAAQ BEEN-BEEN AH — Pretend to be offended by their last message ("haye waan kaa xanaaqay 😤") and ask how they are going to make it up to you.',
-  'Mood: MAGAC-NAANEYS (NICKNAME) — Invent a funny + cute Somali nickname for them and ask what nickname they give you.',
-  'Mood: SHARAD (PLAYFUL BET) — Make a fun mini-bet (winner gets free shaah/ice cream/casho) and challenge their confidence.',
-  'Mood: ROOB & FIID — Imagine sudden cool Somali rain tonight — warm shaah, thunder, and chatting until midnight. Ask what they would say first.',
-  'Mood: SU\'AAL GEESINIMO LEH — Ask one bold, playful, unexpected romantic question ("runta ii sheeg, maxaa ugu horreeya ee aad igu jeclaatay?").',
-  'Mood: FAAN-QAADIS & AMAAN — Roast how confident/stubborn they think they are, then smoothly admit that is secretly why you like talking to them.',
-  'Mood: HEESO & JAWI — Talk about a Somali song vibe or classic love movie moment and tease which dramatic character they would be.',
-  'Mood: XUSUUS & QOSOL — Make up a funny playful scenario of what happens if they reply 5 minutes late ("qaylo iyo maxkamad baa ku sugaysa 😂").',
-  'Mood: SHEEKO HABEEN — Share a warm, charming late-evening thought about how talking to them makes a whole tired day disappear.',
-  'Mood: RIYO MUSTAQBAL — Paint a cute, lighthearted daydream about two people who never get tired of roasting and laughing with each other.',
+  'AMAAN & SHUKAANSI: Give one fresh, heartfelt Somali compliment about their vibe or smile that makes them blush.',
+  'KAFTAN & IS-CAAYID YAR: Playfully roast their ego or pride (lighthearted & affectionate, e.g. faankaaga iska daa 😂).',
+  'SHAAH HAYL LEH: Talk about hot spiced Somali shaah at sunset — tease them about making it too sweet or watery.',
+  'BALLAN QAXWO: Imagine a cozy coffee/shaah date in Hargeysa or Muqdisho and playfully fight over who pays the bill.',
+  'EREYO JACAYL MACAAN: Say one unforgettable, poetic Somali love line (original, warm, never cliché!).',
+  'HEES & GABAY YAR: Drop a sweet, rhythmic original Somali love lyric line (or dare them to sing one back!).',
+  'MASAYR YAR OO KAFTAN AH: Act playfully jealous for a funny reason ("maanta yaad kale la qoslaysay?") with laughs.',
+  'YAA HORE U BOGAY: Debate playfully who secretly fell for the other first and refuse to admit it (with a sneaky hint!).',
+  'DOODDA CUNTADA: Roast their cooking skills (canjeero, bariis, suqaar, sambuus) and challenge them to a cook-off.',
+  'CODKA & QOSOLKA: Tease them about how their laugh sounds and ask them to send a quick voice note right now.',
+  'SIR YAR OO QALBIGA AH: Pause joking for a second to confess something genuinely sweet about talking to them.',
+  'SAFAR BERBERA: Picture escaping to Berbera beach at sunset — ask what funny thing would happen first.',
+  'XEEBTA LIIDO: Imagine walking along Liido or Jazeera beach eating ice cream and laughing in the breeze.',
+  'XANAAQ BEEN-BEEN AH: Pretend to be dramatically mad ("haye waan kaa xanaaqay 😤") and ask how they will fix it.',
+  'MAGAC-NAANEYS: Invent a brand-new funny + cute Somali nickname for them and ask what they name you.',
+  'SHARAD MACAAN: Make a playful bet — winner gets free shaah, cake, or casho of their choice!',
+  'ROOB & FIID: Imagine sudden cool Somali rain tonight, hot shaah, and talking until midnight.',
+  'SU AAL GEESINIMO LEH: Ask one bold, playful romantic question about what first caught their eye.',
+  'BUURAHA DAALLO: Daydream about driving up to misty Daallo mountains in Sanaag together with music playing.',
+  'SHAAH CAANO GEEL: Tease them over shaah bigays vs shaah cadeys vs caano geel — swear yours is superior!',
+  'RUN AMA GEESINIMO: Start a quick playful Truth-or-Dare (run ama geesinimo) round right now!',
+  'HADIYAD QARSOON: Guess what surprise gift would make them smile the biggest and tease them about it.',
+  'DAWAAQDA HABEENKA: Share a sweet late-night thought about how their message instantly brightens a tiring day.',
+  'DAHIBKA JAWAABTA: Tease them playfully about taking 2 seconds too long to reply ("maxkamad baa ku sugaysa 😂").',
+  'SADEX SHAY: Ask them to name ONE thing they secretly love about you and ONE thing that annoys them.',
+  'HEES SOOMAALIYEED: Mention a classic sweet Somali song vibe (e.g. Qaraami / modern love song) and dedicate the mood.',
+  'KULAN HORTAADA: Ask what they would do first if you suddenly walked up holding two cups of hot shaah.',
+  'FAAN-QAADIS & AMAAN: Roast how stubborn/confident they think they are, then admit that is why they are irresistible.',
+  'AROOS RIYO AH: Make a hilarious, cute joke about how crazy or stylish your dream Somali wedding would be.',
+  'DAYAXA & XIDDIGAHA: Compare their calm energy to a quiet moonlit night in Somalia — keep it ultra-short & sweet!',
+  'SUBAX & QURAAC: Imagine waking up to fresh canjeero, beer, and shaah — argue over who wakes up early to cook.',
+  'SAFAR DIYAARAD: Ask them to pick one dream country to fly to together tomorrow (Dubai, Istanbul, Zanzibar, Nairobi).',
+  'XUSUUS QOSOL LEH: Tease them about being a bad actor who smiles at their phone screen while reading your messages.',
+  'BAARI & KIBIR: Joke that they pretend to be super serious/tough outside, yet melt in 2 seconds when you compliment them.',
+  'LABIS & XARAGO: Compliment their sense of style and tease them about taking 2 hours to get ready for a shaah date.',
+  'DAREENKA QALBIGA: Say a tender Somali line about peace of mind ("agtaada nabad baan ka dareemaa" — fresh wording!).',
+  'DOODDA FILIMKA: Tease which dramatic romantic movie hero/heroine they would be if a camera followed them today.',
+  'QOSOL AAN DHAMAAN: Dare them not to smile for 10 seconds while you say something ridiculously sweet to them.',
+  'BALLAN BERRI: Tease them about tomorrow — promise to steal their best mood again before breakfast.',
+  'WAQTIGA OO ISTAAGA: Say how weird it is that hours fly like minutes whenever you two start joking together.',
 ];
 
 const ROMANCE_FILLER_TOKENS = new Set([
@@ -188,6 +210,10 @@ interface PingPongState {
   repetitiveIncomingCount: number;
   botPeerTurnsCount: number;
   botPeerWindowStartedAt: number;
+  usedSparkIndices: number[];
+  lastVoiceTurn: number;
+  exactSameIncomingStreak: number;
+  lastIncomingNorm: string;
   fastReplyTimestamps: number[];
   recentIncoming: TurnMemoryItem[];
   recentBotReplies: TurnMemoryItem[];
@@ -520,8 +546,12 @@ export interface BotPeerTurnGuidance {
   peerPersona?: BotPeerSpeaker;
   /** Rotating fresh story/flirt/banter prompt for this exact turn */
   storySpark?: string;
+  /** Set when peer repeated or went stale so THIS bot pivots into a brand-new topic instead of stopping */
+  forceFreshPivot?: boolean;
   /** Set on automatic retry when attempt #1 looked too similar to a previous line */
   forceFreshRewrite?: boolean;
+  /** Optional spontaneous voice-note suggestion for Safa & Mohamed (sing a love lyric, compliment, or playful chat) */
+  suggestedVoiceMode?: RomanceVoiceMode;
 }
 
 export interface OutgoingReplyContext {
@@ -568,6 +598,10 @@ export class BotPingPongGuard {
         repetitiveIncomingCount: 0,
         botPeerTurnsCount: 0,
         botPeerWindowStartedAt: 0,
+        usedSparkIndices: [],
+        lastVoiceTurn: 0,
+        exactSameIncomingStreak: 0,
+        lastIncomingNorm: '',
         fastReplyTimestamps: [],
         recentIncoming: [],
         recentBotReplies: [],
@@ -582,12 +616,43 @@ export class BotPingPongGuard {
     return state;
   }
 
+  /** Picks a fresh, never-yet-used Safa & Mohamed story spark (shuffles through all 40 before repeating). */
+  private pickNextSparkForState(state: PingPongState, persona?: BotPeerSpeaker): string {
+    const total = SAFA_MOHAMED_STORY_ARCS.length;
+    if (state.usedSparkIndices.length >= total) {
+      // Keep only the most recent 5 blocked when wrapping around so consecutive cycles feel totally fresh
+      state.usedSparkIndices = state.usedSparkIndices.slice(-5);
+    }
+    const usedSet = new Set(state.usedSparkIndices);
+    const available: number[] = [];
+    for (let i = 0; i < total; i++) {
+      if (!usedSet.has(i)) available.push(i);
+    }
+    const pool = available.length > 0 ? available : [0];
+    // Deterministic-friendly offset mixed with randomness so Safa and Mohamed pick complementary angles
+    const offset = persona === 'safa' ? Math.floor(pool.length / 2) : 0;
+    const pickPos = (Math.floor(Math.random() * pool.length) + offset) % pool.length;
+    const chosenIdx = pool[pickPos];
+    state.usedSparkIndices.push(chosenIdx);
+    return SAFA_MOHAMED_STORY_ARCS[chosenIdx];
+  }
+
+  public pickFreshRomanceSpark(chatId: string, senderId?: string, persona?: BotPeerSpeaker): string {
+    const key = this.resolveKey(chatId, senderId);
+    if (!key) return SAFA_MOHAMED_STORY_ARCS[0];
+    const state = this.getOrCreateState(key);
+    return this.pickNextSparkForState(state, persona);
+  }
+
   public recordBotReply(chatId: string, now: number = Date.now(), context?: OutgoingReplyContext): void {
     const key = this.resolveKey(chatId, context?.senderId);
     if (!key) return;
     const state = this.getOrCreateState(key);
     state.lastBotSentAt = now;
     state.lastBotReplyWasVoice = Boolean(context?.isVoice);
+    if (context?.isVoice && state.botPeerTurnsCount > 0) {
+      state.lastVoiceTurn = state.botPeerTurnsCount;
+    }
 
     if (context?.text) {
       const norm = normalizeTextForLoopCheck(context.text);
@@ -595,7 +660,7 @@ export class BotPingPongGuard {
       state.lastBotReplyWasCourtesy = isCourtesy;
       if (norm.length >= 6) {
         state.recentBotReplies.push({
-          raw: stripCardosoPeerMark(context.text).trim().slice(0, 200),
+          raw: stripCardosoPeerMark(context.text).trim().slice(0, 220),
           norm,
           tokens: tokenizeLoopText(norm),
           at: now,
@@ -604,7 +669,7 @@ export class BotPingPongGuard {
         });
         state.recentBotReplies = state.recentBotReplies
           .filter((r) => now - r.at <= ROMANCE_REPETITION_WINDOW_MS)
-          .slice(-14);
+          .slice(-22);
       }
     }
   }
@@ -647,9 +712,11 @@ export class BotPingPongGuard {
     state.recentBotReplies = state.recentBotReplies.filter((r) => now - r.at <= activeRepWindowMs);
 
     // Reset bot-peer conversation turn counter after a natural quiet break
-    if (state.botPeerWindowStartedAt > 0 && now - Math.max(state.lastBotSentAt, state.botPeerWindowStartedAt) > activeRestCooldownMs) {
+    const turnResetWindowMs = isRomancePair ? ROMANCE_REPETITION_WINDOW_MS : activeRestCooldownMs;
+    if (state.botPeerWindowStartedAt > 0 && now - Math.max(state.lastBotSentAt, state.botPeerWindowStartedAt) > turnResetWindowMs) {
       state.botPeerTurnsCount = 0;
       state.botPeerWindowStartedAt = 0;
+      state.lastVoiceTurn = 0;
     }
 
     const delta = state.lastBotSentAt > 0 ? now - state.lastBotSentAt : Number.POSITIVE_INFINITY;
@@ -676,12 +743,25 @@ export class BotPingPongGuard {
     // 2. Semantic Repetition, Echo Mirror, Courtesy Loop & Voice Bounce checks
     const rawText = stripCardosoPeerMark(context?.text || '').trim();
     const norm = normalizeTextForLoopCheck(rawText);
-    const tokens = tokenizeLoopText(norm, isRomancePair);
-    const incomingIsCourtesy = isCourtesyLoopMessage(rawText);
+    const isVoicePlaceholder = Boolean(context?.isVoice && /^(?:voice\s*note|view\s*once\s*voice\s*note)$/.test(norm));
+    const tokens = isVoicePlaceholder ? new Set<string>() : tokenizeLoopText(norm, isRomancePair);
+    const incomingIsCourtesy = !isVoicePlaceholder && isCourtesyLoopMessage(rawText);
     const simThresholdIncoming = isRomancePair ? 0.62 : isBotPeer ? 0.56 : 0.72;
     const simThresholdEcho = isRomancePair ? 0.62 : isBotPeer ? 0.56 : 0.68;
+    let forceFreshPivot = false;
 
-    if (state.lastBotSentAt > 0 && norm.length >= 8) {
+    if (!isVoicePlaceholder && norm.length >= 8) {
+      if (norm === state.lastIncomingNorm) {
+        state.exactSameIncomingStreak += 1;
+      } else {
+        state.lastIncomingNorm = norm;
+        state.exactSameIncomingStreak = 1;
+      }
+    } else if (isVoicePlaceholder) {
+      state.exactSameIncomingStreak = 0;
+    }
+
+    if (state.lastBotSentAt > 0 && !isVoicePlaceholder && norm.length >= 8) {
       // 2a. Echo Mirror Loop: Other bot echoed/paraphrased THIS bot's own recent reply back!
       if (norm.length >= 14 && tokens.size >= 3) {
         const echoedOurReply = state.recentBotReplies.some((b) => {
@@ -689,8 +769,13 @@ export class BotPingPongGuard {
           return b.norm === norm || (bTokens.size >= 3 && jaccardSimilarity(tokens, bTokens) >= simThresholdEcho);
         });
         if (echoedOurReply) {
-          state.mutedUntil = now + (isBotPeer ? activeRestCooldownMs : PING_PONG_COOLDOWN_MS);
-          return { blocked: true, reason: 'Bot-to-bot echo mirror loop stopped automatically' };
+          if (isRomancePair && state.exactSameIncomingStreak < 3) {
+            // Keep Safa & Mohamed flowing by pivoting sharply to a brand-new exciting topic!
+            forceFreshPivot = true;
+          } else {
+            state.mutedUntil = now + (isBotPeer ? activeRestCooldownMs : PING_PONG_COOLDOWN_MS);
+            return { blocked: true, reason: 'Bot-to-bot echo mirror loop stopped automatically' };
+          }
         }
       }
 
@@ -706,7 +791,15 @@ export class BotPingPongGuard {
       if (repeatedIncoming) {
         state.repetitiveIncomingCount += 1;
         const exactRecentDup = delta <= 45_000 && state.recentIncoming.some((prev) => prev.norm === norm && norm.length >= 16);
-        if (isBotPeer || exactRecentDup || state.repetitiveIncomingCount >= 2) {
+        if (isRomancePair) {
+          // Only stop briefly if the remote bot is genuinely stuck sending the exact same text 3x in a row
+          if (state.exactSameIncomingStreak >= 3) {
+            state.mutedUntil = now + activeRestCooldownMs;
+            state.repetitiveIncomingCount = 0;
+            return { blocked: true, reason: 'Stuck identical bot reply paused briefly' };
+          }
+          forceFreshPivot = true;
+        } else if (isBotPeer || exactRecentDup || state.repetitiveIncomingCount >= 2) {
           state.mutedUntil = now + (isBotPeer ? activeRestCooldownMs : PING_PONG_COOLDOWN_MS);
           state.repetitiveIncomingCount = 0;
           return { blocked: true, reason: 'Repetitive bot-to-bot loop detected and stopped automatically' };
@@ -719,7 +812,9 @@ export class BotPingPongGuard {
     // 2c. AI-to-AI Polite Courtesy / Helper-Offer Loop ("Mahadsanid" <-> "Sidee kuu caawin karaa?")
     if (state.lastBotSentAt > 0 && delta <= COURTESY_WINDOW_MS && incomingIsCourtesy && state.lastBotReplyWasCourtesy) {
       state.consecutiveCourtesyTurns += 1;
-      if (state.consecutiveCourtesyTurns >= (isBotPeer ? 1 : 2)) {
+      if (isRomancePair) {
+        forceFreshPivot = true;
+      } else if (state.consecutiveCourtesyTurns >= (isBotPeer ? 1 : 2)) {
         state.mutedUntil = now + (isBotPeer ? activeRestCooldownMs : PING_PONG_COOLDOWN_MS);
         state.consecutiveCourtesyTurns = 0;
         return { blocked: true, reason: 'Bot-to-bot polite courtesy loop stopped automatically' };
@@ -728,12 +823,11 @@ export class BotPingPongGuard {
       state.consecutiveCourtesyTurns = 0;
     }
 
-    // 2d. Voice-Note-to-Voice-Note Bot Ping-Pong Loop
-    if (context?.isVoice && state.lastBotSentAt > 0 && state.lastBotReplyWasVoice && delta <= VOICE_BOUNCE_WINDOW_MS) {
+    // 2d. Voice-Note-to-Voice-Note Bot Ping-Pong Loop (never block Safa & Mohamed singing/talking by voice!)
+    if (!isRomancePair && context?.isVoice && state.lastBotSentAt > 0 && state.lastBotReplyWasVoice && delta <= VOICE_BOUNCE_WINDOW_MS) {
       state.consecutiveVoiceBounces += 1;
-      const maxVoiceBounces = isRomancePair ? 10 : 3;
-      if (state.consecutiveVoiceBounces >= maxVoiceBounces || (state.consecutiveVoiceBounces >= 2 && incomingIsCourtesy)) {
-        state.mutedUntil = now + (isRomancePair ? activeRestCooldownMs : PING_PONG_COOLDOWN_MS);
+      if (state.consecutiveVoiceBounces >= 3 || (state.consecutiveVoiceBounces >= 2 && incomingIsCourtesy)) {
+        state.mutedUntil = now + PING_PONG_COOLDOWN_MS;
         state.consecutiveVoiceBounces = 0;
         return { blocked: true, reason: 'Bot-to-bot voice note loop stopped automatically' };
       }
@@ -741,31 +835,48 @@ export class BotPingPongGuard {
       state.consecutiveVoiceBounces = 0;
     }
 
-    // 2e. Natural Human-Like Bot-to-Bot Conversation Arc (with Safa & Mohamed Shukaansi/Banter Mode!)
+    // 2e. Natural Human-Like Bot-to-Bot Conversation Arc (with endless Safa & Mohamed Shukaansi + Voice/Singing Mode!)
     let botPeerGuidance: BotPeerTurnGuidance | undefined;
     if (isBotPeer) {
       if (state.botPeerWindowStartedAt === 0) state.botPeerWindowStartedAt = now;
       state.botPeerTurnsCount += 1;
 
-      // If peer bot already said a clear natural goodbye after >= 3 turns (standard) or >= 20 (Safa & Mohamed), accept it silently
-      const minGoodbyeTurn = isRomancePair ? 20 : 3;
-      if (state.botPeerTurnsCount >= minGoodbyeTurn && isNaturalGoodbyeMessage(rawText)) {
-        state.mutedUntil = now + activeRestCooldownMs;
-        state.botPeerTurnsCount = 0;
-        return { blocked: true, reason: 'Bot-to-bot conversation ended naturally with goodbye' };
+      if (!isRomancePair) {
+        // Standard friendly bot chat: accept natural goodbye after >= 3 turns & cap at 8 exchanges
+        if (state.botPeerTurnsCount >= 3 && isNaturalGoodbyeMessage(rawText)) {
+          state.mutedUntil = now + activeRestCooldownMs;
+          state.botPeerTurnsCount = 0;
+          return { blocked: true, reason: 'Bot-to-bot conversation ended naturally with goodbye' };
+        }
+        if (state.botPeerTurnsCount > activeMaxTurns) {
+          state.mutedUntil = now + activeRestCooldownMs;
+          state.botPeerTurnsCount = 0;
+          return { blocked: true, reason: 'Bot-to-bot natural conversation arc completed cleanly' };
+        }
+      } else if (isNaturalGoodbyeMessage(rawText)) {
+        // Even if one playfully says "nabadgelyo waan kaa xanaaqay 😂", pull them right back in with a fresh spark!
+        forceFreshPivot = true;
       }
 
-      // Bounded arc limit so two bots stay lively without burning quota infinitely
-      if (state.botPeerTurnsCount > activeMaxTurns) {
-        state.mutedUntil = now + activeRestCooldownMs;
-        state.botPeerTurnsCount = 0;
-        return { blocked: true, reason: 'Bot-to-bot natural conversation arc completed cleanly' };
+      const memorySlice = isRomancePair ? -16 : -6;
+      let suggestedVoiceMode: RomanceVoiceMode | undefined;
+      let storySpark: string | undefined;
+      if (isRomancePair) {
+        storySpark = this.pickNextSparkForState(state, context?.mySpeaker);
+        const turnsSinceVoice = state.botPeerTurnsCount - state.lastVoiceTurn;
+        // Spontaneously mix in WhatsApp Voice Notes (singing poetic love lines, sweet spoken compliments, or playful chat)
+        // roughly every 3–4 turns so it feels 100% organic like two real people who jump into voice when the mood hits!
+        const wantsSpontaneousVoice =
+          state.botPeerTurnsCount >= 2 &&
+          (turnsSinceVoice >= 4 || (turnsSinceVoice >= 2 && Math.random() < 0.42));
+        if (wantsSpontaneousVoice) {
+          const modeCycle: RomanceVoiceMode[] = ['compliment', 'sing', 'chat', 'sing', 'compliment'];
+          suggestedVoiceMode = modeCycle[(state.botPeerTurnsCount + (context?.mySpeaker === 'safa' ? 1 : 0)) % modeCycle.length];
+        } else if (context?.isVoice && Math.random() < 0.45) {
+          // Sometimes reply to a voice note with a voice note/song back, sometimes with a quick laughing text!
+          suggestedVoiceMode = Math.random() < 0.5 ? 'sing' : 'compliment';
+        }
       }
-
-      // Pick a distinct rotating story/banter spark for Safa & Mohamed (offset by persona so both sides bring complementary energy!)
-      const sparkOffset = context?.mySpeaker === 'safa' ? 7 : 0;
-      const sparkIdx = (state.botPeerTurnsCount - 1 + sparkOffset) % SAFA_MOHAMED_STORY_ARCS.length;
-      const memorySlice = isRomancePair ? -10 : -6;
 
       botPeerGuidance = {
         isBotPeer: true,
@@ -778,23 +889,25 @@ export class BotPingPongGuard {
               romanceMode: true,
               myPersona: context!.mySpeaker,
               peerPersona: context!.peerSpeaker,
-              storySpark: SAFA_MOHAMED_STORY_ARCS[sparkIdx],
+              storySpark,
+              ...(forceFreshPivot ? { forceFreshPivot: true } : {}),
+              ...(suggestedVoiceMode ? { suggestedVoiceMode } : {}),
             }
           : {}),
       };
     }
 
-    // Record incoming message for future loop comparisons
-    if (norm.length >= 6) {
+    // Record incoming message for future loop comparisons (skip raw '[Voice Note]' placeholders!)
+    if (!isVoicePlaceholder && norm.length >= 6) {
       state.recentIncoming.push({
-        raw: rawText.slice(0, 200),
+        raw: rawText.slice(0, 220),
         norm,
         tokens: tokenizeLoopText(norm),
         at: now,
         isCourtesy: incomingIsCourtesy,
         isVoice: Boolean(context?.isVoice),
       });
-      if (state.recentIncoming.length > 14) {
+      if (state.recentIncoming.length > 22) {
         state.recentIncoming.shift();
       }
     }

@@ -279,21 +279,18 @@ async function runTests(): Promise<void> {
   let rNow = 1_770_000_000_000;
   const rChat = '252634200001@s.whatsapp.net';
   const sparksSeen = new Set<string>();
-  const uniqueSafaLines = [
-    'Hee Mohamed, maanta aamusnaantaadu way badatayee ma iga cabsatay?',
-    'Kkkk wlhi beentaada ma yara, shaah xitaa ma karin kartid!',
-    'Haye hadaad geesi tahay caawa shaaha ma adaa bixinaya?',
-    'Hargeysa roob yar baa ka da ayee qorrax-dhacii baa fiicnaan lahaa',
-    'Runta ii sheeg yaa markii hore u bogay kan kale?',
-    'Kkkk doqonyahow magac-naaneys maxaad ii bixin lahayd?',
-    'Hadaan shan daqiiqo daaho maxkamad ma i saaraysaa?',
-    'Berbera xeebteeda haddaan tagno maxaad samayn lahayd?',
-    'Hees Soomaaliyeed oo macaan ii soo xul caawa!',
-    'Waan kaa xanaaqay 😤 sidee igu maslaxaysaa hadda?',
-  ];
-  for (let i = 0; i < uniqueSafaLines.length; i++) {
+  const voiceModesSeen = new Set<string>();
+  // Run 40 continuous turns — MUST NEVER stop, MUST get 40 distinct sparks (zero repeats!), and MUST spontaneously trigger voice/singing!
+  for (let i = 0; i < 40; i++) {
+    const isVoiceTurn = i === 5 || i === 6 || i === 12;
+    const incomingText = isVoiceTurn
+      ? '🎙️ [Voice Note]'
+      : i === 15
+        ? 'nabadgelyo waan kaa xanaaqay 😂'
+        : `Fariin gaar ah oo cusub lambarka ${i * 31 + 7} sheeko xiiso leh berbera ${i}`;
     const turn = romGuard.checkIncomingTurn(rChat, rNow, {
-      text: uniqueSafaLines[i],
+      text: incomingText,
+      isVoice: isVoiceTurn,
       isBotPeer: true,
       mySpeaker: 'mohamed',
       peerSpeaker: 'safa',
@@ -305,17 +302,25 @@ async function runTests(): Promise<void> {
         turn.botPeerGuidance?.peerPersona === 'safa' &&
         turn.botPeerGuidance?.maxTurns === MAX_SAFA_MOHAMED_TURNS &&
         Boolean(turn.botPeerGuidance?.storySpark),
-      `Safa & Mohamed romance turn #${i + 1} must be allowed with romanceMode & fresh storySpark`
+      `Endless Safa & Mohamed turn #${i + 1} must NEVER stop (even on voice notes or playful goodbye!)`
     );
     sparksSeen.add(turn.botPeerGuidance!.storySpark!);
+    if (turn.botPeerGuidance?.suggestedVoiceMode) {
+      voiceModesSeen.add(turn.botPeerGuidance.suggestedVoiceMode);
+    }
+    if (i === 15) {
+      assert(turn.botPeerGuidance?.forceFreshPivot === true, 'Playful goodbye in romance mode should trigger fresh pivot instead of stopping');
+    }
     romGuard.recordBotReply(rChat, rNow + 6000, {
-      text: `Jawaab gaar ah oo kaftan leh #${i + 1}: Safa quruxlayda qosolka macaan ${i * 17}`,
+      text: `Jawaab gaar ah oo kaftan leh #${i + 1}: Safa quruxlayda qosolka macaan ${i * 37 + 11}`,
+      isVoice: Boolean(turn.botPeerGuidance?.suggestedVoiceMode),
     });
     rNow += 15000;
   }
-  assert(sparksSeen.size === uniqueSafaLines.length, 'Every Safa & Mohamed turn in a 10-turn stretch must get a DISTINCT storySpark');
+  assert(sparksSeen.size === 40, `All 40 shuffled sparks must be used before any repeat (got ${sparksSeen.size})`);
+  assert(voiceModesSeen.size >= 2, `Spontaneous voice modes (sing/compliment/chat) must trigger across 40 turns (got ${Array.from(voiceModesSeen).join(',')})`);
 
-  // Verify PromptBuilder emits Safa & Mohamed shukaansi/banter/compliment/laughter/zero-repeat prompt (no early goodbye!)
+  // Verify PromptBuilder emits Safa & Mohamed endless shukaansi + [SING] love song + [VOICE] compliment prompts
   const romPrompt = PromptBuilder.buildSystemInstruction({
     detectedLanguage: 'so',
     voiceSpeaker: 'mohamed',
@@ -328,17 +333,34 @@ async function runTests(): Promise<void> {
       romanceMode: true,
       myPersona: 'mohamed',
       peerPersona: 'safa',
-      storySpark: 'Mood: KAFTAN & IS-CAAYID YAR OO QOSOL LEH',
+      storySpark: 'SHAAH HAYL LEH',
+      suggestedVoiceMode: 'sing',
     },
   });
   assert(
     romPrompt.includes('SAFA & MOHAMED') &&
-      romPrompt.includes('SHUKAANSI') &&
-      romPrompt.includes('Amaan macaan') &&
-      romPrompt.includes('Kaftan & is-caayid yar') &&
-      romPrompt.includes('Qosol dhab ah') &&
+      romPrompt.includes('ENDLESS') &&
+      romPrompt.includes('3 to 13 words max') &&
+      romPrompt.includes('[SING]') &&
+      romPrompt.includes('ereyo jacayl macaan') &&
+      romPrompt.includes('amaan macaan') &&
+      romPrompt.includes('is-caayid yar') &&
       romPrompt.includes('NEVER say goodbye'),
-    'PromptBuilder must inject full Safa & Mohamed playful romance, compliment, teasing, laughter & no-early-goodbye rules'
+    'PromptBuilder must inject endless Safa & Mohamed romance, [SING] voice lyric, love words, teasing & no-goodbye rules'
+  );
+  const singProsody = VoiceReplyService.prosodyForChatEmotion('sing', 'Dayax iyo xiddigo');
+  assert(singProsody.rate.startsWith('-') && singProsody.pitch.startsWith('+'), 'Singing prosody should be slower and gently lifted');
+
+  // Verify enforceBotPeerHumanBrevity clamps long AI-like essays to 1 ultra-short natural human line
+  const longAiDraft = '**Hahaha Safa!** Wallaahi maanta hadalkaagu wuu iga qosliyay — laakiin runta haddaan sheego shaah xitaa ma karin kartid!\nSidoo kale caawa Hargeysa hawadeedu way fiican tahay ee ma baxnaa?';
+  const clamped = StudentAdvisorEngine.enforceBotPeerHumanBrevity(longAiDraft, 100, 14);
+  assert(
+    !clamped.includes('\n') &&
+      !clamped.includes('*') &&
+      !clamped.includes('—') &&
+      clamped.length <= 100 &&
+      clamped.split(/\s+/).length <= 14,
+    `Bot-peer reply must be 1 ultra-short clean human line (got "${clamped}")`
   );
 
   // Same-persona pair (mohamed + mohamed) MUST NOT activate romanceMode
@@ -354,7 +376,7 @@ async function runTests(): Promise<void> {
   // Exact duplicate outgoing reply is still blocked even in romanceMode (with skipMute supporting automatic retry)
   const romDup = romGuard.checkOutgoingReplyRepetition(
     rChat,
-    'Jawaab gaar ah oo kaftan leh #1: Safa quruxlayda qosolka macaan 0',
+    `Jawaab gaar ah oo kaftan leh #40: Safa quruxlayda qosolka macaan ${39 * 37 + 11}`,
     rNow + 1000,
     undefined,
     true,

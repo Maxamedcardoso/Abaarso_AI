@@ -22,7 +22,6 @@ import {
   BotPingPongGuard,
   botPeerRegistry,
   checkBotPeerIncoming,
-  SAFA_MOHAMED_STORY_ARCS,
   stripCardosoPeerMark,
 } from './bot-peer-guard.js';
 import {
@@ -3399,8 +3398,8 @@ SHURUUCDA DUGSIIYA:
         const mySpk = VoiceReplyService.getDefaultSpeaker(this.tenantId);
         const defaultOpener =
           mySpk === 'safa'
-            ? 'Hee Mohamed, maanta aamusnaantaadu way badatayee ma anigaad iga cabsatay mise qalbigaagaa iska mashquulsan? 😏😂'
-            : 'Hee Safa, wallaahi maanta jawigu wuu qaboobaa laakiin magacaaga markaan arkay ayuu diiray — war maxaad qabanaysaa boqorad? 😌😂';
+            ? 'hee mohamed maanta ma iga cabsatay? 😏😂'
+            : 'hee safa maanta xagee ku maqnayd mcn? 😌';
         const opener = (romanceStartMatch[2] || '').trim() || defaultOpener;
         botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
         if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
@@ -3409,9 +3408,10 @@ SHURUUCDA DUGSIIYA:
         this.pingPongGuard.recordBotReply(targetJid, Date.now(), { text: opener, isVoice: false });
         await transport.sendMessage(
           message.chatId,
-          `💘 *Sheekada Safa & Mohamed (Shukaansi & Kaftan) waa la bilaabay* \`${targetJid}\`!\n` +
+          `💘 *Sheekada Safa & Mohamed (Aan Istaagayn + Cod & Hees!) waa la bilaabay* \`${targetJid}\`!\n` +
           `• Fariinta koowaad: _"${opener}"_\n` +
-          `• _Labada bot waxay si toos ah isku amaanayaan, isku kaftamayaan, u qoslayaan, sheekadana sii wadayaan iyadoon celcelin jirin!_`,
+          `• _Hadallo gaagaaban oo dabiici ah, shaah, ereyo jacayl macaan, amaan, kaftan, qosol, iyo marbay iyagu doonaan cod & heeso jacayl (0% celcelin)!_\n` +
+          `• _Si aad u joojiso mar kasta qor:_ \`!botchat off\``,
           { replyToMessageId: message.id }
         );
         return { handled: true, reason: 'Safa & Mohamed romance bot chat started' };
@@ -3437,7 +3437,7 @@ SHURUUCDA DUGSIIYA:
         message.chatId,
         `🤖 *Sheekada Laba Bot (Human-Like & Safa 💘 Mohamed)*\n\n` +
         `• *Xaaladda hadda:* ${isOn ? '✅ SHIDAN (Sidii dadka · 0% celcelin)' : '🚫 XIDHAN'}\n` +
-        `• *Safa + Mohamed:* Marka mid \`!setvoice safa\` yahay midna \`!setvoice maxamed\`, **si toos ah** ayay isku shukaansadaan, is amaanan, iska kaftamaan, qoslaan, sheekadana sii wadaan!\n\n` +
+        `• *Safa + Mohamed:* Marka mid \`!setvoice safa\` yahay midna \`!setvoice maxamed\`, **si toos ah oo aan istaagayn** ayay isku shukaansadaan (hadallo gaagaaban, shaah, ereyo jacayl macaan, amaan, kaftan, qosol, iyo cod/heeso jacayl markay doonaan)!\n\n` +
         `• \`!botchat on\` — Shid sheekada dabiiciga ah ee labada bot\n` +
         `• \`!botchat off\` — Xidh (laba bot isuma jawaabaan)\n` +
         `• \`!botchat shukaansi 25263xxxxxxx\` — Toos u bilow shukaansi & kaftan xiiso leh!\n` +
@@ -5008,53 +5008,58 @@ SHURUUCDA DUGSIIYA:
         { romanceMode: isRomanceBotChat, skipMute: isRomanceBotChat }
       );
       if (outRepCheck.blocked && isRomanceBotChat && botPeerGuidance) {
-        try {
-          console.log(`🔄 [BotPeerGuard:${this.tenantId}] Safa & Mohamed draft looked similar — regenerating a brand-new creative reply!`);
-          const altSparkIdx = (botPeerGuidance.turnIndex + 3 + Math.floor(Math.random() * SAFA_MOHAMED_STORY_ARCS.length)) % SAFA_MOHAMED_STORY_ARCS.length;
-          const retryResult = await this.engine.processMessage({
-            rawSenderId: message.senderId,
-            chatId: message.chatId,
-            isGroup: message.isGroup,
-            content: queryText,
-            timestamp: message.rawTimestamp,
-            media: (message as any).media,
-            forceVoiceReply: hasVoiceCommand,
-            forbidVoiceReply: hasCardosoText,
-            hasCardosoMention: hasCardosoText,
-            isDirectGroupTag: isStealthGroupTag,
-            isReplyingToEditedPhoto: Boolean(message.isReplyingToEditedPhoto),
-            quotedText: message.quotedText,
-            isSticker: Boolean(message.isSticker),
-            rawContent: text,
-            senderName: message.senderName,
-            whatsappContext,
-            preferredVoiceSpeaker: explicitVoiceSpeakerOverride,
-            botPeerGuidance: {
-              ...botPeerGuidance,
-              storySpark: SAFA_MOHAMED_STORY_ARCS[altSparkIdx],
-              forceFreshRewrite: true,
-              recentOwnTexts: [...botPeerGuidance.recentOwnTexts, trimmedReply].slice(-10),
-            },
-          });
-          const retryTrimmed = (retryResult.replyText || '').trim();
-          if (retryTrimmed && !retryTrimmed.includes('[SILENCE]')) {
-            outRepCheck = this.pingPongGuard.checkOutgoingReplyRepetition(
-              message.chatId,
-              retryTrimmed,
-              Date.now(),
-              message.senderId,
-              true,
-              { romanceMode: true, skipMute: false }
-            );
-            if (!outRepCheck.blocked) {
-              advisorResult.replyText = retryResult.replyText;
-              if (retryResult.replyMedia !== undefined) {
-                advisorResult.replyMedia = retryResult.replyMedia;
+        const triedDrafts = [trimmedReply];
+        for (let attempt = 1; attempt <= 2 && outRepCheck.blocked; attempt++) {
+          try {
+            console.log(`🔄 [BotPeerGuard:${this.tenantId}] Safa & Mohamed draft looked similar (retry ${attempt}/2) — picking a brand-new spark!`);
+            const freshSpark = this.pingPongGuard.pickFreshRomanceSpark(message.chatId, message.senderId, botPeerGuidance.myPersona);
+            const retryResult = await this.engine.processMessage({
+              rawSenderId: message.senderId,
+              chatId: message.chatId,
+              isGroup: message.isGroup,
+              content: queryText,
+              timestamp: message.rawTimestamp,
+              media: (message as any).media,
+              forceVoiceReply: hasVoiceCommand,
+              forbidVoiceReply: hasCardosoText,
+              hasCardosoMention: hasCardosoText,
+              isDirectGroupTag: isStealthGroupTag,
+              isReplyingToEditedPhoto: Boolean(message.isReplyingToEditedPhoto),
+              quotedText: message.quotedText,
+              isSticker: Boolean(message.isSticker),
+              rawContent: text,
+              senderName: message.senderName,
+              whatsappContext,
+              preferredVoiceSpeaker: explicitVoiceSpeakerOverride,
+              botPeerGuidance: {
+                ...botPeerGuidance,
+                storySpark: freshSpark,
+                forceFreshPivot: true,
+                forceFreshRewrite: true,
+                recentOwnTexts: [...botPeerGuidance.recentOwnTexts, ...triedDrafts].slice(-16),
+              },
+            });
+            const retryTrimmed = (retryResult.replyText || '').trim();
+            if (retryTrimmed && !retryTrimmed.includes('[SILENCE]')) {
+              triedDrafts.push(retryTrimmed);
+              outRepCheck = this.pingPongGuard.checkOutgoingReplyRepetition(
+                message.chatId,
+                retryTrimmed,
+                Date.now(),
+                message.senderId,
+                true,
+                { romanceMode: true, skipMute: true }
+              );
+              if (!outRepCheck.blocked) {
+                advisorResult.replyText = retryResult.replyText;
+                if (retryResult.replyMedia !== undefined) {
+                  advisorResult.replyMedia = retryResult.replyMedia;
+                }
+                trimmedReply = retryTrimmed;
               }
-              trimmedReply = retryTrimmed;
             }
-          }
-        } catch {}
+          } catch {}
+        }
       }
       if (outRepCheck.blocked) {
         console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${outRepCheck.reason} (${message.chatId})`);
@@ -5062,24 +5067,28 @@ SHURUUCDA DUGSIIYA:
       }
     }
 
-    // Human-like reading & typing pacing when chatting with another bot on live WhatsApp (never instant robotic spam!)
-    if (isPeerBotConversation && this.resolveBurstWindowMs(transport) > 0) {
-      const humanDelayMs = isRomanceBotChat
-        ? 5000 + Math.floor(Math.random() * 4000)
-        : 4000 + Math.floor(Math.random() * 3000);
-      await new Promise((resolve) => setTimeout(resolve, humanDelayMs));
-    }
-
-    // In stealth human group tag mode, NEVER leak technical AI error/quota banners into a group!
+    // Never leak technical AI error/quota banners into a bot-to-bot chat or stealth group tag!
     if (
-      isStealthGroupTag &&
+      (isStealthGroupTag || isPeerBotConversation) &&
       (trimmedReply.includes('CARDOSO AI Error') ||
         trimmedReply.includes('Zero-Cost Safeguard') ||
         trimmedReply.includes('API key is missing') ||
         trimmedReply.includes('Gemini API request failed'))
     ) {
-      console.warn(`🔇 [Router Group Stealth] Suppressed AI error banner in ${message.chatId} to keep human cover.`);
-      return { handled: false, reason: 'Group stealth error suppressed' };
+      console.warn(`🔇 [Router Stealth] Suppressed AI error banner in ${message.chatId} to keep human cover.`);
+      return { handled: false, reason: 'Stealth error suppressed' };
+    }
+
+    // Human-like reading, typing & voice-recording pacing when chatting with another bot on live WhatsApp
+    if (isPeerBotConversation && this.resolveBurstWindowMs(transport) > 0) {
+      const isVoiceOut = advisorResult.replyMedia?.type === 'audio';
+      const isRelaxedBreather = isRomanceBotChat && botPeerGuidance && botPeerGuidance.turnIndex % 25 === 0;
+      const humanDelayMs = isRelaxedBreather
+        ? 10000 + Math.floor(Math.random() * 6000)
+        : isRomanceBotChat
+          ? (isVoiceOut ? 7000 + Math.floor(Math.random() * 5000) : 5000 + Math.floor(Math.random() * 5000))
+          : 4000 + Math.floor(Math.random() * 3000);
+      await new Promise((resolve) => setTimeout(resolve, humanDelayMs));
     }
 
     console.log(`\n📤 [Router:${this.tenantId}] Jawaabta waxaa loo dirayaa WhatsApp (${message.chatId}): "${advisorResult.replyText.substring(0, 80)}..."`);

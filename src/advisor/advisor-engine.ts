@@ -59,7 +59,9 @@ export interface ProcessMessageInput {
     myPersona?: 'safa' | 'mohamed';
     peerPersona?: 'safa' | 'mohamed';
     storySpark?: string;
+    forceFreshPivot?: boolean;
     forceFreshRewrite?: boolean;
+    suggestedVoiceMode?: 'sing' | 'compliment' | 'chat';
   };
 }
 
@@ -166,6 +168,57 @@ export class StudentAdvisorEngine {
     }
     const lastSpace = slice.lastIndexOf(' ');
     return (lastSpace > 40 ? slice.slice(0, lastSpace) : slice).trim();
+  }
+
+  /**
+   * Keeps bot-to-bot WhatsApp messages strictly ultra-short and indistinguishable from a real
+   * human texting quickly with one thumb: 1 line, no markdown/bullets/em-dashes, ~3-15 words.
+   */
+  public static enforceBotPeerHumanBrevity(text: string, maxChars: number = 110, maxWords: number = 15): string {
+    let clean = (text || '')
+      .replace(/\*\*/g, '')
+      .replace(/[*_`~]/g, '')
+      .replace(/^\s*[-•]\s+/gm, '')
+      .replace(/\s*[—–]\s*/g, ', ')
+      .replace(/^["'“”]+|["'“”]+$/g, '')
+      .trim();
+    if (!clean) return clean;
+    // Collapse to the first non-empty line (real WhatsApp quick text)
+    const firstLine = clean
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .find(Boolean) || clean;
+    clean = firstLine.replace(/\s+/g, ' ').trim();
+
+    // If multiple sentences exceed the soft limit, keep just the punchy first complete thought (avoid chopping right after a tiny 2-word opener like "Kkkk Safa!")
+    if (clean.length > maxChars || clean.split(' ').length > maxWords) {
+      const sentenceMatch = clean.match(/^(.{28,}?[.!?؟](?:\s*[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]+)*)(?:\s+|$)/u);
+      if (sentenceMatch && sentenceMatch[1].trim().length <= maxChars + 10) {
+        clean = sentenceMatch[1].trim();
+      }
+    }
+
+    // Hard word cap (never cut mid-word)
+    const words = clean.split(' ').filter(Boolean);
+    if (words.length > maxWords) {
+      clean = words.slice(0, maxWords).join(' ').replace(/[,;:]+$/, '').trim();
+    }
+
+    // Hard character cap at clean boundary
+    if (clean.length > maxChars) {
+      const slice = clean.slice(0, maxChars);
+      const punctEnd = Math.max(slice.lastIndexOf('!'), slice.lastIndexOf('?'), slice.lastIndexOf('.'), slice.lastIndexOf('؟'));
+      if (punctEnd >= Math.floor(maxChars * 0.4)) {
+        clean = slice.slice(0, punctEnd + 1).trim();
+      } else {
+        const commaEnd = slice.lastIndexOf(',');
+        const spaceEnd = slice.lastIndexOf(' ');
+        const cut = commaEnd >= Math.floor(maxChars * 0.55) ? commaEnd : spaceEnd > 20 ? spaceEnd : maxChars;
+        clean = slice.slice(0, cut).replace(/[,;:]+$/, '').trim();
+      }
+    }
+
+    return clean;
   }
 
   public async processMessage(input: ProcessMessageInput): Promise<ProcessMessageOutput> {
@@ -917,7 +970,14 @@ export class StudentAdvisorEngine {
       Boolean(input.forceVoiceReply) ||
       /(?:@?cod\b|!cod\b|cod\s+i[si]oo?\s+duub|cod\s+ii?\s+duub|cod\s+ahaan|cod\s+ku\s+jawaab|cod\s+iigu\s+soo\s+jawaab|cod\s+iigu\s+jawaab)/i.test(content);
 
-    const wantsVoice = !isCardosoMentioned && (isExplicitVoiceCmd || media?.type === 'audio');
+    const romanceSuggestedVoice = isRomanceBotChat ? input.botPeerGuidance?.suggestedVoiceMode : undefined;
+    // In Safa & Mohamed romance mode, naturally mix crisp text & spontaneous voice notes (singing/compliments/chat)
+    // instead of getting locked into 100% voice forever once one voice note is sent!
+    let wantsVoice = !isCardosoMentioned && (
+      isRomanceBotChat
+        ? Boolean(isExplicitVoiceCmd || romanceSuggestedVoice)
+        : (isExplicitVoiceCmd || media?.type === 'audio')
+    );
 
     // 9. Build system instruction (includes language directive + role behavior + people recognition + custom knowledge)
     let learnedVocab: Array<{ word: string; frequency: number }> | undefined;
@@ -971,7 +1031,14 @@ export class StudentAdvisorEngine {
 
     // Spoken Voice Note Natural & Proportional Guidance:
     if (wantsVoice) {
-      enrichedPrompt = `[🎙️ SPOKEN VOICE NOTE MODE — NATURAL & PROPORTIONAL DIRECTIVE]:
+      if (isRomanceBotChat && romanceSuggestedVoice === 'sing') {
+        enrichedPrompt = `[🎙️ SINGING / POETIC LOVE VOICE NOTE]: Start with [SING] then write an original, sweet, rhythmic 2-3 short-line Somali love lyric/poem (14-28 words, NO emojis, NO markdown, NO intro text) so it sounds soulful and melodic as a voice note.\n\n${enrichedPrompt}`;
+      } else if (isRomanceBotChat && romanceSuggestedVoice === 'compliment') {
+        enrichedPrompt = `[🎙️ SWEET COMPLIMENT VOICE NOTE]: Start with [VOICE] then say ONE warm, heartfelt, smiling Somali compliment (6-16 words, NO emojis, NO markdown).\n\n${enrichedPrompt}`;
+      } else if (input.botPeerGuidance?.isBotPeer) {
+        enrichedPrompt = `[🎙️ QUICK VOICE REPLY]: Reply in ONE ultra-short, natural spoken Somali sentence (5-13 words max, 3-6 seconds, no emojis/markdown) — sound 100% like a real person sending a quick voice note.\n\n${enrichedPrompt}`;
+      } else {
+        enrichedPrompt = `[🎙️ SPOKEN VOICE NOTE MODE — NATURAL & PROPORTIONAL DIRECTIVE]:
 The user is listening to your answer as a SPOKEN AUDIO VOICE NOTE on WhatsApp.
 1. Answer ONLY what the user asked — do NOT bring in other topics or unasked background ("wixii la waydiiya kaliya ka jawaaba oo aan mowduuc kale dhex galin").
 2. Match your spoken answer length to the length/scope of their question ("hadalka aad ugu jawaabayso wuxuu ku waydiiyey intuu leeg yahay ugu jawaab"):
@@ -982,6 +1049,11 @@ The user is listening to your answer as a SPOKEN AUDIO VOICE NOTE on WhatsApp.
 3. Speak naturally like a real human caring friend on WhatsApp (no emojis, no markdown asterisks or bullet points, smooth spoken sentences).
 
 ${enrichedPrompt}`;
+      }
+    } else if (input.botPeerGuidance?.isBotPeer) {
+      const pivotTag = input.botPeerGuidance.forceFreshPivot ? ' PIVOT to a brand-new exciting topic!' : '';
+      const voiceHint = isRomanceBotChat ? ' (Or optionally prefix [VOICE]/[SING] to drop a spontaneous sweet voice note with no emojis.)' : '';
+      enrichedPrompt = `[Reply in ONE ultra-short real Somali WhatsApp line: 3-13 words max, under 95 chars, NO paragraphs, NO markdown, NO "—".${pivotTag}${voiceHint}]\n${enrichedPrompt}`;
     }
 
     // Audio Understanding Enhancement (Normal & View-Once / One-Click 1️⃣ Voice Notes):
@@ -1014,7 +1086,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     }
 
     // ── LIVE WEB SEARCH (100% Free) ──────────────────────────────────────────
-    if (!media && WebSearchService.shouldSearch(content)) {
+    if (!media && !isRomanceBotChat && WebSearchService.shouldSearch(content)) {
       const snippets = await WebSearchService.search(content);
       if (snippets.length > 0) {
         const searchContext = snippets.join('\n• ');
@@ -1027,7 +1099,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     const isLiveWhatsAppQuery =
       Boolean(input.whatsappContext?.groupInfo) &&
       /\b(imisa\s+qof|tirada|members?|group|kooxd?a|admin|maamul|goormaa|magaca|saacadd?u)\b/i.test(content);
-    if (!media && !isLiveWhatsAppQuery && content.trim().length >= 36 && ResponseCacheService.isCacheable(content)) {
+    if (!media && !input.botPeerGuidance?.isBotPeer && !isLiveWhatsAppQuery && content.trim().length >= 36 && ResponseCacheService.isCacheable(content)) {
       const cached = ResponseCacheService.get(content, lang, this.cacheScope);
       if (cached) {
         return {
@@ -1174,6 +1246,20 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       aiResult.text = aiResult.text.replace(/<!--\s*lead:\s*[\s\S]*?-->/gi, '').trim();
     }
 
+    // Detect spontaneous [SING] / [HEES] / [VOICE] / [COD] prefix chosen by Safa & Mohamed
+    let romanceVoiceTag: 'sing' | 'voice' | undefined;
+    if (isRomanceBotChat) {
+      const tagMatch = aiResult.text.match(/^\s*\[(SING|HEES|VOICE|COD)\]\s*/i);
+      if (tagMatch) {
+        const tag = tagMatch[1].toUpperCase();
+        romanceVoiceTag = (tag === 'SING' || tag === 'HEES') ? 'sing' : 'voice';
+        aiResult.text = aiResult.text.slice(tagMatch[0].length).trim();
+        if (!isCardosoMentioned) wantsVoice = true;
+      }
+      // Strip any stray inline tags defensively
+      aiResult.text = aiResult.text.replace(/\[(SING|HEES|VOICE|COD)\]/gi, '').trim();
+    }
+
     // Optional silence token handling from model output:
     // ONLY honor [SILENCE] when the ENTIRE response is literally the exact [SILENCE] token
     // AND the user did NOT ask an explicit question (prevents flash-lite models from over-silencing real chats!).
@@ -1197,28 +1283,59 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       }
       if (lang === 'so' || lang === 'mixed' || lang === 'other') {
         // Polish Somali / mixed replies & strictly block "ninyahow"/"niyow" and gender-mismatched vocatives!
+        const effectiveGender =
+          isRomanceBotChat && input.botPeerGuidance?.peerPersona
+            ? (input.botPeerGuidance.peerPersona === 'safa' ? 'female' : 'male')
+            : detectedGender;
         aiResult.text = polishSomaliReply(aiResult.text);
-        aiResult.text = sanitizeGenderedSomaliReply(aiResult.text, detectedGender);
+        aiResult.text = sanitizeGenderedSomaliReply(aiResult.text, effectiveGender);
       }
-      // Enforce crisp 1-3 short lines on casual Personal/Group text chat WITHOUT starving Gemini's thinking budget!
-      const isCasualTextOnly =
-        !wantsVoice &&
-        !asksDetailedExplanation &&
-        !media &&
-        this.tenantCategory !== 'business' &&
-        this.tenantCategory !== 'education' &&
-        !aiResult.text.includes('```');
-      if (isCasualTextOnly) {
-        aiResult.text = StudentAdvisorEngine.enforceCasualBrevity(
-          aiResult.text,
-          isGroup ? 2 : 3,
-          isGroup ? 220 : 340
-        );
+      // Enforce crisp brevity WITHOUT starving Gemini's thinking budget!
+      if (input.botPeerGuidance?.isBotPeer && !aiResult.text.includes('```')) {
+        const isSingingVoice = isRomanceBotChat && wantsVoice && (romanceVoiceTag === 'sing' || romanceSuggestedVoice === 'sing');
+        const isSpokenRomanceVoice = isRomanceBotChat && wantsVoice && !isSingingVoice;
+        if (isSingingVoice) {
+          // Keep poetic 2-4 line Somali love lyric flowing smoothly with soft commas for lyrical TTS pauses
+          const lyricClean = aiResult.text
+            .replace(/\*\*/g, '')
+            .replace(/[*_`~]/g, '')
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+            .replace(/\s*[—–]\s*/g, ', ')
+            .replace(/\n+/g, ', ')
+            .replace(/\s+/g, ' ')
+            .replace(/^["'“”]+|["'“”]+$/g, '')
+            .trim();
+          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(lyricClean, 230, 34);
+        } else if (isSpokenRomanceVoice) {
+          const spokenClean = aiResult.text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
+          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(spokenClean, 135, 20);
+        } else {
+          // Text turns: ultra-short 1-line human WhatsApp texting (88–116 chars, 12–15 words)
+          const turnIdx = input.botPeerGuidance.turnIndex || 1;
+          const maxChars = isRomanceBotChat ? (turnIdx % 3 === 0 ? 88 : turnIdx % 2 === 0 ? 104 : 116) : 115;
+          const maxWords = isRomanceBotChat ? (turnIdx % 3 === 0 ? 12 : 15) : 15;
+          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(aiResult.text, maxChars, maxWords);
+        }
+      } else {
+        const isCasualTextOnly =
+          !wantsVoice &&
+          !asksDetailedExplanation &&
+          !media &&
+          this.tenantCategory !== 'business' &&
+          this.tenantCategory !== 'education' &&
+          !aiResult.text.includes('```');
+        if (isCasualTextOnly) {
+          aiResult.text = StudentAdvisorEngine.enforceCasualBrevity(
+            aiResult.text,
+            isGroup ? 2 : 3,
+            isGroup ? 220 : 340
+          );
+        }
       }
     }
 
     // Store only longer factual responses in scoped cache so casual chat never repeats verbatim
-    if (!media && content.trim().length >= 36 && ResponseCacheService.isCacheable(content) && aiResult.text.length > 15 && !aiResult.text.includes('Error') && aiResult.text !== '[SILENCE]') {
+    if (!media && !input.botPeerGuidance?.isBotPeer && content.trim().length >= 36 && ResponseCacheService.isCacheable(content) && aiResult.text.length > 15 && !aiResult.text.includes('Error') && aiResult.text !== '[SILENCE]') {
       ResponseCacheService.set(content, lang, aiResult.text, undefined, this.cacheScope);
     }
 
@@ -1236,8 +1353,16 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     let replyMedia: OutgoingMedia | undefined;
 
     if (wantsVoice && aiResult.text !== '[SILENCE]' && (!this.planGuard || this.planGuard.checkFeature('voice').allowed)) {
-      let voiceEmotion = emotionResult.tone;
-      if (voiceEmotion === 'neutral' && userTurnSavedContent !== content) {
+      let voiceEmotion: string = emotionResult.tone;
+      if (isRomanceBotChat) {
+        if (romanceVoiceTag === 'sing' || romanceSuggestedVoice === 'sing') {
+          voiceEmotion = 'sing';
+        } else if (romanceSuggestedVoice === 'compliment') {
+          voiceEmotion = 'romantic';
+        } else {
+          voiceEmotion = 'happy';
+        }
+      } else if (voiceEmotion === 'neutral' && userTurnSavedContent !== content) {
         const transcriptEmotion = EmotionDetector.detect(userTurnSavedContent);
         if (transcriptEmotion.tone !== 'neutral') {
           voiceEmotion = transcriptEmotion.tone;
