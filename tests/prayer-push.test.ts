@@ -185,8 +185,8 @@ async function runPrayerPushTests(): Promise<void> {
   const dispatchGraceExisting = await pushService2.checkAndDispatchDuePrayers(novDhuhrGraceDate);
   assert(
     dispatchGraceExisting.duePrayer?.key === 'dhuhr' &&
-      dispatchGraceExisting.pushAttempted === 0 &&
-      dispatchGraceExisting.sseBroadcasted === false,
+    dispatchGraceExisting.pushAttempted === 0 &&
+    dispatchGraceExisting.sseBroadcasted === false,
     'Grace window must keep already-notified subscriber deduplicated'
   );
 
@@ -202,8 +202,8 @@ async function runPrayerPushTests(): Promise<void> {
   const dispatchGraceLate = await pushService2.checkAndDispatchDuePrayers(novDhuhrGraceDate);
   assert(
     dispatchGraceLate.duePrayer?.key === 'dhuhr' &&
-      dispatchGraceLate.pushAttempted === 1 &&
-      dispatchGraceLate.pushDelivered === 1,
+    dispatchGraceLate.pushAttempted === 1 &&
+    dispatchGraceLate.pushDelivered === 1,
     'Device inside 3-minute grace window after Render restart/cold-start must still receive prayer push'
   );
   const dispatchGraceLateDup = await pushService2.checkAndDispatchDuePrayers(novDhuhrGraceDate);
@@ -331,11 +331,11 @@ async function runPrayerPushTests(): Promise<void> {
     assert(swRes.status === 200, `/sw.js should return 200, got ${swRes.status}`);
     assert(
       swRes.text.includes('safeShowPrayerNotification') &&
-        swRes.text.includes('cardoso-ai-pwa-v10') &&
-        swRes.text.includes("'/app'") &&
-        swRes.text.includes("'/pwa/prayer-client.js'") &&
-        swRes.text.includes('ATHAN_AUDIO_ASSETS.map'),
-      '/sw.js should expose safeShowPrayerNotification, preserve cardoso-ai-pwa-v10 cache key, precache /app + /pwa/prayer-client.js + Adhan MP3s on install'
+      swRes.text.includes('cardoso-ai-pwa-v11') &&
+      swRes.text.includes("'/app'") &&
+      swRes.text.includes("'/pwa/prayer-client.js'") &&
+      swRes.text.includes('ATHAN_AUDIO_ASSETS.map'),
+      '/sw.js should expose safeShowPrayerNotification, preserve cardoso-ai-pwa-v11 cache key, precache /app + /pwa/prayer-client.js + Adhan MP3s on install'
     );
     new vm.Script(swRes.text, { filename: 'sw.js' });
     console.log('  ✅ PASS: /sw.js serves syntactically valid service worker with offline shell & notification fallback');
@@ -513,31 +513,31 @@ async function runPrayerPushTests(): Promise<void> {
     const bridgeTxt = fs.readFileSync(path.resolve('android-app/src/com/cardoso/ai/CardosoAndroidBridge.java'), 'utf8');
     assert(
       manifestTxt.includes('USE_EXACT_ALARM') &&
-        manifestTxt.includes('MY_PACKAGE_REPLACED') &&
-        manifestTxt.includes('SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED') &&
-        manifestTxt.includes('versionCode="5"') &&
-        manifestTxt.includes('versionName="1.0.4"'),
+      manifestTxt.includes('MY_PACKAGE_REPLACED') &&
+      manifestTxt.includes('SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED') &&
+      manifestTxt.includes('versionCode="5"') &&
+      manifestTxt.includes('versionName="1.0.4"'),
       'AndroidManifest must declare USE_EXACT_ALARM, MY_PACKAGE_REPLACED, exact-alarm state change receiver & v1.0.4 (versionCode="5")'
     );
     assert(
       receiverTxt.includes('postDirectBackupNotification') &&
-        receiverTxt.includes('ensureDefaultAlarmsScheduled') &&
-        receiverTxt.includes('extractBundledAudioOfflineSync') &&
-        receiverTxt.includes('triggerInstantTestAthan') &&
-        receiverTxt.includes('acquireHandoffWakeLock') &&
-        receiverTxt.includes('R.raw.athan_standard') &&
-        serviceTxt.includes('prepareBundledOfflinePlayer') &&
-        serviceTxt.includes('openRawResourceFd') &&
-        serviceTxt.includes('setWakeMode') &&
-        serviceTxt.includes('keepNotificationWithFallbackChime') &&
-        bridgeTxt.includes('public class CardosoAndroidBridge') &&
-        bridgeTxt.includes('playInstantNativeAthan') &&
-        bridgeTxt.includes('getNativeAthanDiagnostics') &&
-        bridgeTxt.includes('syncPrayerAlarms') &&
-        !mainActTxt.includes('private class CardosoAndroidBridge') &&
-        mainActTxt.includes('new CardosoAndroidBridge(this)') &&
-        mainActTxt.includes('LOAD_CACHE_ELSE_NETWORK') &&
-        mainActTxt.includes('protected void onResume()'),
+      receiverTxt.includes('ensureDefaultAlarmsScheduled') &&
+      receiverTxt.includes('extractBundledAudioOfflineSync') &&
+      receiverTxt.includes('triggerInstantTestAthan') &&
+      receiverTxt.includes('acquireHandoffWakeLock') &&
+      receiverTxt.includes('R.raw.athan_standard') &&
+      serviceTxt.includes('prepareBundledOfflinePlayer') &&
+      serviceTxt.includes('openRawResourceFd') &&
+      serviceTxt.includes('setWakeMode') &&
+      serviceTxt.includes('keepNotificationWithFallbackChime') &&
+      bridgeTxt.includes('public class CardosoAndroidBridge') &&
+      bridgeTxt.includes('playInstantNativeAthan') &&
+      bridgeTxt.includes('getNativeAthanDiagnostics') &&
+      bridgeTxt.includes('syncPrayerAlarms') &&
+      !mainActTxt.includes('private class CardosoAndroidBridge') &&
+      mainActTxt.includes('new CardosoAndroidBridge(this)') &&
+      mainActTxt.includes('LOAD_CACHE_ELSE_NETWORK') &&
+      mainActTxt.includes('protected void onResume()'),
       'Android APK must expose top-level public CardosoAndroidBridge, auto-arm offline alarms, play bundled R.raw Athan MP3 offline & online, and survive offline WebView boot'
     );
     console.log('  ✅ PASS: Push retry, EAT parity, offline PWA shell/AudioBuffer, Test buttons & Android APK v1.0.4 public bridge verified');

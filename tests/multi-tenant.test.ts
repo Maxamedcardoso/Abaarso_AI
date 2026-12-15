@@ -722,7 +722,132 @@ async function runTests() {
       (ownerCtx as any).transport = prevOwnerTrTest;
     }
 
-    console.log('✅ Test 7 passed: Multi-admin Basic Auth, /portal PIN & OTP login, and SaaS HTTP endpoints verified.');
+    // 6. Strict Per-Admin WhatsApp & Session Isolation (Admin B must NEVER see Owner's or Admin A's connected phone!)
+    const ownerLoginRes = await invokeServer('POST', '/api/public/portal-login', {
+      body: { phone: 'admin', pin: 'owner_master_pass' },
+    });
+    assert.strictEqual(ownerLoginRes.status, 200);
+    const ownerLoginData = ownerLoginRes.json();
+    assert.strictEqual(ownerLoginData.isPrimaryOwner, true);
+    assert.strictEqual(ownerLoginData.workspaceTenantId, 'owner');
+    const ownerToken = ownerLoginData.portalUrl.split('admin_token=')[1];
+
+    // Wrong password / STUDIO_PASSWORD paired with a sub-admin phone or unknown phone MUST NOT log in as Owner
+    const subWithOwnerPass = await invokeServer('POST', '/api/public/portal-login', {
+      body: { phone: '0634777888', pin: 'owner_master_pass' },
+    });
+    assert.strictEqual(subWithOwnerPass.status, 401, 'Sub-admin phone + Owner STUDIO_PASSWORD must be rejected');
+    const randomWithOwnerPass = await invokeServer('POST', '/api/public/portal-login', {
+      body: { phone: '0634666777', pin: 'owner_master_pass' },
+    });
+    assert.strictEqual(randomWithOwnerPass.status, 401, 'Unknown phone + Owner STUDIO_PASSWORD must be rejected');
+
+    // Duplicate admin phone number must be rejected
+    assert.throws(
+      () => registry.createAdminUser({ username: 'dup_phone_adm', password: 'pw1234', displayName: 'Dup', phoneNumber: '0634777888' }),
+      /horay ayaa Admin kale/i,
+      'Duplicate normalized admin phone number must be rejected'
+    );
+
+    // Simulate Owner WhatsApp connected as +252634000001
+    const ownerRealTr = ownerCtx.transport as any;
+    const origConnected = ownerRealTr?.connected;
+    const origGetBotNum = ownerRealTr?.getBotNumber;
+    if (ownerRealTr) {
+      ownerRealTr.connected = true;
+      ownerRealTr.getBotNumber = () => '252634000001';
+    }
+    try {
+      await ownerCtx.memory.saveBotConfig({ botName: 'OWNER BOT ONLY' });
+
+      // Owner sees their own connected number
+      const ownerStatus = (await invokeServer('GET', '/api/status', { headers: { 'x-admin-token': ownerToken } })).json();
+      assert.strictEqual(ownerStatus.isPrimaryOwner, true);
+      assert.strictEqual(ownerStatus.botNumber, '252634000001');
+      assert.strictEqual(ownerStatus.isConnected, true);
+
+      // Staff Admin (0634777888) MUST NOT see Owner's connected number or contacts
+      assert.strictEqual(adminLoginData.isPrimaryOwner, false);
+      assert.strictEqual(adminLoginData.workspaceTenantId, `admin_${staffAdmin.id}`);
+      const staffStatus = (await invokeServer('GET', '/api/status', { headers: { 'x-admin-token': adminToken } })).json();
+      assert.strictEqual(staffStatus.isPrimaryOwner, false);
+      assert.strictEqual(staffStatus.isConnected, false, 'Unpaired secondary admin must see disconnected, not Owner');
+      assert.strictEqual(staffStatus.botNumber, null, 'Secondary admin must NEVER see Owner connected phone number');
+      assert.strictEqual(staffStatus.adminPhone, '252634777888');
+      assert.strictEqual(staffStatus.contacts.total, 0);
+
+      // Stale Owner cookie MUST be overwritten when opening /?admin_token=<staffToken>
+      const staleCookieSwap = await invokeServer('GET', adminLoginData.portalUrl, {
+        headers: { cookie: `cardoso_admin_session=${ownerToken}` },
+      });
+      assert.strictEqual(staleCookieSwap.status, 200);
+      const setCookieHeader = String(staleCookieSwap.headers['set-cookie'] || '');
+      assert(setCookieHeader.includes(adminToken), 'Opening /?admin_token= must overwrite stale previous admin cookie');
+      assert(staleCookieSwap.text.includes('My WA') && !staleCookieSwap.text.includes('Owner WA:'), 'Secondary admin UI must use My WA label');
+      assert(staleCookieSwap.text.includes('252634777888'), 'Secondary admin pairing input must pre-fill their own phone');
+      assertValidHtmlScripts(staleCookieSwap.text, '/(staff_admin)');
+
+      // Staff Admin config is 100% isolated from Owner & Super Admin
+      const saveStaffCfg = await invokeServer('POST', '/api/config', {
+        headers: { 'x-admin-token': adminToken },
+        body: { botName: 'CABDI PRIVATE BOT', voiceSpeaker: 'safa' },
+      });
+      assert.strictEqual(saveStaffCfg.status, 200);
+      const ownerCfgCheck = (await invokeServer('GET', '/api/config', { headers: { 'x-admin-token': ownerToken } })).json();
+      assert.strictEqual(ownerCfgCheck.config.botName, 'OWNER BOT ONLY', 'Secondary admin config must NOT overwrite Owner config');
+
+      // Staff Admin cannot pair Owner's phone number
+      const crossPairRes = await invokeServer('POST', '/api/owner/pair', {
+        headers: { 'x-admin-token': adminToken },
+        body: { phone: '252634000001' },
+      });
+      assert.strictEqual(crossPairRes.status, 400, 'Secondary admin must be blocked from pairing another admin/owner phone');
+
+      // Internal admin workspace must NEVER leak into subscriber directory
+      const afterTenants = (await invokeServer('GET', '/api/admin/tenants', { headers: { 'x-admin-token': ownerToken } })).json().tenants;
+      assert(!afterTenants.some((t: any) => String(t.id).startsWith('admin_')), 'Admin workspaces must not appear in subscribers list');
+
+      // Staff Admin cannot create admins (403)
+      const staffCreateAdm = await invokeServer('POST', '/api/admin/admins', {
+        headers: { 'x-admin-token': adminToken },
+        body: { username: 'rogue_adm', password: 'pw1234', displayName: 'Rogue' },
+      });
+      assert.strictEqual(staffCreateAdm.status, 403, 'Staff admin must not be allowed to create admins');
+
+      // Second DB admin (Super Admin) gets their own isolated workspace distinct from Owner and Staff Admin
+      const superLoginRes = await invokeServer('POST', '/api/public/portal-login', {
+        body: { phone: '252634999111', pin: 'super_password_123' },
+      });
+      assert.strictEqual(superLoginRes.status, 200);
+      const superToken = superLoginRes.json().portalUrl.split('admin_token=')[1];
+      const superStatus = (await invokeServer('GET', '/api/status', { headers: { 'x-admin-token': superToken } })).json();
+      assert.strictEqual(superStatus.workspaceTenantId, `admin_${superAdmin.id}`);
+      assert.strictEqual(superStatus.botNumber, null);
+      const superCfg = (await invokeServer('GET', '/api/config', { headers: { 'x-admin-token': superToken } })).json();
+      assert.notStrictEqual(superCfg.config.botName, 'CABDI PRIVATE BOT');
+      assert.notStrictEqual(superCfg.config.botName, 'OWNER BOT ONLY');
+
+      // Disabling Staff Admin immediately invalidates their active session token
+      const disableRes = await invokeServer('PATCH', `/api/admin/admins/${staffAdmin.id}`, {
+        headers: { 'x-admin-token': superToken },
+        body: { active: false },
+      });
+      assert.strictEqual(disableRes.status, 200);
+      const revokedRes = await invokeServer('GET', '/api/status', { headers: { 'x-admin-token': adminToken } });
+      assert.strictEqual(revokedRes.status, 401, 'Disabled admin session token must be revoked immediately');
+      // Re-enable for cleanliness
+      await invokeServer('PATCH', `/api/admin/admins/${staffAdmin.id}`, {
+        headers: { 'x-admin-token': superToken },
+        body: { active: true },
+      });
+    } finally {
+      if (ownerRealTr) {
+        ownerRealTr.connected = origConnected;
+        ownerRealTr.getBotNumber = origGetBotNum;
+      }
+    }
+
+    console.log('✅ Test 7 passed: Multi-admin Basic Auth, /portal PIN & OTP login, per-admin WhatsApp isolation, and SaaS HTTP endpoints verified.');
 
     // ─── TEST 8: CloudStateSync ($0 Forever Render Wipe & Restart Recovery) ─────────
     const cloudTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cardoso-cloud-sync-'));

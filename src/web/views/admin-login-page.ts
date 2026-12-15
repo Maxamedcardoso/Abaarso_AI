@@ -46,7 +46,7 @@ export function renderAdminLoginHTML(): string {
       <form onsubmit="handleAdminLogin(event)">
         <div class="form-group">
           <label class="field-label">Username ama Lambarka Admin-ka</label>
-          <input class="field" id="adminUser" value="admin" required placeholder="admin ama 0634949642" autocomplete="username" />
+          <input class="field" id="adminUser" required placeholder="admin ama 0634949642" autocomplete="username" />
         </div>
         <div class="form-group">
           <label class="field-label">Studio Password (Furaha Maamulka)</label>
@@ -81,6 +81,8 @@ export function renderAdminLoginHTML(): string {
         var res = await fetch('/api/public/portal-login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
           body: JSON.stringify({ phone: user, pin: pass })
         });
         var data = await res.json();

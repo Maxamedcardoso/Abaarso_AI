@@ -218,7 +218,7 @@ export class TenantRegistry {
     const cleanPin = String(rawPin || '').trim();
     if (!cleanPhone || !cleanPin) return null;
     const row = db.prepare(
-      "SELECT * FROM tenants WHERE allowed_phone = ? AND id != 'owner' ORDER BY created_at DESC LIMIT 1"
+      "SELECT * FROM tenants WHERE allowed_phone = ? AND id != 'owner' AND id NOT LIKE 'admin_%' ORDER BY created_at DESC LIMIT 1"
     ).get(cleanPhone) as any;
     if (!row || !row.pin_salt || !row.pin_hash) return null;
 
@@ -274,6 +274,49 @@ export class TenantRegistry {
     return this.getTenant('owner')!;
   }
 
+  public static isAdminWorkspaceId(id: string): boolean {
+    return typeof id === 'string' && id.startsWith('admin_');
+  }
+
+  public static buildAdminWorkspaceId(adminId: string): string {
+    const safe = String(adminId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    return `admin_${safe || 'staff'}`;
+  }
+
+  public ensureAdminWorkspaceTenant(admin: {
+    id: string;
+    username: string;
+    displayName?: string;
+    phoneNumber?: string;
+  }): { tenant: TenantRecord; created: boolean } {
+    const workspaceId = TenantRegistry.buildAdminWorkspaceId(admin.id);
+    const cleanPhone = normalizeSubscriptionPhone(admin.phoneNumber || '');
+    const cleanName = (admin.displayName || admin.username || 'Admin').trim();
+    const existing = this.getTenant(workspaceId);
+    if (existing) {
+      const db = this.ensureDb();
+      if ((cleanPhone && existing.allowedPhone !== cleanPhone) || (cleanName && existing.name !== cleanName)) {
+        db.prepare('UPDATE tenants SET name = ?, allowed_phone = ?, updated_at = ? WHERE id = ?')
+          .run(cleanName || existing.name, cleanPhone || existing.allowedPhone, Date.now(), workspaceId);
+        return { tenant: this.getTenant(workspaceId)!, created: false };
+      }
+      return { tenant: existing, created: false };
+    }
+
+    const db = this.ensureDb();
+    const now = Date.now();
+    const token = crypto.randomBytes(24).toString('hex');
+    db.prepare(`
+      INSERT INTO tenants (
+        id, name, allowed_phone, category, plan_tier, status, access_token,
+        months_purchased, trial_used, started_at, expires_at, expiry_notified,
+        features_json, created_at, updated_at
+      ) VALUES (?, ?, ?, 'personal', 'owner', 'active', ?, 999, 1, ?, NULL, 0, '{}', ?, ?)
+    `).run(workspaceId, cleanName, cleanPhone, token, now, now, now);
+
+    return { tenant: this.getTenant(workspaceId)!, created: true };
+  }
+
   public getTenant(id: string): TenantRecord | null {
     const db = this.ensureDb();
     const row = db.prepare('SELECT * FROM tenants WHERE id = ?').get(id) as any;
@@ -285,7 +328,7 @@ export class TenantRegistry {
     const clean = normalizeSubscriptionPhone(rawPhone);
     if (!clean) return null;
     const row = db.prepare(
-      "SELECT * FROM tenants WHERE allowed_phone = ? AND id != 'owner' ORDER BY created_at DESC LIMIT 1"
+      "SELECT * FROM tenants WHERE allowed_phone = ? AND id != 'owner' AND id NOT LIKE 'admin_%' ORDER BY created_at DESC LIMIT 1"
     ).get(clean) as any;
     return row ? this.mapTenantRow(row) : null;
   }
@@ -295,7 +338,7 @@ export class TenantRegistry {
     const clean = (chatId || '').trim();
     if (!clean) return null;
     const row = db.prepare(
-      "SELECT * FROM tenants WHERE applicant_chat_id = ? AND id != 'owner' ORDER BY created_at DESC LIMIT 1"
+      "SELECT * FROM tenants WHERE applicant_chat_id = ? AND id != 'owner' AND id NOT LIKE 'admin_%' ORDER BY created_at DESC LIMIT 1"
     ).get(clean) as any;
     return row ? this.mapTenantRow(row) : null;
   }
@@ -308,12 +351,17 @@ export class TenantRegistry {
     return this.getTenantByPhone(raw);
   }
 
-  public listTenants(includeOwner: boolean = true): TenantRecord[] {
+  public listTenants(includeOwner: boolean = true, includeAdminWorkspaces: boolean = includeOwner): TenantRecord[] {
     const db = this.ensureDb();
-    const rows = includeOwner
-      ? db.prepare("SELECT * FROM tenants ORDER BY CASE WHEN id = 'owner' THEN 0 ELSE 1 END, created_at DESC").all()
-      : db.prepare("SELECT * FROM tenants WHERE id != 'owner' ORDER BY created_at DESC").all();
-    return (rows as any[]).map(r => this.mapTenantRow(r));
+    let rows: any[];
+    if (includeOwner) {
+      rows = db.prepare("SELECT * FROM tenants ORDER BY CASE WHEN id = 'owner' THEN 0 WHEN id LIKE 'admin_%' THEN 1 ELSE 2 END, created_at DESC").all() as any[];
+    } else if (includeAdminWorkspaces) {
+      rows = db.prepare("SELECT * FROM tenants WHERE id != 'owner' ORDER BY CASE WHEN id LIKE 'admin_%' THEN 0 ELSE 1 END, created_at DESC").all() as any[];
+    } else {
+      rows = db.prepare("SELECT * FROM tenants WHERE id != 'owner' AND id NOT LIKE 'admin_%' ORDER BY created_at DESC").all() as any[];
+    }
+    return rows.map(r => this.mapTenantRow(r));
   }
 
   public verifyClientToken(id: string, token: string): TenantRecord | null {
@@ -612,7 +660,7 @@ export class TenantRegistry {
 
   public suspendTenant(id: string, reason: string = 'Suspended by admin'): TenantRecord | null {
     const db = this.ensureDb();
-    if (!this.getTenant(id) || id === 'owner') return null;
+    if (!this.getTenant(id) || id === 'owner' || TenantRegistry.isAdminWorkspaceId(id)) return null;
     const now = Date.now();
     db.prepare("UPDATE tenants SET status = 'suspended', updated_at = ? WHERE id = ?").run(now, id);
     this.logEvent(id, 'suspended', reason);
@@ -621,7 +669,7 @@ export class TenantRegistry {
 
   public rejectTenant(id: string): TenantRecord | null {
     const db = this.ensureDb();
-    if (!this.getTenant(id) || id === 'owner') return null;
+    if (!this.getTenant(id) || id === 'owner' || TenantRegistry.isAdminWorkspaceId(id)) return null;
     const now = Date.now();
     db.prepare("UPDATE tenants SET status = 'rejected', updated_at = ? WHERE id = ?").run(now, id);
     this.logEvent(id, 'rejected', 'Signup request rejected by admin');
@@ -719,8 +767,9 @@ export class TenantRegistry {
     return rows.map(r => this.mapTenantRow(r));
   }
 
-  public deleteTenant(id: string): boolean {
+  public deleteTenant(id: string, allowAdminWorkspace: boolean = false): boolean {
     if (!id || id === 'owner') return false;
+    if (TenantRegistry.isAdminWorkspaceId(id) && !allowAdminWorkspace) return false;
     const db = this.ensureDb();
     const res = db.prepare('DELETE FROM tenants WHERE id = ?').run(id) as any;
     return Boolean(res?.changes > 0);
@@ -748,6 +797,13 @@ export class TenantRegistry {
     const id = `adm_${crypto.randomBytes(4).toString('hex')}`;
     const { salt, hash } = this.hashPassword(input.password);
     const cleanPhone = normalizeSubscriptionPhone(input.phoneNumber || '');
+    if (cleanPhone.length >= 7) {
+      const existingAdmins = db.prepare("SELECT id, phone_number FROM admin_users WHERE phone_number != ''").all() as any[];
+      const dup = existingAdmins.find(r => normalizeSubscriptionPhone(r.phone_number || '') === cleanPhone);
+      if (dup) {
+        throw new Error('Lambarkan WhatsApp horay ayaa Admin kale loogu diiwaangeliyay.');
+      }
+    }
     const now = Date.now();
     const role = input.role === 'super_admin' ? 'super_admin' : 'staff_admin';
 
@@ -839,16 +895,46 @@ export class TenantRegistry {
     return null;
   }
 
+  public getAdminUserById(id: string): AdminUserRecord | null {
+    const db = this.ensureDb();
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return null;
+    const r = db.prepare('SELECT * FROM admin_users WHERE id = ?').get(cleanId) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      username: r.username,
+      displayName: r.display_name,
+      phoneNumber: r.phone_number || '',
+      role: r.role,
+      active: Boolean(r.active),
+      createdAt: r.created_at,
+    };
+  }
+
+  public hasAdminWithIdentifier(rawPhoneOrUser: string): boolean {
+    const db = this.ensureDb();
+    const cleanPhone = normalizeSubscriptionPhone(rawPhoneOrUser || '');
+    const cleanUser = String(rawPhoneOrUser || '').trim().toLowerCase();
+    if (!cleanUser && cleanPhone.length < 7) return false;
+    const rows = db.prepare('SELECT username, phone_number FROM admin_users').all() as any[];
+    return rows.some(r => {
+      const matchUser = cleanUser && String(r.username || '').toLowerCase() === cleanUser;
+      const matchPhone = cleanPhone.length >= 7 && normalizeSubscriptionPhone(r.phone_number || '') === cleanPhone;
+      return Boolean(matchUser || matchPhone);
+    });
+  }
+
   public verifyAdminByPhoneAndPin(rawPhoneOrUser: string, rawPin: string): AdminUserRecord | null {
     const db = this.ensureDb();
     const cleanPhone = normalizeSubscriptionPhone(rawPhoneOrUser || '');
     const cleanUser = String(rawPhoneOrUser || '').trim().toLowerCase();
     const cleanPin = String(rawPin || '').trim();
-    if ((!cleanPhone && !cleanUser) || !cleanPin) return null;
+    if ((cleanPhone.length < 7 && !cleanUser) || !cleanPin) return null;
 
     const rows = db.prepare('SELECT * FROM admin_users WHERE active = 1').all() as any[];
     for (const row of rows) {
-      const matchPhone = cleanPhone && normalizeSubscriptionPhone(row.phone_number || '') === cleanPhone;
+      const matchPhone = cleanPhone.length >= 7 && normalizeSubscriptionPhone(row.phone_number || '') === cleanPhone;
       const matchUser = cleanUser && row.username.toLowerCase() === cleanUser;
       if (matchPhone || matchUser) {
         const { hash } = this.hashPassword(cleanPin, row.password_salt);

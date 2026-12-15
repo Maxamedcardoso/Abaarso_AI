@@ -154,10 +154,14 @@ export class TenantManager {
     // Clear any expired subscribers before mounting active clients
     await this.runExpirySweep();
 
-    const subscribers = this.registry
-      .listTenants(false)
-      .filter((t) => this.registry.isTenantActive(t))
-      .slice(0, this.maxActiveTenants);
+    const allNonOwner = this.registry
+      .listTenants(false, true)
+      .filter((t) => this.registry.isTenantActive(t));
+    const adminWorkspaces = allNonOwner.filter((t) => TenantRegistry.isAdminWorkspaceId(t.id));
+    const subscribers = [
+      ...adminWorkspaces,
+      ...allNonOwner.filter((t) => !TenantRegistry.isAdminWorkspaceId(t.id)).slice(0, this.maxActiveTenants),
+    ];
 
     let staggerIdx = 0;
     for (const sub of subscribers) {
@@ -208,12 +212,11 @@ export class TenantManager {
     }
   }
 
-  public isOwnerPhone(rawPhone: string): boolean {
+  public isPrimaryOwnerPhone(rawPhone: string): boolean {
     const clean = normalizeSubscriptionPhone(rawPhone || '');
-    if (!clean) return false;
-    for (const p of this.config.security.adminPhoneNumbers || []) {
-      if (normalizeSubscriptionPhone(p) === clean) return true;
-    }
+    if (clean.length < 7) return false;
+    const primaryEnv = this.config.security.adminPhoneNumbers?.[0];
+    if (primaryEnv && normalizeSubscriptionPhone(primaryEnv) === clean) return true;
     const ownerTenant = this.registry.getTenant('owner');
     if (ownerTenant?.allowedPhone && normalizeSubscriptionPhone(ownerTenant.allowedPhone) === clean) {
       return true;
@@ -223,6 +226,18 @@ export class TenantManager {
       return true;
     }
     return false;
+  }
+
+  public isSecondaryEnvAdminPhone(rawPhone: string): boolean {
+    const clean = normalizeSubscriptionPhone(rawPhone || '');
+    if (clean.length < 7) return false;
+    if (this.isPrimaryOwnerPhone(clean)) return false;
+    const extras = (this.config.security.adminPhoneNumbers || []).slice(1);
+    return extras.some((p) => normalizeSubscriptionPhone(p) === clean);
+  }
+
+  public isOwnerPhone(rawPhone: string): boolean {
+    return this.isPrimaryOwnerPhone(rawPhone) || this.isSecondaryEnvAdminPhone(rawPhone);
   }
 
   public isOwnerChat(chatId: string): boolean {
@@ -449,7 +464,7 @@ export class TenantManager {
     const transport = new WhatsAppBaileysTransport({
       authDir: paths.authDir,
       tenantId: tenant.id,
-      allowedPhone: paths.isOwner ? undefined : tenant.allowedPhone,
+      allowedPhone: paths.isOwner ? undefined : (tenant.allowedPhone || undefined),
       autoSyncContactsOnEmpty: true,
       allowEnvSessionRestore: paths.isOwner,
       broadcastService: broadcast,
@@ -576,6 +591,47 @@ export class TenantManager {
     return this.contexts.get('owner');
   }
 
+  public async ensureAdminWorkspaceContext(
+    admin: { id: string; username: string; displayName?: string; phoneNumber?: string },
+    startSocket: boolean = false
+  ): Promise<TenantContext> {
+    const { tenant, created } = this.registry.ensureAdminWorkspaceTenant(admin);
+    const ctx = await this.mountTenant(tenant, startSocket);
+    if (created) {
+      this.markRegistryDirty(false);
+    }
+    return ctx;
+  }
+
+  public async stopAdminWorkspace(adminId: string): Promise<void> {
+    const workspaceId = TenantRegistry.buildAdminWorkspaceId(adminId);
+    const ctx = this.contexts.get(workspaceId);
+    if (!ctx) return;
+    ctx.started = false;
+    if (ctx.transport) {
+      await ctx.transport.stopWithoutLogout().catch(() => {});
+    }
+  }
+
+  public async deleteAdminWorkspace(adminId: string): Promise<boolean> {
+    const workspaceId = TenantRegistry.buildAdminWorkspaceId(adminId);
+    const ctx = this.contexts.get(workspaceId);
+    if (ctx) {
+      ctx.reminderService.stop();
+      if (ctx.transport) {
+        await ctx.transport.stopWithoutLogout().catch(() => {});
+      }
+      ctx.memory.close();
+      this.contexts.delete(workspaceId);
+    }
+    const deleted = this.registry.deleteTenant(workspaceId, true);
+    if (deleted) {
+      await this.cloudSync?.deleteTenantSnapshots(workspaceId).catch(() => {});
+      this.markRegistryDirty(true);
+    }
+    return deleted;
+  }
+
   public listContexts(): TenantContext[] {
     return Array.from(this.contexts.values());
   }
@@ -697,9 +753,21 @@ export class TenantManager {
     this.portalOtps.delete(cleanPhone);
     if (entry.tenantId.startsWith('admin:')) {
       const adminId = entry.tenantId.slice('admin:'.length);
+      const isSecondaryEnv = adminId === 'owner' && this.isSecondaryEnvAdminPhone(cleanPhone);
       const adminUser = adminId === 'owner'
-        ? { id: 'adm_owner', username: 'owner', displayName: 'Owner Super Admin', phoneNumber: cleanPhone, role: 'super_admin' as const, active: true, createdAt: Date.now() }
-        : this.registry.listAdminUsers().find(a => a.id === adminId) || null;
+        ? {
+            id: isSecondaryEnv ? `env_${cleanPhone}` : 'adm_owner',
+            username: isSecondaryEnv ? cleanPhone : 'owner',
+            displayName: isSecondaryEnv ? `Admin (${cleanPhone})` : 'Owner Super Admin',
+            phoneNumber: cleanPhone,
+            role: 'super_admin' as const,
+            active: true,
+            createdAt: Date.now(),
+          }
+        : this.registry.getAdminUserById(adminId);
+      if (!adminUser || !adminUser.active) {
+        return null;
+      }
       return {
         id: 'owner',
         name: adminUser?.displayName || 'Admin',
@@ -985,7 +1053,7 @@ export class TenantManager {
   }
 
   public async deleteTenantAndCleanup(id: string): Promise<boolean> {
-    if (id === 'owner') return false;
+    if (id === 'owner' || TenantRegistry.isAdminWorkspaceId(id)) return false;
     const ctx = this.contexts.get(id);
     if (ctx) {
       ctx.reminderService.stop();

@@ -32,7 +32,7 @@ import { renderRulesStandalonePageHTML } from './views/rules-section.js';
 import { AppConfig } from '../config/env.js';
 import { BotCategory, PlanTier } from '../tenants/plan-catalog.js';
 import { TenantManager } from '../tenants/tenant-manager.js';
-import { normalizeSubscriptionPhone, TenantRecord } from '../tenants/tenant-registry.js';
+import { normalizeSubscriptionPhone, TenantRecord, TenantRegistry } from '../tenants/tenant-registry.js';
 import { botPeerRegistry } from '../pipeline/bot-peer-guard.js';
 import { getCategoryStarterTemplate } from '../tenants/tenant-templates.js';
 import {
@@ -79,12 +79,38 @@ function parseCookies(header?: string): Record<string, string> {
 }
 
 interface AdminSessionInfo {
+  adminId: string;
   username: string;
   displayName: string;
+  phoneNumber: string;
   role: string;
+  isPrimaryOwner: boolean;
+  workspaceTenantId: string;
   expiresAt: number;
 }
 const adminSessions = new Map<string, AdminSessionInfo>();
+
+function revokeAdminSessions(adminId: string): void {
+  if (!adminId) return;
+  for (const [tok, sess] of adminSessions.entries()) {
+    if (sess.adminId === adminId) {
+      adminSessions.delete(tok);
+    }
+  }
+}
+
+function setAdminSessionCookie(res: Response, token: string): void {
+  res.setHeader('Set-Cookie', `cardoso_admin_session=${encodeURIComponent(token)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`);
+}
+
+function clearAdminSessionCookie(res: Response): void {
+  res.setHeader('Set-Cookie', 'cardoso_admin_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
+}
+
+function isOwnerKeyword(raw: string): boolean {
+  const v = String(raw || '').trim().toLowerCase();
+  return v === '' || v === 'admin' || v === 'owner' || v === 'superadmin' || v === 'super_admin';
+}
 
 function sanitizeTenantForResponse(t: TenantRecord, isClientSelf: boolean = false) {
   return {
@@ -218,6 +244,104 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       broadcast: broadcastService,
       whatsappManager: whatsappManagerService,
       statusReactor: statusReactorService,
+    };
+  };
+
+  const buildPrimaryOwnerSession = (username?: string, phoneNumber?: string): AdminSessionInfo => ({
+    adminId: 'adm_owner',
+    username: (username || 'owner').trim() || 'owner',
+    displayName: 'Owner Super Admin',
+    phoneNumber: normalizeSubscriptionPhone(
+      phoneNumber ||
+        tenantManager?.registry.getTenant('owner')?.allowedPhone ||
+        config.security.adminPhoneNumbers[0] ||
+        ''
+    ),
+    role: 'super_admin',
+    isPrimaryOwner: true,
+    workspaceTenantId: 'owner',
+    expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+  });
+
+  const buildDbAdminSession = (admin: {
+    id: string;
+    username: string;
+    displayName?: string;
+    phoneNumber?: string;
+    role: string;
+  }): AdminSessionInfo => {
+    const cleanPhone = normalizeSubscriptionPhone(admin.phoneNumber || '');
+    const isPrimaryOwner = admin.id === 'adm_owner';
+    return {
+      adminId: admin.id,
+      username: admin.username,
+      displayName: (admin.displayName || admin.username || 'Admin').trim(),
+      phoneNumber: cleanPhone,
+      role: admin.role || 'staff_admin',
+      isPrimaryOwner,
+      workspaceTenantId: isPrimaryOwner ? 'owner' : TenantRegistry.buildAdminWorkspaceId(admin.id),
+      expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+    };
+  };
+
+  const buildSecondaryEnvAdminSession = (cleanPhone: string): AdminSessionInfo => ({
+    adminId: `env_${cleanPhone}`,
+    username: cleanPhone,
+    displayName: `Admin (${cleanPhone})`,
+    phoneNumber: cleanPhone,
+    role: 'super_admin',
+    isPrimaryOwner: false,
+    workspaceTenantId: TenantRegistry.buildAdminWorkspaceId(`env_${cleanPhone}`),
+    expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+  });
+
+  const resolveAdminBotRefs = async (
+    req: Request,
+    ensureMounted: boolean = true
+  ): Promise<{
+    tenantId: string;
+    session: AdminSessionInfo;
+    memory: SQLiteStudentMemory;
+    engine: StudentAdvisorEngine;
+    transport: IMessagingTransport | null;
+    broadcast: BroadcastService;
+    whatsappManager: WhatsAppManagerService;
+    statusReactor: StatusReactorService;
+  } | null> => {
+    const session = (req as any).adminSession as AdminSessionInfo | undefined;
+    if (!session || session.isPrimaryOwner || session.workspaceTenantId === 'owner') {
+      const refs = getOwnerRefs();
+      return {
+        tenantId: 'owner',
+        session: session || buildPrimaryOwnerSession(),
+        ...refs,
+      };
+    }
+    if (!tenantManager) {
+      return null;
+    }
+    let ctx = tenantManager.getContext(session.workspaceTenantId);
+    if (!ctx && ensureMounted) {
+      ctx = await tenantManager.ensureAdminWorkspaceContext(
+        {
+          id: session.adminId,
+          username: session.username,
+          displayName: session.displayName,
+          phoneNumber: session.phoneNumber,
+        },
+        false
+      );
+    }
+    if (!ctx) return null;
+    return {
+      tenantId: ctx.tenantId,
+      session,
+      memory: ctx.memory,
+      engine: ctx.engine,
+      transport: ctx.transport,
+      broadcast: ctx.broadcast,
+      whatsappManager: ctx.whatsappManager,
+      statusReactor: ctx.statusReactor,
     };
   };
 
@@ -1281,6 +1405,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   });
 
   app.post('/api/public/portal-login', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     if (!tenantManager) {
       res.status(503).json({ status: 'error', message: 'Unavailable' });
       return;
@@ -1288,21 +1413,29 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     const rawPhone = String(req.body?.phone || '').trim();
     const pin = String(req.body?.pin || '').trim();
     const cleanPhone = normalizeSubscriptionPhone(rawPhone);
+    const prevCookies = parseCookies(req.headers.cookie);
+    const prevAdminToken = prevCookies['cardoso_admin_session'] || '';
 
-    // 1. Check if user is an Admin or Super Admin
+    const issueAdminSession = (session: AdminSessionInfo): string => {
+      if (prevAdminToken) {
+        adminSessions.delete(prevAdminToken);
+      }
+      const adminToken = 'adm_' + crypto.randomBytes(32).toString('hex');
+      adminSessions.set(adminToken, session);
+      setAdminSessionCookie(res, adminToken);
+      return adminToken;
+    };
+
+    // 1. Check if user is a registered Staff/Super Admin in admin_users (each gets their own isolated WhatsApp workspace!)
     const adminUser = tenantManager.registry.verifyAdminByPhoneAndPin(rawPhone, pin);
     if (adminUser) {
-      const adminToken = 'adm_' + crypto.randomBytes(32).toString('hex');
-      adminSessions.set(adminToken, {
-        username: adminUser.username,
-        displayName: adminUser.displayName,
-        role: adminUser.role,
-        expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-      });
-      res.setHeader('Set-Cookie', `cardoso_admin_session=${adminToken}; Path=/; Max-Age=604800; SameSite=Lax`);
+      const session = buildDbAdminSession(adminUser);
+      const adminToken = issueAdminSession(session);
       res.json({
         status: 'ok',
         isAdmin: true,
+        isPrimaryOwner: session.isPrimaryOwner,
+        workspaceTenantId: session.workspaceTenantId,
         portalUrl: `/?admin_token=${adminToken}`,
         admin: adminUser,
         message: `Ku soo dhawoow Dashboard-ka Maamulka, ${adminUser.displayName}!`,
@@ -1310,32 +1443,28 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       return;
     }
 
-    // 2. Check if user is the Owner
-    const isOwnerPhone = tenantManager.isOwnerPhone(rawPhone) ||
-      (cleanPhone && tenantManager.registry.getTenant('owner')?.allowedPhone &&
-        normalizeSubscriptionPhone(tenantManager.registry.getTenant('owner')!.allowedPhone) === cleanPhone);
-    const ownerTenantPin = tenantManager.registry.verifyTenantPin(rawPhone, pin);
+    // 2. Check if user is the Primary Owner or a Secondary ENV Admin using STUDIO_PASSWORD.
+    //    NEVER log an unrelated phone number or wrong-password sub-admin into the Primary Owner's account!
     const matchesStudioPassword = Boolean(studioPassword && pin === studioPassword);
-    const isOwnerLogin = matchesStudioPassword || (isOwnerPhone && ownerTenantPin?.id === 'owner');
+    const matchesOwnerKeyword = isOwnerKeyword(rawPhone);
+    const isPrimaryOwner = matchesOwnerKeyword || tenantManager.isPrimaryOwnerPhone(rawPhone);
+    const isSecondaryEnv = tenantManager.isSecondaryEnvAdminPhone(rawPhone);
+    const isRegisteredDbAdmin = tenantManager.registry.hasAdminWithIdentifier(rawPhone);
 
-    if (isOwnerLogin) {
-      const adminToken = 'adm_' + crypto.randomBytes(32).toString('hex');
-      adminSessions.set(adminToken, {
-        username: rawPhone || 'owner',
-        displayName: 'Owner Super Admin',
-        role: 'super_admin',
-        expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-      });
-      res.setHeader('Set-Cookie', `cardoso_admin_session=${adminToken}; Path=/; Max-Age=604800; SameSite=Lax`);
+    if (matchesStudioPassword && isPrimaryOwner && (!isRegisteredDbAdmin || matchesOwnerKeyword || tenantManager.isPrimaryOwnerPhone(rawPhone))) {
+      const session = buildPrimaryOwnerSession(rawPhone || 'owner', cleanPhone.length >= 7 ? cleanPhone : undefined);
+      const adminToken = issueAdminSession(session);
       res.json({
         status: 'ok',
         isAdmin: true,
+        isPrimaryOwner: true,
+        workspaceTenantId: 'owner',
         portalUrl: `/?admin_token=${adminToken}`,
         admin: {
           id: 'adm_owner',
           username: 'owner',
           displayName: 'Owner Super Admin',
-          phoneNumber: cleanPhone || tenantManager.registry.getTenant('owner')?.allowedPhone || config.security.adminPhoneNumbers[0] || '252634949642',
+          phoneNumber: session.phoneNumber || '252634949642',
           role: 'super_admin',
           active: true,
           createdAt: Date.now(),
@@ -1345,11 +1474,38 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       return;
     }
 
+    if (matchesStudioPassword && isSecondaryEnv && cleanPhone.length >= 7 && !isRegisteredDbAdmin) {
+      const session = buildSecondaryEnvAdminSession(cleanPhone);
+      const adminToken = issueAdminSession(session);
+      res.json({
+        status: 'ok',
+        isAdmin: true,
+        isPrimaryOwner: false,
+        workspaceTenantId: session.workspaceTenantId,
+        portalUrl: `/?admin_token=${adminToken}`,
+        admin: {
+          id: session.adminId,
+          username: session.username,
+          displayName: session.displayName,
+          phoneNumber: cleanPhone,
+          role: 'super_admin',
+          active: true,
+          createdAt: Date.now(),
+        },
+        message: `Ku soo dhawoow Dashboard-ka Maamulka (${cleanPhone})!`,
+      });
+      return;
+    }
+
     // 3. Fall through to subscriber verification
     const tenant = tenantManager.registry.verifyTenantPin(rawPhone, pin);
     if (!tenant) {
       res.status(401).json({ status: 'error', message: 'Lambarka ama PIN-ka ma saxna.' });
       return;
+    }
+    if (prevAdminToken) {
+      adminSessions.delete(prevAdminToken);
+      clearAdminSessionCookie(res);
     }
     const portalUrl = `/client/${encodeURIComponent(tenant.id)}?token=${encodeURIComponent(tenant.accessToken)}`;
     res.json({
@@ -1374,6 +1530,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   });
 
   app.post('/api/public/portal-otp/verify', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     if (!tenantManager) {
       res.status(503).json({ status: 'error', message: 'Unavailable' });
       return;
@@ -1385,23 +1542,36 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       res.status(401).json({ status: 'error', message: 'Code-ka xaqiijinta ma saxna ama wuu dhacay.' });
       return;
     }
+    const prevCookies = parseCookies(req.headers.cookie);
+    const prevAdminToken = prevCookies['cardoso_admin_session'] || '';
     if ((result as any).isAdmin) {
       const adminUser = (result as any).adminUser;
+      if (!adminUser) {
+        res.status(401).json({ status: 'error', message: 'Akoonka Admin-ka lama helin.' });
+        return;
+      }
+      if (prevAdminToken) {
+        adminSessions.delete(prevAdminToken);
+      }
+      const session = adminUser.id === 'adm_owner'
+        ? buildPrimaryOwnerSession('owner', adminUser.phoneNumber)
+        : buildDbAdminSession(adminUser);
       const adminToken = 'adm_' + crypto.randomBytes(32).toString('hex');
-      adminSessions.set(adminToken, {
-        username: adminUser?.username || 'admin',
-        displayName: adminUser?.displayName || 'Admin',
-        role: adminUser?.role || 'staff_admin',
-        expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
-      });
-      res.setHeader('Set-Cookie', `cardoso_admin_session=${adminToken}; Path=/; Max-Age=604800; SameSite=Lax`);
+      adminSessions.set(adminToken, session);
+      setAdminSessionCookie(res, adminToken);
       res.json({
         status: 'ok',
         isAdmin: true,
+        isPrimaryOwner: session.isPrimaryOwner,
+        workspaceTenantId: session.workspaceTenantId,
         portalUrl: `/?admin_token=${adminToken}`,
         admin: adminUser,
       });
       return;
+    }
+    if (prevAdminToken) {
+      adminSessions.delete(prevAdminToken);
+      clearAdminSessionCookie(res);
     }
     const portalUrl = `/client/${encodeURIComponent(result.id)}?token=${encodeURIComponent(result.accessToken)}`;
     res.json({ status: 'ok', isAdmin: false, portalUrl, tenant: sanitizeTenantForResponse(result, true) });
@@ -1832,16 +2002,39 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     if (token) {
       const session = adminSessions.get(token);
       if (session && session.expiresAt > Date.now()) {
-        (req as any).adminLabel = `${session.displayName} (${session.role})`;
-        if (queryToken && !cookieToken) {
-          res.setHeader('Set-Cookie', `cardoso_admin_session=${token}; Path=/; Max-Age=604800; SameSite=Lax`);
+        // Verify non-owner DB admin is still active (disabling/deleting immediately revokes access)
+        if (!session.isPrimaryOwner && session.adminId.startsWith('adm_') && tenantManager) {
+          const liveAdmin = tenantManager.registry.getAdminUserById(session.adminId);
+          if (!liveAdmin || !liveAdmin.active) {
+            adminSessions.delete(token);
+            clearAdminSessionCookie(res);
+          } else {
+            session.displayName = liveAdmin.displayName;
+            session.role = liveAdmin.role;
+            session.phoneNumber = normalizeSubscriptionPhone(liveAdmin.phoneNumber || '');
+            (req as any).adminSession = session;
+            (req as any).adminLabel = `${session.displayName} (${session.role})`;
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+            if (queryToken && queryToken !== cookieToken) {
+              setAdminSessionCookie(res, token);
+            }
+            next();
+            return;
+          }
+        } else {
+          (req as any).adminSession = session;
+          (req as any).adminLabel = `${session.displayName} (${session.role})`;
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+          if (queryToken && queryToken !== cookieToken) {
+            setAdminSessionCookie(res, token);
+          }
+          next();
+          return;
         }
-        next();
-        return;
       }
     }
 
-    // 2. HTTP Basic Auth (for backwards compatibility / direct API clients)
+    // 2. HTTP Basic Auth (check DB admin accounts FIRST so a sub-admin never slips into Owner's workspace)
     const header = req.headers.authorization || '';
     const [scheme, encoded] = header.split(' ');
     if (scheme === 'Basic' && encoded) {
@@ -1850,16 +2043,37 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       const username = idx >= 0 ? decoded.slice(0, idx) : '';
       const password = idx >= 0 ? decoded.slice(idx + 1) : decoded;
 
-      if (studioPassword && password === studioPassword) {
-        (req as any).adminLabel = username ? `${username} (Owner)` : 'Owner Super Admin';
-        next();
-        return;
+      if (tenantManager && username && password) {
+        const verified = tenantManager.registry.verifyAdminByPhoneAndPin(username, password);
+        if (verified) {
+          const session = buildDbAdminSession(verified);
+          (req as any).adminSession = session;
+          (req as any).adminLabel = `${verified.displayName} (${verified.role})`;
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+          next();
+          return;
+        }
       }
 
-      if (tenantManager && username && password) {
-        const verified = tenantManager.registry.verifyAdminUser(username, password);
-        if (verified) {
-          (req as any).adminLabel = `${verified.displayName} (${verified.role})`;
+      if (studioPassword && password === studioPassword) {
+        const cleanUserPhone = normalizeSubscriptionPhone(username);
+        const matchesOwnerKey = isOwnerKeyword(username);
+        const isPrimary = tenantManager
+          ? matchesOwnerKey || tenantManager.isPrimaryOwnerPhone(username)
+          : matchesOwnerKey || Boolean(cleanUserPhone.length >= 7 && config.security.adminPhoneNumbers[0] && normalizeSubscriptionPhone(config.security.adminPhoneNumbers[0]) === cleanUserPhone);
+        if (isPrimary) {
+          const session = buildPrimaryOwnerSession(username || 'owner', cleanUserPhone.length >= 7 ? cleanUserPhone : undefined);
+          (req as any).adminSession = session;
+          (req as any).adminLabel = username ? `${username} (Owner)` : 'Owner Super Admin';
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+          next();
+          return;
+        }
+        if (tenantManager && tenantManager.isSecondaryEnvAdminPhone(username) && cleanUserPhone.length >= 7 && !tenantManager.registry.hasAdminWithIdentifier(username)) {
+          const session = buildSecondaryEnvAdminSession(cleanUserPhone);
+          (req as any).adminSession = session;
+          (req as any).adminLabel = `${session.displayName} (${session.role})`;
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
           next();
           return;
         }
@@ -1891,7 +2105,8 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     if (token) {
       adminSessions.delete(token);
     }
-    res.setHeader('Set-Cookie', 'cardoso_admin_session=; Path=/; Max-Age=0; SameSite=Lax');
+    clearAdminSessionCookie(res);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.json({ status: 'ok', message: 'Logged out' });
   });
 
@@ -2095,6 +2310,15 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     }
   });
 
+  app.use('/api/admin/tenants/:id', (req: Request, res: Response, next: NextFunction) => {
+    const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (rawId === 'owner' || TenantRegistry.isAdminWorkspaceId(rawId)) {
+      res.status(403).json({ status: 'error', message: 'Lama beddeli karo akoonka gaarka ah ee Admin/Owner.' });
+      return;
+    }
+    next();
+  });
+
   app.patch('/api/admin/tenants/:id', (req: Request, res: Response) => {
     if (!tenantManager) {
       res.status(503).json({ status: 'error', message: 'Unavailable' });
@@ -2199,6 +2423,15 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     res.json({ status: ok ? 'ok' : 'error' });
   });
 
+  const requireSuperAdminSession = (req: Request, res: Response): AdminSessionInfo | null => {
+    const session = (req as any).adminSession as AdminSessionInfo | undefined;
+    if (!session || (!session.isPrimaryOwner && session.role !== 'super_admin')) {
+      res.status(403).json({ status: 'error', message: 'Kaliya Super Admin ama Mulkiilaha ayaa maamuli kara Admins-ka.' });
+      return null;
+    }
+    return session;
+  };
+
   // Multi-Admin User CRUD
   app.get('/api/admin/admins', (req: Request, res: Response) => {
     if (!tenantManager) {
@@ -2209,6 +2442,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   });
 
   app.post('/api/admin/admins', (req: Request, res: Response) => {
+    if (!requireSuperAdminSession(req, res)) return;
     if (!tenantManager) {
       res.status(503).json({ status: 'error', message: 'Unavailable' });
       return;
@@ -2228,25 +2462,43 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     }
   });
 
-  app.patch('/api/admin/admins/:id', (req: Request, res: Response) => {
+  app.patch('/api/admin/admins/:id', async (req: Request, res: Response) => {
+    if (!requireSuperAdminSession(req, res)) return;
     if (!tenantManager) {
       res.status(503).json({ status: 'error', message: 'Unavailable' });
       return;
     }
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const ok = tenantManager.registry.toggleAdminUser(id, Boolean(req.body?.active));
-    if (ok) tenantManager.markRegistryDirty(true);
+    const active = Boolean(req.body?.active);
+    const ok = tenantManager.registry.toggleAdminUser(id, active);
+    if (ok) {
+      if (!active) {
+        revokeAdminSessions(id);
+        await tenantManager.stopAdminWorkspace(id).catch(() => {});
+      }
+      tenantManager.markRegistryDirty(true);
+    }
     res.json({ status: ok ? 'ok' : 'error' });
   });
 
-  app.delete('/api/admin/admins/:id', (req: Request, res: Response) => {
+  app.delete('/api/admin/admins/:id', async (req: Request, res: Response) => {
+    const session = requireSuperAdminSession(req, res);
+    if (!session) return;
     if (!tenantManager) {
       res.status(503).json({ status: 'error', message: 'Unavailable' });
       return;
     }
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (session.adminId === id) {
+      res.status(400).json({ status: 'error', message: 'Ma tirtiri kartid akoonkaaga hadda ku jira.' });
+      return;
+    }
     const ok = tenantManager.registry.deleteAdminUser(id);
-    if (ok) tenantManager.markRegistryDirty(true);
+    if (ok) {
+      revokeAdminSessions(id);
+      await tenantManager.deleteAdminWorkspace(id).catch(() => {});
+      tenantManager.markRegistryDirty(true);
+    }
     res.json({ status: ok ? 'ok' : 'error' });
   });
 
@@ -2333,11 +2585,36 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     }
   });
 
-  // ─── 5. Owner Bot Endpoints (Backwards Compatible) ─────────────────────────
-  app.get('/api/status', (req: Request, res: Response) => {
-    const { transport, broadcast } = getOwnerRefs();
+  // ─── 5. Scoped Admin / Owner Bot Endpoints (100% Isolated Per Logged-In Admin) ───
+  app.get('/api/status', async (req: Request, res: Response) => {
+    const refs = await resolveAdminBotRefs(req, false);
+    if (!refs) {
+      const session = (req as any).adminSession as AdminSessionInfo | undefined;
+      res.json({
+        status: 'ok',
+        mode: config.messaging.mode,
+        workspaceTenantId: session?.workspaceTenantId || null,
+        isPrimaryOwner: Boolean(session?.isPrimaryOwner),
+        adminDisplayName: session?.displayName || null,
+        adminPhone: session?.phoneNumber || null,
+        isConnected: false,
+        currentQR: null,
+        currentPairingCode: null,
+        pairingCodeExpiresAt: null,
+        pairingSecondsLeft: 0,
+        pairingError: null,
+        waVersion: null,
+        lastDisconnectCode: null,
+        botNumber: null,
+        contacts: { total: 0, withNames: 0, sent: 0, remaining: 0, sentToday: 0, dailyLimit: 0, optedOut: 0 },
+        dmTraces: [],
+        uptimeSeconds: Math.floor(process.uptime()),
+      });
+      return;
+    }
+    const { tenantId, session, transport, broadcast } = refs;
     const isBaileys = transport instanceof WhatsAppBaileysTransport;
-    const isConnected = isBaileys ? (transport as WhatsAppBaileysTransport).isConnected : true;
+    const isConnected = isBaileys ? (transport as WhatsAppBaileysTransport).isConnected : Boolean(transport && session.isPrimaryOwner);
     const currentQR = isBaileys ? (transport as WhatsAppBaileysTransport).currentQR : null;
     const pairingInfo = isBaileys
       ? (transport as WhatsAppBaileysTransport).getActivePairingInfo()
@@ -2348,6 +2625,10 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     res.json({
       status: 'ok',
       mode: config.messaging.mode,
+      workspaceTenantId: tenantId,
+      isPrimaryOwner: session.isPrimaryOwner,
+      adminDisplayName: session.displayName,
+      adminPhone: session.phoneNumber || null,
       isConnected,
       currentQR,
       currentPairingCode: pairingInfo.code,
@@ -2368,15 +2649,36 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   });
 
   app.post('/api/owner/pair', async (req: Request, res: Response) => {
-    const { transport } = getOwnerRefs();
+    const refs = await resolveAdminBotRefs(req, true);
+    if (!refs) {
+      res.status(503).json({ status: 'error', message: 'Workspace-kaaga ma diyaarsana.' });
+      return;
+    }
+    const { tenantId, session, transport } = refs;
     if (!(transport instanceof WhatsAppBaileysTransport)) {
       res.status(400).json({ status: 'error', message: 'Baileys transport is not active.' });
       return;
     }
-    const phone = String(req.body?.phone || config.security.adminPhoneNumbers[0] || '');
-    const result = await transport.requestPairingCodeForTenant(phone);
+    // NEVER fall back to the primary Owner's phone when a secondary admin requests a pairing code!
+    const rawRequestedPhone = String(req.body?.phone || '').trim();
+    const phone = rawRequestedPhone || (session.isPrimaryOwner ? (config.security.adminPhoneNumbers[0] || '') : (session.phoneNumber || ''));
+    const cleanRequested = normalizeSubscriptionPhone(phone);
+    if (!cleanRequested || cleanRequested.length < 7) {
+      res.status(400).json({ status: 'error', message: 'Fadlan geli lambarkaaga WhatsApp oo sax ah (tusaale: 252634xxxxxx).' });
+      return;
+    }
+    if (!session.isPrimaryOwner && session.phoneNumber && cleanRequested !== normalizeSubscriptionPhone(session.phoneNumber)) {
+      res.status(400).json({
+        status: 'error',
+        message: `Waxaad ku xidhi kartaa kaliya lambarkaaga Admin-ka (+${session.phoneNumber}).`,
+      });
+      return;
+    }
+    const result = !session.isPrimaryOwner && tenantManager
+      ? await tenantManager.requestPairingCode(tenantId, cleanRequested)
+      : await transport.requestPairingCodeForTenant(phone);
     if (result.success) {
-      const expiresAt = result.expiresAt || Date.now() + 110_000;
+      const expiresAt = (result as any).expiresAt || Date.now() + 110_000;
       const secondsLeft = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
       res.json({
         status: 'ok',
@@ -2392,27 +2694,36 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   });
 
   app.post('/api/owner/sync-contacts', async (req: Request, res: Response) => {
-    const { transport } = getOwnerRefs();
-    if (!(transport instanceof WhatsAppBaileysTransport)) {
+    const refs = await resolveAdminBotRefs(req, true);
+    if (!refs || !(refs.transport instanceof WhatsAppBaileysTransport)) {
       res.status(400).json({ status: 'error', message: 'Baileys transport is not active.' });
       return;
     }
-    const result = await transport.syncContactsFromWhatsApp(true);
+    const result = await refs.transport.syncContactsFromWhatsApp(true);
     if (result.synced) {
-      tenantManager?.markTenantDirty('owner', ['db'], false);
+      tenantManager?.markTenantDirty(refs.tenantId, ['db'], false);
     }
     res.json({ status: 'ok', ...result });
   });
 
   app.get('/api/owner/leads', async (req: Request, res: Response) => {
-    const { memory } = getOwnerRefs();
-    const leads = await memory.getLeads(150);
+    const refs = await resolveAdminBotRefs(req, false);
+    if (!refs) {
+      res.json({ status: 'ok', leads: [] });
+      return;
+    }
+    const leads = await refs.memory.getLeads(150);
     res.json({ status: 'ok', leads });
   });
 
   app.get('/api/owner/groups', async (req: Request, res: Response) => {
     try {
-      const { whatsappManager, transport } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, false);
+      if (!refs) {
+        res.json({ status: 'ok', groups: [], connected: false, source: 'none', warning: null });
+        return;
+      }
+      const { tenantId, whatsappManager, transport } = refs;
       const isTransportConnected = Boolean((transport as any)?.isConnected);
       if (!whatsappManager.hasSocket() && transport && typeof (transport as any).getSocket === 'function') {
         const sock = (transport as any).getSocket();
@@ -2424,7 +2735,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         isTransportConnected,
       });
       if (result.refreshedLive && result.groups.length > 0) {
-        tenantManager?.markTenantDirty('owner', ['auth'], false);
+        tenantManager?.markTenantDirty(tenantId, ['auth'], false);
       }
       res.json({
         status: 'ok',
@@ -2477,7 +2788,8 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         const rawBuf = Buffer.from(String(audioBase64).replace(/^data:[^;]+;base64,/, ''), 'base64');
         opusBuffer = await VoiceReplyService.convertMediaToOggOpusStrict(rawBuf);
       } else if (text && String(text).trim()) {
-        const ownerCfg = await getOwnerRefs().memory.getBotConfig().catch(() => undefined);
+        const scopedForTts = await resolveAdminBotRefs(req, false);
+        const ownerCfg = scopedForTts ? await scopedForTts.memory.getBotConfig().catch(() => undefined) : undefined;
         const bcSpk: 'mohamed' | 'safa' =
           req.body?.speaker === 'safa'
             ? 'safa'
@@ -2500,7 +2812,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         return;
       }
 
-      const { whatsappManager, transport } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs || !refs.transport) {
+        res.status(400).json({ status: 'error', message: 'WhatsApp-kaagu ma xidhna' });
+        return;
+      }
+      const { whatsappManager, transport } = refs;
       const results: Array<{ jid: string; success: boolean; error?: string }> = [];
       for (const jid of targets) {
         const sent = await whatsappManager.sendVoiceNoteToGroup(jid, opusBuffer, title, transport);
@@ -2522,7 +2839,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   app.get('/api/owner/auto-add/status', async (req: Request, res: Response) => {
     try {
       const groupJid = String(req.query.groupJid || '').trim();
-      const { whatsappManager } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { whatsappManager } = refs;
       if (!groupJid) {
         res.status(400).json({ status: 'error', message: 'groupJid is required' });
         return;
@@ -2542,7 +2864,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         res.status(400).json({ status: 'error', message: 'groupJid is required' });
         return;
       }
-      const { whatsappManager } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { whatsappManager } = refs;
       const updated = whatsappManager.setAutoAddConfig(groupJid, {
         enabled: Boolean(enabled),
         ...(typeof dailyLimit === 'number' ? { dailyLimit } : {}),
@@ -2564,7 +2891,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         res.status(400).json({ status: 'error', message: 'groupJid is required' });
         return;
       }
-      const { whatsappManager } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { whatsappManager } = refs;
       const result = await whatsappManager.autoAddDailyMembers(groupJid, typeof limit === 'number' ? limit : 5);
       res.json({ status: 'ok', ...result });
     } catch (err: any) {
@@ -2574,8 +2906,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.get('/api/config', async (req: Request, res: Response) => {
     try {
-      const { memory } = getOwnerRefs();
-      const botConfig = await memory.getBotConfig();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const botConfig = await refs.memory.getBotConfig();
       res.json({ status: 'ok', config: botConfig });
     } catch (err: any) {
       res.status(500).json({ status: 'error', message: err.message });
@@ -2584,7 +2920,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/config', async (req: Request, res: Response) => {
     try {
-      const { memory } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { tenantId, memory } = refs;
       const { botName, businessName, systemRole, knowledgeBase, voiceSpeaker, botToBotChat } = req.body;
       const cleanVoice: 'mohamed' | 'safa' | undefined =
         voiceSpeaker === 'safa' ? 'safa' : voiceSpeaker === 'mohamed' ? 'mohamed' : undefined;
@@ -2599,13 +2940,13 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         ...(cleanBotChat !== undefined ? { botToBotChat: cleanBotChat } : {}),
       });
       if (cleanVoice) {
-        VoiceReplyService.setDefaultSpeaker('owner', cleanVoice);
+        VoiceReplyService.setDefaultSpeaker(tenantId, cleanVoice);
         await memory.clearAllUserVoiceOverrides?.();
       }
       if (cleanBotChat !== undefined) {
-        botPeerRegistry.setBotToBotChatEnabled('owner', cleanBotChat);
+        botPeerRegistry.setBotToBotChatEnabled(tenantId, cleanBotChat);
       }
-      tenantManager?.markTenantDirty('owner', ['db'], true);
+      tenantManager?.markTenantDirty(tenantId, ['db'], true);
       res.json({
         status: 'ok',
         message: '✅ Tababarka bot-ka iyo xogta meheradda si guul leh ayaa loo kaydiyay!',
@@ -2617,7 +2958,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/test-chat', async (req: Request, res: Response) => {
     try {
-      const { engine } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { engine } = refs;
       const userMessage = (req.body.message || '').trim();
       if (!userMessage) {
         res.status(400).json({ status: 'error', message: 'Fariintu ma bannaana' });
@@ -2640,7 +2986,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/broadcast', async (req: Request, res: Response) => {
     try {
-      const { broadcast, transport } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs || !refs.transport) {
+        res.status(400).json({ status: 'error', message: 'WhatsApp-kaagu ma xidhna' });
+        return;
+      }
+      const { broadcast, transport } = refs;
       const text = (req.body.text || '').trim();
       if (!text) {
         res.status(400).json({ status: 'error', message: 'Fadlan qor qoraalka fariinta' });
@@ -2654,18 +3005,20 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     }
   });
 
-  app.post('/api/broadcast/abort', (req: Request, res: Response) => {
-    const { broadcast } = getOwnerRefs();
-    const aborted = broadcast.abortBroadcast();
+  app.post('/api/broadcast/abort', async (req: Request, res: Response) => {
+    const refs = await resolveAdminBotRefs(req, false);
+    const aborted = refs ? refs.broadcast.abortBroadcast() : false;
     res.json({ status: 'ok', aborted, message: aborted ? '🛑 Fariin-wadareedka waa la joojiyay' : 'Hadda ma jirto fariin socota' });
   });
 
   app.post('/api/unlink', async (req: Request, res: Response) => {
-    const { transport } = getOwnerRefs();
-    if (transport instanceof WhatsAppBaileysTransport) {
-      await (transport as WhatsAppBaileysTransport).unlinkSession();
-      await tenantManager?.getCloudSync()?.deleteAuthSnapshot('owner').catch(() => { });
+    const refs = await resolveAdminBotRefs(req, false);
+    if (refs && refs.transport instanceof WhatsAppBaileysTransport) {
+      await (refs.transport as WhatsAppBaileysTransport).unlinkSession();
+      await tenantManager?.getCloudSync()?.deleteAuthSnapshot(refs.tenantId).catch(() => { });
       res.json({ status: 'ok', message: 'WhatsApp session waa la xidhay. QR cusub ayaa soo baxaya.' });
+    } else if (!refs) {
+      res.json({ status: 'ok', message: 'WhatsApp horayba kuma xidhnayn.' });
     } else {
       res.status(400).json({ status: 'error', message: 'Baileys transport is not active.' });
     }
@@ -2673,7 +3026,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/status/post', async (req: Request, res: Response) => {
     try {
-      const { whatsappManager } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { tenantId, whatsappManager } = refs;
       const { text, color, font } = req.body;
       if (!text || !text.trim()) {
         res.status(400).json({ status: 'error', message: 'Fadlan qor qoraalka status-ka' });
@@ -2684,7 +3042,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
         font: font ? parseInt(font, 10) : undefined,
       });
       if (result?.success) {
-        tenantManager?.markTenantDirty('owner', ['meta'], false);
+        tenantManager?.markTenantDirty(tenantId, ['meta'], false);
       }
       res.json(result);
     } catch (err: any) {
@@ -2694,7 +3052,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/status/post-podcast', async (req: Request, res: Response) => {
     try {
-      const { whatsappManager, engine } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ success: false, message: 'Workspace unavailable' });
+        return;
+      }
+      const { tenantId, whatsappManager, engine } = refs;
       const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
       const styleRaw = String(req.body?.style || 'debate').toLowerCase();
       const style: PodcastStyle =
@@ -2735,7 +3098,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
           type: 'video',
           caption: `🎬 *CARDOSO AI PODCAST — Safa & Mohamed*\n📌 ${topic || 'CARDOSO AI'}`,
         });
-        if (posted.success) tenantManager?.markTenantDirty('owner', ['meta'], false);
+        if (posted.success) tenantManager?.markTenantDirty(tenantId, ['meta'], false);
         res.json(posted);
         return;
       }
@@ -2743,7 +3106,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       const posted = await whatsappManager.postVoiceStatusSeries(audioRes.buffer, {
         caption: topic || 'CARDOSO AI — Safa & Mohamed Podcast',
       });
-      if (posted.success) tenantManager?.markTenantDirty('owner', ['meta'], false);
+      if (posted.success) tenantManager?.markTenantDirty(tenantId, ['meta'], false);
       res.json(posted);
     } catch (err: any) {
       res.status(500).json({ success: false, message: err.message });
@@ -2752,11 +3115,16 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/status/post-ai', async (req: Request, res: Response) => {
     try {
-      const { whatsappManager } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { tenantId, whatsappManager } = refs;
       const { topic } = req.body;
       const result = await whatsappManager.generateAndPostAIStatus(topic);
       if (result?.success) {
-        tenantManager?.markTenantDirty('owner', ['meta'], false);
+        tenantManager?.markTenantDirty(tenantId, ['meta'], false);
       }
       res.json(result);
     } catch (err: any) {
@@ -2764,19 +3132,24 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     }
   });
 
-  app.get('/api/status/autoview', (req: Request, res: Response) => {
-    const { whatsappManager } = getOwnerRefs();
+  app.get('/api/status/autoview', async (req: Request, res: Response) => {
+    const refs = await resolveAdminBotRefs(req, false);
     res.json({
       status: 'ok',
-      enabled: whatsappManager.isAutoViewStatusEnabled(),
+      enabled: refs ? refs.whatsappManager.isAutoViewStatusEnabled() : false,
     });
   });
 
-  app.post('/api/status/autoview', (req: Request, res: Response) => {
-    const { whatsappManager } = getOwnerRefs();
+  app.post('/api/status/autoview', async (req: Request, res: Response) => {
+    const refs = await resolveAdminBotRefs(req, true);
+    if (!refs) {
+      res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+      return;
+    }
+    const { tenantId, whatsappManager } = refs;
     const { enabled } = req.body;
     whatsappManager.setAutoViewStatus(Boolean(enabled));
-    tenantManager?.markTenantDirty('owner', ['meta'], false);
+    tenantManager?.markTenantDirty(tenantId, ['meta'], false);
     res.json({
       status: 'ok',
       enabled: whatsappManager.isAutoViewStatusEnabled(),
@@ -2784,17 +3157,22 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     });
   });
 
-  app.get('/api/status/reactor', (req: Request, res: Response) => {
-    const { statusReactor } = getOwnerRefs();
+  app.get('/api/status/reactor', async (req: Request, res: Response) => {
+    const refs = await resolveAdminBotRefs(req, false);
     res.json({
       status: 'ok',
-      config: statusReactor.getConfig(),
-      recent: statusReactor.getRecentInteractions(),
+      config: refs ? refs.statusReactor.getConfig() : { enabled: false, autoReact: false, autoComment: false, mode: 'both', cooldownHours: 24 },
+      recent: refs ? refs.statusReactor.getRecentInteractions() : [],
     });
   });
 
-  app.post('/api/status/reactor', (req: Request, res: Response) => {
-    const { statusReactor } = getOwnerRefs();
+  app.post('/api/status/reactor', async (req: Request, res: Response) => {
+    const refs = await resolveAdminBotRefs(req, true);
+    if (!refs) {
+      res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+      return;
+    }
+    const { tenantId, statusReactor } = refs;
     const { enabled, autoReact, autoComment, mode, cooldownHours } = req.body;
     const updated = statusReactor.setConfig({
       ...(enabled !== undefined ? { enabled: Boolean(enabled) } : {}),
@@ -2803,7 +3181,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       ...(mode ? { mode } : {}),
       ...(cooldownHours !== undefined ? { cooldownHours: Number(cooldownHours) } : {}),
     });
-    tenantManager?.markTenantDirty('owner', ['meta'], false);
+    tenantManager?.markTenantDirty(tenantId, ['meta'], false);
     res.json({
       status: 'ok',
       config: updated,
@@ -2811,8 +3189,13 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
     });
   });
 
-  app.post('/api/status/master-view', (req: Request, res: Response) => {
-    const { whatsappManager, statusReactor } = getOwnerRefs();
+  app.post('/api/status/master-view', async (req: Request, res: Response) => {
+    const refs = await resolveAdminBotRefs(req, true);
+    if (!refs) {
+      res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+      return;
+    }
+    const { tenantId, whatsappManager, statusReactor } = refs;
     const { enabled } = req.body;
     const isEn = Boolean(enabled);
     whatsappManager.setAutoViewStatus(isEn);
@@ -2822,7 +3205,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       autoComment: isEn,
       mode: 'both',
     });
-    tenantManager?.markTenantDirty('owner', ['meta'], false);
+    tenantManager?.markTenantDirty(tenantId, ['meta'], false);
     res.json({
       status: 'ok',
       autoView: whatsappManager.isAutoViewStatusEnabled(),
@@ -2833,7 +3216,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/direct-reply', async (req: Request, res: Response) => {
     try {
-      const { whatsappManager, transport } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs || !refs.transport) {
+        res.status(400).json({ status: 'error', message: 'WhatsApp-kaagu ma xidhna' });
+        return;
+      }
+      const { whatsappManager, transport } = refs;
       const { phone, message: replyText } = req.body;
       if (!phone || !replyText) {
         res.status(400).json({ status: 'error', message: 'Fadlan geli lambarka iyo fariinta' });
@@ -2848,8 +3236,8 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.get('/api/auto-replies', async (req: Request, res: Response) => {
     try {
-      const { memory } = getOwnerRefs();
-      const replies = memory.getAutoReplies ? await memory.getAutoReplies() : [];
+      const refs = await resolveAdminBotRefs(req, false);
+      const replies = refs?.memory.getAutoReplies ? await refs.memory.getAutoReplies() : [];
       res.json({ status: 'ok', autoReplies: replies });
     } catch (err: any) {
       res.status(500).json({ status: 'error', message: err.message });
@@ -2858,7 +3246,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.post('/api/auto-replies', async (req: Request, res: Response) => {
     try {
-      const { memory } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { tenantId, memory } = refs;
       const { keyword, replyText } = req.body;
       if (!keyword || !replyText) {
         res.status(400).json({ status: 'error', message: 'Ereyga iyo jawaabta waa waajib' });
@@ -2866,7 +3259,7 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
       }
       if (memory.saveAutoReply) {
         await memory.saveAutoReply(keyword, replyText);
-        tenantManager?.markTenantDirty('owner', ['db'], false);
+        tenantManager?.markTenantDirty(tenantId, ['db'], false);
       }
       res.json({ status: 'ok', message: 'Auto-reply si guul leh ayaa loo keydiyay' });
     } catch (err: any) {
@@ -2876,11 +3269,16 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
 
   app.delete('/api/auto-replies/:keyword', async (req: Request, res: Response) => {
     try {
-      const { memory } = getOwnerRefs();
+      const refs = await resolveAdminBotRefs(req, true);
+      if (!refs) {
+        res.status(503).json({ status: 'error', message: 'Workspace unavailable' });
+        return;
+      }
+      const { tenantId, memory } = refs;
       const keyword = (Array.isArray(req.params.keyword) ? req.params.keyword[0] : req.params.keyword) || '';
       if (memory.deleteAutoReply && keyword) {
         await memory.deleteAutoReply(keyword);
-        tenantManager?.markTenantDirty('owner', ['db'], false);
+        tenantManager?.markTenantDirty(tenantId, ['db'], false);
       }
       res.json({ status: 'ok', message: `Auto-reply '${keyword}' waa la tirtiray` });
     } catch (err: any) {
@@ -2891,8 +3289,12 @@ export function createStudioServer(options: StudioServerOptions): http.Server {
   // ─── 6. Main Super Admin SaaS Dashboard UI ─────────────────────────────────
   app.get(['/', '/admin', '/dashboard'], (req: Request, res: Response) => {
     const adminLabel = (req as any).adminLabel || 'Owner Super Admin';
+    const session = (req as any).adminSession as AdminSessionInfo | undefined;
+    const isPrimaryOwner = session ? session.isPrimaryOwner : true;
+    const adminPhone = session?.phoneNumber || '';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(renderAdminDashboardHTML(adminLabel));
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.send(renderAdminDashboardHTML(adminLabel, isPrimaryOwner, adminPhone));
   });
 
   const httpServer = http.createServer(app);

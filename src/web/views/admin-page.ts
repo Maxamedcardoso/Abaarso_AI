@@ -1,7 +1,20 @@
 import { COMMON_CLIENT_JS, PWA_HEAD_TAGS, SAAS_STYLES } from './styles.js';
 import { renderRulesAndCommandsSection } from './rules-section.js';
 
-export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): string {
+export function renderAdminDashboardHTML(
+  adminLabel: string = 'Owner Admin',
+  isPrimaryOwner: boolean = true,
+  adminPhone: string = ''
+): string {
+  const waShortLabel = isPrimaryOwner ? 'Owner WA' : 'My WA';
+  const waBadgeInit = isPrimaryOwner ? 'Owner WhatsApp: --' : 'My WhatsApp: --';
+  const studioTabLabel = isPrimaryOwner ? '🤖 Bot-kaaga (Owner Studio)' : '🤖 Bot-kaaga (My Studio)';
+  const kpiContactsLabel = isPrimaryOwner ? 'Owner Contacts &amp; Admin Staff' : 'My Contacts &amp; Admin Staff';
+  const connCardTitle = isPrimaryOwner ? '📱 Owner WhatsApp Connection' : '📱 WhatsApp-kaaga Gaarka ah (Admin)';
+  const connCardSub = isPrimaryOwner
+    ? 'Maamul lambarkaaga weyn ee bot-ka (Owner Session).'
+    : 'Ku xidh lambarkaaga WhatsApp ee gaarka kuu ah — ma wadaagtid lambarka admin-yada kale.';
+  const cleanAdminPhoneAttr = escapeAdminHtml(String(adminPhone || '').replace(/[^0-9+]/g, ''));
   return `<!DOCTYPE html>
 <html lang="so">
 <head>
@@ -27,7 +40,7 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
       <a href="/api/rules/pdf" class="btn btn-ghost btn-sm" download="CARDOSO_AI_Rules_iyo_Amarrada.pdf">📘 PDF Amarrada</a>
       <button type="button" class="btn btn-ghost btn-sm" data-pwa-install-btn onclick="triggerCardosoInstall()">📲 Install App</button>
       <a href="/join" target="_blank" class="btn btn-ghost btn-sm">🔗 Bogga Isdiiwaangelinta (/join)</a>
-      <span class="pill pill-amber" id="ownerWaBadge">Owner WhatsApp: --</span>
+      <span class="pill pill-amber" id="ownerWaBadge">${waBadgeInit}</span>
       <button onclick="logoutAdmin()" class="btn btn-ghost btn-sm" style="color:#f87171;">🚪 Ka Bax</button>
     </div>
   </header>
@@ -51,7 +64,7 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
         <div class="kpi-foot" id="kpiExpiredCount">0 bishoodii dhammaatay</div>
       </div>
       <div class="kpi-box">
-        <div class="kpi-label">Owner Contacts &amp; Admin Staff</div>
+        <div class="kpi-label">${kpiContactsLabel}</div>
         <div class="kpi-val" id="kpiOwnerContacts">0</div>
         <div class="kpi-foot" id="kpiAdminUsersCount">0 Admin oo dheeri ah</div>
       </div>
@@ -62,7 +75,7 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
       <button class="tab-btn active" onclick="switchAdminTab('subscribers', this)">📋 Macmiisha &amp; Codsiyada (<span id="tabPendingBadge">0</span>)</button>
       <button class="tab-btn" onclick="switchAdminTab('create', this)">➕ Diiwaangeli Macmiil Cusub</button>
       <button class="tab-btn" onclick="switchAdminTab('admins', this)">👥 Admins &amp; 🎟️ Promo Codes</button>
-      <button class="tab-btn" onclick="switchAdminTab('owner', this)">🤖 Bot-kaaga (Owner Studio)</button>
+      <button class="tab-btn" onclick="switchAdminTab('owner', this)">${studioTabLabel}</button>
       <button class="tab-btn" onclick="switchAdminTab('views', this)">📈 Views &amp; .vcf Hub</button>
       <button class="tab-btn" onclick="switchAdminTab('voice', this)">🎙️ Voice Note to Groups</button>
       <button class="tab-btn" onclick="switchAdminTab('rules', this)">📜 Rules &amp; Amarrada</button>
@@ -252,10 +265,10 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
       <div class="grid-2" style="margin-bottom:1.25rem;">
         <section class="glass-card">
           <div class="card-title">
-            <span>📱 Owner WhatsApp Connection</span>
+            <span>${connCardTitle}</span>
             <span class="pill pill-muted" id="ownerConnPill">Hubin...</span>
           </div>
-          <div class="card-sub">Maamul lambarkaaga weyn ee bot-ka (Owner Session).</div>
+          <div class="card-sub">${connCardSub}</div>
 
           <div id="ownerConnectedPanel" style="display:none;">
             <p style="font-size:0.88rem;color:#34d399;margin-bottom:0.75rem;">
@@ -271,7 +284,7 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
             <div class="form-group">
               <label class="field-label">Lambarkaaga WhatsApp ee Pairing Code (Hal Taleefan)</label>
               <div style="display:flex;gap:0.5rem;">
-                <input class="field" id="ownerPairPhone" placeholder="252634xxxxxx" />
+                <input class="field" id="ownerPairPhone" value="${cleanAdminPhoneAttr}" placeholder="252634xxxxxx" />
                 <button class="btn btn-primary btn-sm" onclick="requestOwnerPairing(this)">🔑 Pairing Code</button>
               </div>
             </div>
@@ -738,6 +751,15 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
     ${COMMON_CLIENT_JS}
     window.lastCreatedSubUrl = '';
     window._tenantsCache = [];
+    window.__cardosoWaLabel = ${JSON.stringify(waShortLabel)};
+    window.__cardosoIsPrimaryOwner = ${isPrimaryOwner ? 'true' : 'false'};
+    if (typeof window !== 'undefined' && window.location && window.location.search && window.location.search.indexOf('admin_token=') !== -1 && window.history && window.history.replaceState) {
+      try {
+        var cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('admin_token');
+        window.history.replaceState({}, '', cleanUrl.pathname + (cleanUrl.search ? cleanUrl.search : '') + (cleanUrl.hash || ''));
+      } catch (e) {}
+    }
 
     function escapeAdminHtml(str) {
       return String(str || '')
@@ -762,8 +784,8 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
     async function loadAdminOverview() {
       try {
         const [tRes, oRes] = await Promise.all([
-          fetch('/api/admin/tenants'),
-          fetch('/api/status'),
+          fetch('/api/admin/tenants', { cache: 'no-store', credentials: 'same-origin' }),
+          fetch('/api/status', { cache: 'no-store', credentials: 'same-origin' }),
         ]);
         const tData = await tRes.json();
         const oData = await oRes.json();
@@ -782,12 +804,13 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
         if (oData.status === 'ok') {
           document.getElementById('kpiOwnerContacts').textContent = String(oData.contacts?.total || 0);
           const badge = document.getElementById('ownerWaBadge');
+          const prefix = window.__cardosoWaLabel || (oData.isPrimaryOwner ? 'Owner WA' : 'My WA');
           if (oData.isConnected) {
             badge.className = 'pill pill-green';
-            badge.textContent = '● Owner WA: +' + (oData.botNumber || 'Connected');
+            badge.textContent = '● ' + prefix + ': +' + (oData.botNumber || 'Connected');
           } else {
             badge.className = 'pill pill-amber';
-            badge.textContent = '○ Owner WA: Offline';
+            badge.textContent = '○ ' + prefix + ': Offline';
           }
         }
 
@@ -931,10 +954,10 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
 
     async function logoutAdmin() {
       try {
-        await fetch('/api/admin/logout', { method: 'POST' });
+        await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' });
       } catch {}
       document.cookie = 'cardoso_admin_session=; Path=/; Max-Age=0; SameSite=Lax';
-      window.location.href = '/portal';
+      window.location.href = '/admin-login';
     }
 
     function openEditModal(id) {
@@ -1086,9 +1109,9 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
       loadPromos();
     }
 
-    // Owner Studio helpers
+    // Scoped Admin / Owner Studio helpers
     async function loadOwnerStatus() {
-      const res = await fetch('/api/status');
+      const res = await fetch('/api/status', { cache: 'no-store', credentials: 'same-origin' });
       const data = await res.json();
       if (data.status !== 'ok') return;
       const pill = document.getElementById('ownerConnPill');
@@ -1104,9 +1127,17 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
         pill.textContent = 'Disconnected';
         document.getElementById('ownerConnectedPanel').style.display = 'none';
         document.getElementById('ownerConnectPanel').style.display = 'block';
+        document.getElementById('ownerNumText').textContent = '--';
+        document.getElementById('ownerContactsSpan').textContent = '0';
+        const pairInput = document.getElementById('ownerPairPhone');
+        if (pairInput && !pairInput.value && data.adminPhone) {
+          pairInput.value = data.adminPhone;
+        }
         if (data.currentQR) {
           document.getElementById('ownerQrBox').style.display = 'block';
           document.getElementById('ownerQrImage').src = 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' + encodeURIComponent(data.currentQR);
+        } else {
+          document.getElementById('ownerQrBox').style.display = 'none';
         }
       }
     }
@@ -1172,8 +1203,8 @@ export function renderAdminDashboardHTML(adminLabel: string = 'Owner Admin'): st
     }
 
     async function unlinkOwner() {
-      if (!confirm('Ma hubtaa inaad Unlink garayso Owner WhatsApp?')) return;
-      await fetch('/api/unlink', { method: 'POST' });
+      if (!confirm('Ma hubtaa inaad Unlink garayso WhatsApp-kaaga?')) return;
+      await fetch('/api/unlink', { method: 'POST', credentials: 'same-origin' });
       loadOwnerStatus();
     }
 

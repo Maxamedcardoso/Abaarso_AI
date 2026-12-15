@@ -112,14 +112,15 @@ async function runPwaAppTests(): Promise<void> {
     assert(swRes.status === 200, '/sw.js should return 200');
     assert(String(swRes.headers['content-type'] || '').includes('javascript'), '/sw.js should serve JS');
     assert(
-      swRes.text.includes('cardoso-ai-pwa-v10') &&
+      swRes.text.includes('cardoso-ai-pwa-v11') &&
+      swRes.text.includes('admin_token') &&
       swRes.text.includes('/pwa/offline') &&
       swRes.text.includes('.vcf') &&
       swRes.text.includes('/api/') &&
       swRes.text.includes("addEventListener('push'") &&
       swRes.text.includes("addEventListener('notificationclick'") &&
       swRes.text.includes('/api/app/prayer-audio/'),
-      '/sw.js should include cache v5, push & notificationclick handlers, prayer audio cache, .vcf + /api/ bypass & offline fallback'
+      '/sw.js should include cache v11, admin_token bypass, push & notificationclick handlers, prayer audio cache, .vcf + /api/ bypass & offline fallback'
     );
     new vm.Script(swRes.text, { filename: 'sw.js' });
     console.log('  ✅ PASS: /sw.js serves syntactically valid installable Service Worker');

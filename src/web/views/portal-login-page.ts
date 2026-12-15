@@ -115,6 +115,8 @@ export function renderPortalLoginHTML(): string {
         var res = await fetch('/api/public/portal-login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
           body: JSON.stringify({
             phone: document.getElementById('pinPhone').value.trim(),
             pin: document.getElementById('pinCode').value.trim()

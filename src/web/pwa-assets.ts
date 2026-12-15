@@ -360,7 +360,7 @@ export function getAppIconPng(size: number = 192, maskable: boolean = false): Bu
  * offline Adhan MP3 caching (with HTTP Range 206 support), and background Web Push prayer notifications.
  */
 export function getServiceWorkerJS(): string {
-  return `const CACHE_NAME = 'cardoso-ai-pwa-v10';
+  return `const CACHE_NAME = 'cardoso-ai-pwa-v11';
 const AUDIO_CACHE_NAME = 'cardoso-ai-athan-audio-v2';
 const SHELL_ASSETS = [
   '/app',
@@ -710,12 +710,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only accelerate /app & / HTML navigations with a 3s timeout -> instant cached fallback (never hang spinning!)
+  // Never intercept authenticated admin routes/tokens or admin login
+  if (
+    url.pathname === '/admin' ||
+    url.pathname === '/dashboard' ||
+    url.pathname === '/admin-login' ||
+    url.pathname === '/portal' ||
+    url.searchParams.has('admin_token')
+  ) return;
+
+  // Only accelerate /app & / HTML navigations with a 3s timeout -> instant cached fallback (never cache / or admin no-store HTML into /app!)
   if ((req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) && (url.pathname === '/app' || url.pathname === '/')) {
     event.respondWith(
       caches.match('/app').then((cachedApp) => {
+        const shouldCacheAsApp = (res) => {
+          if (!res || res.status !== 200 || res.redirected || res.type !== 'basic') return false;
+          if (url.pathname !== '/app') return false;
+          const cc = String(res.headers.get('cache-control') || '').toLowerCase();
+          return !cc.includes('no-store') && !cc.includes('private');
+        };
         const netPromise = fetch(req).then((res) => {
-          if (res && res.status === 200 && !res.redirected && res.type === 'basic') {
+          if (shouldCacheAsApp(res)) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/app', copy)).catch(() => {});
           }
@@ -723,17 +738,17 @@ self.addEventListener('fetch', (event) => {
         });
 
         // If user already has cached /app, race network against 2.8s timeout so slow mobile never spins forever
-        if (cachedApp) {
+        if (cachedApp && url.pathname === '/app') {
           return Promise.race([
             netPromise.catch(() => cachedApp),
             new Promise((resolve) => setTimeout(() => resolve(cachedApp), 2800))
           ]);
         }
 
-        // First-ever visit: try network with generous fallback to offline page if disconnected
+        // First-ever visit or /: always prefer live network so authenticated Admin sessions never see stale /app or another admin
         return fetchWithTimeout(req, 15000)
           .then((res) => {
-            if (res && res.status === 200 && !res.redirected && res.type === 'basic') {
+            if (shouldCacheAsApp(res)) {
               const copy = res.clone();
               caches.open(CACHE_NAME).then((cache) => cache.put('/app', copy)).catch(() => {});
             }
