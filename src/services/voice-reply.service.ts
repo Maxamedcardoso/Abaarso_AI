@@ -5,6 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
+import { botPeerRegistry } from '../pipeline/bot-peer-guard.js';
 import {
   HumanMixSegment,
   decodeTrimmedMonoPcm48k,
@@ -194,7 +195,9 @@ export class VoiceReplyService {
 
   public static setDefaultSpeaker(tenantId: string, speaker: 'mohamed' | 'safa'): void {
     const tid = (tenantId || 'owner').trim();
-    this.tenantDefaultSpeakers.set(tid, speaker === 'safa' ? 'safa' : 'mohamed');
+    const normalized: 'mohamed' | 'safa' = speaker === 'safa' ? 'safa' : 'mohamed';
+    this.tenantDefaultSpeakers.set(tid, normalized);
+    botPeerRegistry.setTenantSpeaker(tid, normalized);
   }
 
   public static getDefaultSpeaker(tenantId: string = 'owner'): 'mohamed' | 'safa' {

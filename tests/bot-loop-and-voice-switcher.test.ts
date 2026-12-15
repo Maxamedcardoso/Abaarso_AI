@@ -7,8 +7,11 @@ import { PassThrough } from 'stream';
 import {
   BotPingPongGuard,
   CARDOSO_PEER_MARK,
+  MAX_SAFA_MOHAMED_TURNS,
   botPeerRegistry,
   checkBotPeerIncoming,
+  detectCardosoPeerSpeaker,
+  stripCardosoPeerMark,
   tagOutboundBotText,
 } from '../src/pipeline/bot-peer-guard.js';
 import { SQLiteStudentMemory } from '../src/memory/sqlite-memory.js';
@@ -237,6 +240,129 @@ async function runTests(): Promise<void> {
   assert(byeStop.blocked, 'Natural goodbye on turn >= 3 closes bot-to-bot chat cleanly without looping');
   botPeerRegistry.clearForTests();
   console.log('  ✅ PASS: Natural Human-Like Bot-to-Bot Chat (fresh arc, strict zero-repeat & clean goodbye stop)');
+
+  // ─── 6c. Safa & Mohamed Playful Romance / Shukaansi Bot-to-Bot Mode ───
+  botPeerRegistry.clearForTests();
+  const taggedSafa = tagOutboundBotText('Hee Mohamed, maanta maxaad qabanaysaa? https://cardoso.example', 'safa');
+  const taggedMoh = tagOutboundBotText('Hee Safa, waan ku sugayay!', 'mohamed');
+  assert(
+    taggedSafa.includes(CARDOSO_PEER_MARK) &&
+      taggedSafa.endsWith('https://cardoso.example') &&
+      detectCardosoPeerSpeaker(taggedSafa) === 'safa' &&
+      stripCardosoPeerMark(taggedSafa) === 'Hee Mohamed, maanta maxaad qabanaysaa? https://cardoso.example',
+    'Cross-server Safa peer mark must preserve URLs, encode speaker="safa", and strip cleanly'
+  );
+  assert(
+    detectCardosoPeerSpeaker(taggedMoh) === 'mohamed' &&
+      stripCardosoPeerMark(taggedMoh) === 'Hee Safa, waan ku sugayay!',
+    'Cross-server Mohamed peer mark must encode speaker="mohamed" and strip cleanly'
+  );
+
+  // Same-server speaker propagation via VoiceReplyService.setDefaultSpeaker
+  botPeerRegistry.registerOwnIdentity('bot_safa', '252634200001@s.whatsapp.net');
+  botPeerRegistry.registerOwnIdentity('bot_moh', '252634200002@s.whatsapp.net');
+  botPeerRegistry.setBotToBotChatEnabled('bot_safa', true);
+  botPeerRegistry.setBotToBotChatEnabled('bot_moh', true);
+  VoiceReplyService.setDefaultSpeaker('bot_safa', 'safa');
+  VoiceReplyService.setDefaultSpeaker('bot_moh', 'mohamed');
+
+  const mohSeesSafa = checkBotPeerIncoming({
+    tenantId: 'bot_moh',
+    senderId: '252634200001@s.whatsapp.net',
+    chatId: '252634200001@s.whatsapp.net',
+    content: 'Hee Mohamed, faankaaga iska daa 😂',
+    allowHumanBotChat: true,
+  });
+  assert(mohSeesSafa.blocked === false && mohSeesSafa.isBotPeer === true && mohSeesSafa.peerSpeaker === 'safa', 'Mohamed bot must detect local peer speaker="safa"');
+
+  const romGuard = new BotPingPongGuard();
+  let rNow = 1_770_000_000_000;
+  const rChat = '252634200001@s.whatsapp.net';
+  const sparksSeen = new Set<string>();
+  const uniqueSafaLines = [
+    'Hee Mohamed, maanta aamusnaantaadu way badatayee ma iga cabsatay?',
+    'Kkkk wlhi beentaada ma yara, shaah xitaa ma karin kartid!',
+    'Haye hadaad geesi tahay caawa shaaha ma adaa bixinaya?',
+    'Hargeysa roob yar baa ka da ayee qorrax-dhacii baa fiicnaan lahaa',
+    'Runta ii sheeg yaa markii hore u bogay kan kale?',
+    'Kkkk doqonyahow magac-naaneys maxaad ii bixin lahayd?',
+    'Hadaan shan daqiiqo daaho maxkamad ma i saaraysaa?',
+    'Berbera xeebteeda haddaan tagno maxaad samayn lahayd?',
+    'Hees Soomaaliyeed oo macaan ii soo xul caawa!',
+    'Waan kaa xanaaqay 😤 sidee igu maslaxaysaa hadda?',
+  ];
+  for (let i = 0; i < uniqueSafaLines.length; i++) {
+    const turn = romGuard.checkIncomingTurn(rChat, rNow, {
+      text: uniqueSafaLines[i],
+      isBotPeer: true,
+      mySpeaker: 'mohamed',
+      peerSpeaker: 'safa',
+    });
+    assert(
+      !turn.blocked &&
+        turn.botPeerGuidance?.romanceMode === true &&
+        turn.botPeerGuidance?.myPersona === 'mohamed' &&
+        turn.botPeerGuidance?.peerPersona === 'safa' &&
+        turn.botPeerGuidance?.maxTurns === MAX_SAFA_MOHAMED_TURNS &&
+        Boolean(turn.botPeerGuidance?.storySpark),
+      `Safa & Mohamed romance turn #${i + 1} must be allowed with romanceMode & fresh storySpark`
+    );
+    sparksSeen.add(turn.botPeerGuidance!.storySpark!);
+    romGuard.recordBotReply(rChat, rNow + 6000, {
+      text: `Jawaab gaar ah oo kaftan leh #${i + 1}: Safa quruxlayda qosolka macaan ${i * 17}`,
+    });
+    rNow += 15000;
+  }
+  assert(sparksSeen.size === uniqueSafaLines.length, 'Every Safa & Mohamed turn in a 10-turn stretch must get a DISTINCT storySpark');
+
+  // Verify PromptBuilder emits Safa & Mohamed shukaansi/banter/compliment/laughter/zero-repeat prompt (no early goodbye!)
+  const romPrompt = PromptBuilder.buildSystemInstruction({
+    detectedLanguage: 'so',
+    voiceSpeaker: 'mohamed',
+    botPeerGuidance: {
+      isBotPeer: true,
+      turnIndex: 7,
+      maxTurns: MAX_SAFA_MOHAMED_TURNS,
+      recentOwnTexts: ['Amaan hore'],
+      recentPeerTexts: ['Kaftan hore'],
+      romanceMode: true,
+      myPersona: 'mohamed',
+      peerPersona: 'safa',
+      storySpark: 'Mood: KAFTAN & IS-CAAYID YAR OO QOSOL LEH',
+    },
+  });
+  assert(
+    romPrompt.includes('SAFA & MOHAMED') &&
+      romPrompt.includes('SHUKAANSI') &&
+      romPrompt.includes('Amaan macaan') &&
+      romPrompt.includes('Kaftan & is-caayid yar') &&
+      romPrompt.includes('Qosol dhab ah') &&
+      romPrompt.includes('NEVER say goodbye'),
+    'PromptBuilder must inject full Safa & Mohamed playful romance, compliment, teasing, laughter & no-early-goodbye rules'
+  );
+
+  // Same-persona pair (mohamed + mohamed) MUST NOT activate romanceMode
+  const samePersonaGuard = new BotPingPongGuard();
+  const sameTurn = samePersonaGuard.checkIncomingTurn('252634200099@s.whatsapp.net', rNow, {
+    text: 'Asc sxb waran maanta?',
+    isBotPeer: true,
+    mySpeaker: 'mohamed',
+    peerSpeaker: 'mohamed',
+  });
+  assert(!sameTurn.blocked && !sameTurn.botPeerGuidance?.romanceMode, 'Two Mohamed bots must stay in friendly mode, NOT romanceMode');
+
+  // Exact duplicate outgoing reply is still blocked even in romanceMode (with skipMute supporting automatic retry)
+  const romDup = romGuard.checkOutgoingReplyRepetition(
+    rChat,
+    'Jawaab gaar ah oo kaftan leh #1: Safa quruxlayda qosolka macaan 0',
+    rNow + 1000,
+    undefined,
+    true,
+    { romanceMode: true, skipMute: true }
+  );
+  assert(romDup.blocked === true, 'Duplicate reply must still be caught in romanceMode so auto-rewrite can fire');
+  botPeerRegistry.clearForTests();
+  console.log('  ✅ PASS: Safa & Mohamed Playful Romance/Shukaansi Mode (auto-detect, 28-turn arc, rotating sparks & zero-repeat)');
 
   // ─── 7. Safa & Maxamed Persistence, WhatsApp Switcher, Natural Switch & Web Dashboards ───
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardoso-voice-switch-test-'));

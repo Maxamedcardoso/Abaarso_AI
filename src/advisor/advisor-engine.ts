@@ -55,6 +55,11 @@ export interface ProcessMessageInput {
     maxTurns: number;
     recentOwnTexts: string[];
     recentPeerTexts: string[];
+    romanceMode?: boolean;
+    myPersona?: 'safa' | 'mohamed';
+    peerPersona?: 'safa' | 'mohamed';
+    storySpark?: string;
+    forceFreshRewrite?: boolean;
   };
 }
 
@@ -194,9 +199,11 @@ export class StudentAdvisorEngine {
         cachedCustomConfig = await this.memory.getBotConfig();
       } catch {}
     }
+    const isRomanceBotChat = Boolean(input.botPeerGuidance?.isBotPeer && input.botPeerGuidance?.romanceMode);
     let activeVoiceSpeaker: 'mohamed' | 'safa' =
       input.preferredVoiceSpeaker ||
-      student.preferredVoice ||
+      (isRomanceBotChat && input.botPeerGuidance?.myPersona ? input.botPeerGuidance.myPersona : undefined) ||
+      (input.botPeerGuidance?.isBotPeer ? cachedCustomConfig?.voiceSpeaker : student.preferredVoice) ||
       cachedCustomConfig?.voiceSpeaker ||
       'mohamed';
 
@@ -219,7 +226,10 @@ export class StudentAdvisorEngine {
       roleCategory: this.tenantCategory,
       isExplicitMention: Boolean(input.hasCardosoMention || input.isDirectGroupTag),
     });
-    if (silenceDecision.silent) {
+    if (
+      silenceDecision.silent &&
+      !(isRomanceBotChat && (silenceDecision.reason === 'wellbeing_closure' || silenceDecision.reason === 'pure_acknowledgment'))
+    ) {
       if (silenceDecision.reason === 'wellbeing_closure' || silenceDecision.reason === 'pure_acknowledgment') {
         await this.memory.saveMessage({
           studentId: student.studentId,

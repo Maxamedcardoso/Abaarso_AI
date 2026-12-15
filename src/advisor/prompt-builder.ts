@@ -45,6 +45,11 @@ export interface PromptContext {
     maxTurns: number;
     recentOwnTexts: string[];
     recentPeerTexts: string[];
+    romanceMode?: boolean;
+    myPersona?: 'safa' | 'mohamed';
+    peerPersona?: 'safa' | 'mohamed';
+    storySpark?: string;
+    forceFreshRewrite?: boolean;
   };
   learnedVocab?: Array<{ word: string; frequency: number }>; // Top learned Somali words
   vocabCount?: number;           // Total unique words learned so far
@@ -318,22 +323,74 @@ ${customConfig.knowledgeBase || 'No extra catalog specified.'}
 
     let botPeerHumanBlock = '';
     if (context.botPeerGuidance?.isBotPeer) {
-      const { turnIndex, maxTurns, recentOwnTexts, recentPeerTexts } = context.botPeerGuidance;
-      const stageNote =
-        turnIndex <= 2
-          ? 'STAGE (Opening — Turns 1-2): Reply warmly in 1-2 short natural Somali lines and bring up ONE fresh, relatable everyday topic (weather, shaah/coffee, work, study, weekend, football, or playful banter) so the chat moves forward naturally.'
-          : turnIndex < maxTurns - 2
-            ? `STAGE (Middle — Turn ${turnIndex}/${maxTurns}): React authentically to their exact point with your OWN fresh take, humor, or a new angle. NEVER repeat or echo their words, and NEVER ask "sidee tahay?" or "sidee kuu caawin karaa?" again!`
-            : turnIndex < maxTurns
-              ? `STAGE (Natural Wrap-Up — Turn ${turnIndex}/${maxTurns}): Start wrapping up warmly like a real friend who has to step away for something (e.g. "Haye wll shaqo yar baa ii taal hadda, dib baan iska maqlaynaa" or "Waayahay, wakhti wacan wll!"). Do NOT start a new question.`
-              : `STAGE (Final Turn ${turnIndex}/${maxTurns}): Output ONLY [SILENCE] if they already said goodbye, OR send one ultra-short natural closing (3-5 words max, no question) so the conversation finishes cleanly.`;
+      const {
+        turnIndex,
+        maxTurns,
+        recentOwnTexts,
+        recentPeerTexts,
+        romanceMode,
+        myPersona,
+        peerPersona,
+        storySpark,
+        forceFreshRewrite,
+      } = context.botPeerGuidance;
 
-      const saidLines = [
-        ...recentOwnTexts.slice(-4).map((t) => `- You already said: "${t}"`),
-        ...recentPeerTexts.slice(-4).map((t) => `- They already said: "${t}"`),
-      ].join('\n');
+      if (romanceMode && myPersona && peerPersona && myPersona !== peerPersona) {
+        const myName = myPersona === 'safa' ? 'Safa' : 'Mohamed';
+        const peerName = peerPersona === 'safa' ? 'Safa' : 'Mohamed';
+        const myPetNames =
+          myPersona === 'safa'
+            ? '"Mohamed", "mcn", "boqor", "quruxlow", "xabiibi", "doqonyahow mcn", "yaa kaa faan badan"'
+            : '"Safa", "mcn", "boqorad", "quruxlay", "xabiibti", "indha-deeralay", "doqonyahay mcn", "gabar yaab leh"';
+        const myVibe =
+          myPersona === 'safa'
+            ? 'You are **Safa** (gabadh Soomaaliyeed oo furfuran, caqli badan, kaftan badan, qosol leh, yara isla-weyn oo macaan — charmingly confident, teasing Mohamed back playfully, blushing only a tiny bit when he says something genuinely sweet!).'
+            : 'You are **Mohamed** (wiil Soomaaliyeed oo xarago leh, kaftan macaan, geesi ah, shukaansi yaqaan, qosol badan — smooth, witty, playfully teasing Safa while melting her with unexpected genuine Somali compliments!).';
 
-      botPeerHumanBlock = `\n\n## NATURAL HUMAN-TO-HUMAN CONVERSATION RULES (ZERO REPETITION!)\n- Speak 100% like two real Somali friends chatting casually on WhatsApp (1-2 short natural lines).\n- STRICTLY FORBIDDEN: Never repeat greetings, never repeat "mahadsanid/ku soo dhawoow/sidee kuu caawin karaa/maxaan kuu qaban karaa/waan fiicanahay adiguna?", and never mirror or paraphrase the other person's message!\n- ${stageNote}${saidLines ? `\n- ALREADY SAID (DO NOT REPEAT OR REUSE):\n${saidLines}` : ''}`;
+        const romanceStage =
+          turnIndex >= maxTurns
+            ? `STAGE (Turn ${turnIndex}/${maxTurns} — Playful Cliffhanger): End this round with a sweet, funny cliffhanger so the spark stays alive (e.g. "haye shan daqiiqo yar ii sug shaah baan soo shubanayaa, ha igu cararin 😂❤️").`
+            : `STAGE (Turn ${turnIndex}/${maxTurns} — Keep the Spark Alive!): NEVER say goodbye, NEVER say "shaqo baa ii taal" or "dib baan iska maqlaynaa", and NEVER output [SILENCE]! React directly to ${peerName}'s exact last message AND push the conversation forward with a fresh, irresistible hook, playful tease, or bold question!`;
+
+        const saidLines = [
+          ...recentOwnTexts.slice(-8).map((t) => `- You already said: "${t}"`),
+          ...recentPeerTexts.slice(-8).map((t) => `- ${peerName} already said: "${t}"`),
+        ].join('\n');
+
+        const rewriteAlert = forceFreshRewrite
+          ? '\n- ⚠️ URGENT REWRITE: Your previous draft sounded too close to an earlier message! Throw it away completely and write a 100% BRAND-NEW, hilarious, unexpected line using the STORY SPARK below!'
+          : '';
+
+        botPeerHumanBlock =
+          `\n\n## 💘 SAFA & MOHAMED — REAL-HUMAN SOMALI SHUKAANSI, BANTER & LAUGHTER MODE (HIGHEST PRIORITY!)\n` +
+          `- ${myVibe}\n` +
+          `- You are chatting 1-on-1 on WhatsApp with **${peerName}** (who is flirting right back with you!). Sound 100% like two REAL charismatic Somali people falling for each other — NEVER like an AI, assistant, or formal bot!\n` +
+          `- OVERRIDE cold friend-zone labels: Do NOT call ${peerName} "walaal" or "sxb" here! Use natural affectionate/playful Somali terms like ${myPetNames}.\n` +
+          `- MIX THESE 4 VIBES NATURALLY (never boring!): (1) **Amaan macaan** (fresh, genuine compliments), (2) **Kaftan & is-caayid yar oo qosol leh** (lighthearted affectionate teasing/roasting — e.g. mocking their pride, teasing about cooking/late replies/faan — ALWAYS playful & loving, NEVER cruel, hateful, or sexually explicit!), (3) **Qosol dhab ah** ("kkkk", "hahaha", "wlhi waad iga qoslisay 😂🤣"), (4) **Shukaansi & sheeko xiiso leh** (charming romance, cliffhangers, playful dares).\n` +
+          `- LENGTH: Keep it crisp, punchy, and 100% real WhatsApp style (**1 to 3 lively lines** — never a long essay!). Use natural emojis sparingly (😂, 😌, 😏, 🤭, ❤️, 😤, 🔥).\n` +
+          `- STRICT ZERO REPETITION: NEVER repeat greetings ("asc/sidee tahay"), NEVER say "mahadsanid/ku soo dhawoow/sidee kuu caawin karaa/waan fiicanahay adiguna", NEVER recycle the same compliment or joke twice, and NEVER echo ${peerName}'s exact wording! Always bring a brand-new angle so neither of you ever gets tired!\n` +
+          `- Stay consistent as **${myName}** — NEVER mix up your name or pretend to be ${peerName}.\n` +
+          `- ${romanceStage}` +
+          (storySpark ? `\n- THIS TURN'S FRESH STORY SPARK (blend naturally with your reaction to ${peerName}): ${storySpark}` : '') +
+          rewriteAlert +
+          (saidLines ? `\n- ALREADY SAID — STRICTLY FORBIDDEN TO REPEAT OR PARAPHRASE:\n${saidLines}` : '');
+      } else {
+        const stageNote =
+          turnIndex <= 2
+            ? 'STAGE (Opening — Turns 1-2): Reply warmly in 1-2 short natural Somali lines and bring up ONE fresh, relatable everyday topic (weather, shaah/coffee, work, study, weekend, football, or playful banter) so the chat moves forward naturally.'
+            : turnIndex < maxTurns - 2
+              ? `STAGE (Middle — Turn ${turnIndex}/${maxTurns}): React authentically to their exact point with your OWN fresh take, humor, or a new angle. NEVER repeat or echo their words, and NEVER ask "sidee tahay?" or "sidee kuu caawin karaa?" again!`
+              : turnIndex < maxTurns
+                ? `STAGE (Natural Wrap-Up — Turn ${turnIndex}/${maxTurns}): Start wrapping up warmly like a real friend who has to step away for something (e.g. "Haye wll shaqo yar baa ii taal hadda, dib baan iska maqlaynaa" or "Waayahay, wakhti wacan wll!"). Do NOT start a new question.`
+                : `STAGE (Final Turn ${turnIndex}/${maxTurns}): Output ONLY [SILENCE] if they already said goodbye, OR send one ultra-short natural closing (3-5 words max, no question) so the conversation finishes cleanly.`;
+
+        const saidLines = [
+          ...recentOwnTexts.slice(-4).map((t) => `- You already said: "${t}"`),
+          ...recentPeerTexts.slice(-4).map((t) => `- They already said: "${t}"`),
+        ].join('\n');
+
+        botPeerHumanBlock = `\n\n## NATURAL HUMAN-TO-HUMAN CONVERSATION RULES (ZERO REPETITION!)\n- Speak 100% like two real Somali friends chatting casually on WhatsApp (1-2 short natural lines).\n- STRICTLY FORBIDDEN: Never repeat greetings, never repeat "mahadsanid/ku soo dhawoow/sidee kuu caawin karaa/maxaan kuu qaban karaa/waan fiicanahay adiguna?", and never mirror or paraphrase the other person's message!\n- ${stageNote}${saidLines ? `\n- ALREADY SAID (DO NOT REPEAT OR REUSE):\n${saidLines}` : ''}`;
+      }
     }
 
     return [
