@@ -3312,9 +3312,10 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
 
         let sentMsg: any = undefined;
-        // Append invisible cross-server CARDOSO peer signature + active speaker persona (Safa/Mohamed)
+        // Append invisible cross-server CARDOSO peer signature + active speaker persona (Safa/Mohamed) + optional diin role
         const activeBotSpeaker = VoiceReplyService.getDefaultSpeaker(this.tenantId);
-        const outboundText = isStatus ? text : tagOutboundBotText(text, activeBotSpeaker);
+        const activeDiinRole = isStatus ? undefined : botPeerRegistry.getActiveDiinRole(this.tenantId, deliveryChatId, chatId);
+        const outboundText = isStatus ? text : tagOutboundBotText(text, activeBotSpeaker, activeDiinRole);
         const msgPayload: any = { text: outboundText };
         if (options?.mentions && options.mentions.length > 0) {
           msgPayload.mentions = options.mentions;
@@ -3533,8 +3534,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         let sentMediaMsg: any = undefined;
 
         const activeCaptionSpeaker = VoiceReplyService.getDefaultSpeaker(this.tenantId);
+        const activeCaptionDiinRole = isStatus ? undefined : botPeerRegistry.getActiveDiinRole(this.tenantId, deliveryChatId, chatId);
         const taggedMediaCaption = media.caption
-          ? (isStatus ? media.caption : tagOutboundBotText(media.caption, activeCaptionSpeaker))
+          ? (isStatus ? media.caption : tagOutboundBotText(media.caption, activeCaptionSpeaker, activeCaptionDiinRole))
           : undefined;
 
         if (media.type === 'image') {

@@ -19,9 +19,13 @@ import { errorLogService, formatClock, formatDuration } from '../services/error-
 import { ViewsHubError, ViewsHubService, normalizeViewsPhone } from '../services/views-hub.service.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 import {
+  BotPeerDiinRole,
   BotPingPongGuard,
+  DIIN_STUDY_CHAPTERS,
   botPeerRegistry,
   checkBotPeerIncoming,
+  findDiinStartChapterIndex,
+  hasCardosoPeerMark,
   stripCardosoPeerMark,
 } from './bot-peer-guard.js';
 import {
@@ -1003,15 +1007,52 @@ SHURUUCDA DUGSIIYA:
         const romancePairKey = localPeerTidForPair
           ? [this.tenantId, localPeerTidForPair].sort().join('::')
           : undefined;
+        // Resolve or auto-sync active Islamic study session (!botchat diin) — overrides romance mode cleanly!
+        let activeDiinSession = isPeerBotConversation
+          ? botPeerRegistry.getActiveDiinSession(this.tenantId, message.senderId, message.senderPhone, message.chatId)
+          : undefined;
+        const taggedDiinRole = peerCheck.peerDiinRole;
+        const isIncomingAudio = (message as any).media?.type === 'audio';
+        if (
+          isPeerBotConversation &&
+          taggedDiinRole &&
+          !activeDiinSession &&
+          !botPeerRegistry.wasDiinRecentlyCleared(this.tenantId, message.senderId, message.senderPhone, message.chatId)
+        ) {
+          const inferredMyRole: BotPeerDiinRole = taggedDiinRole === 'macallin' ? 'arday' : 'macallin';
+          botPeerRegistry.startDiinSession(
+            this.tenantId,
+            inferredMyRole,
+            findDiinStartChapterIndex(text),
+            message.senderId,
+            message.senderPhone,
+            message.chatId
+          );
+          activeDiinSession = botPeerRegistry.getActiveDiinSession(this.tenantId, message.senderId, message.senderPhone, message.chatId);
+        } else if (
+          isPeerBotConversation &&
+          !localPeerTidForPair &&
+          activeDiinSession?.isRemote &&
+          !taggedDiinRole &&
+          !isIncomingAudio &&
+          hasCardosoPeerMark(rawText) &&
+          Date.now() - activeDiinSession.startedAt > 20_000
+        ) {
+          // Remote cross-server peer switched back to normal/shukaansi mode
+          botPeerRegistry.clearDiinSession(this.tenantId, message.senderId, message.senderPhone, message.chatId);
+          activeDiinSession = undefined;
+        }
         const turnNow = this.resolveBurstWindowMs(transport) > 0 ? Date.now() : (message.rawTimestamp || Date.now());
         const pingPongCheck = this.pingPongGuard.checkIncomingTurn(message.chatId, turnNow, {
           text,
           senderId: message.senderId,
-          isVoice: (message as any).media?.type === 'audio',
+          isVoice: isIncomingAudio,
           isBotPeer: isPeerBotConversation,
           mySpeaker,
           peerSpeaker,
           pairKey: romancePairKey,
+          diinRole: activeDiinSession?.myRole,
+          diinSessionKey: activeDiinSession?.sessionKey,
         });
         if (pingPongCheck.blocked) {
           console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${pingPongCheck.reason} (${message.chatId})`);
@@ -3391,6 +3432,7 @@ SHURUUCDA DUGSIIYA:
       }
       if (/^(?:off|dami|xidh|disable)$/i.test(argLower)) {
         botPeerRegistry.setBotToBotChatEnabled(this.tenantId, false);
+        botPeerRegistry.clearDiinSessionsForTenant(this.tenantId);
         if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: false });
         await transport.sendMessage(
           message.chatId,
@@ -3398,6 +3440,113 @@ SHURUUCDA DUGSIIYA:
           { replyToMessageId: message.id }
         );
         return { handled: true, reason: 'Bot-to-bot human chat disabled' };
+      }
+      const diinStartMatch = arg.match(/^(?:diin|diini|islaam|darsi|cilmi)(?:\s+([\s\S]*))?$/i);
+      if (diinStartMatch) {
+        const diinRest = (diinStartMatch[1] || '').trim();
+        const diinNumMatch = diinRest.match(/^([0-9+]{7,15})(?:\s+([\s\S]+))?$/);
+        if (!diinNumMatch) {
+          await transport.sendMessage(
+            message.chatId,
+            `🕌 *Xalqada Diinta (Macallin & Arday)*\n\n` +
+            `Fadlan ku dar lambarka bot-ka kale:\n` +
+            `• \`!botchat diin 25263xxxxxxx\` — Bilow casharka (Cutubka 1 ilaa 24 oo isku xiga)\n` +
+            `• \`!botchat diin 25263xxxxxxx salaada\` — Toos uga bilow mawduuca salaadda\n` +
+            `• \`!botchat diin 25263xxxxxxx arday\` — Bot-kan ha noqdo Arday (ka kalena Macallin)\n` +
+            `• \`!botchat diin 25263xxxxxxx macalin\` — Bot-kan ha noqdo Macallin (ka kalena Arday)`,
+            { replyToMessageId: message.id }
+          );
+          return { handled: true, reason: 'Diin bot chat usage displayed' };
+        }
+        const phoneRaw = diinNumMatch[1];
+        const targetJid = this.whatsappManager.normalizeToJid(phoneRaw);
+        const tailRaw = (diinNumMatch[2] || '').trim();
+        const roleMatch = tailRaw.match(/^(macall?in(?:ad)?|ustaad(?:ad)?|sheekh|teacher|arday(?:ad)?|student)\b\s*([\s\S]*)$/i);
+        const explicitRoleToken = roleMatch ? roleMatch[1].toLowerCase() : '';
+        const customHint = (roleMatch ? roleMatch[2] : tailRaw).trim();
+
+        const mySpk = VoiceReplyService.getDefaultSpeaker(this.tenantId);
+        const startPeerTid = botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, targetJid, phoneRaw);
+        const peerSpk = startPeerTid
+          ? (botPeerRegistry.getTenantSpeaker(startPeerTid) || 'mohamed')
+          : botPeerRegistry.getDetectedPeerSpeaker(this.tenantId, targetJid, phoneRaw);
+
+        let myRole: BotPeerDiinRole;
+        if (/^(?:macall?in|ustaad|sheekh|teacher)/.test(explicitRoleToken)) {
+          myRole = 'macallin';
+        } else if (/^(?:arday|student)/.test(explicitRoleToken)) {
+          myRole = 'arday';
+        } else if (mySpk === 'mohamed' && peerSpk === 'safa') {
+          myRole = 'macallin';
+        } else if (mySpk === 'safa' && peerSpk === 'mohamed') {
+          myRole = 'arday';
+        } else {
+          myRole = 'arday';
+        }
+
+        const startChapterIdx = findDiinStartChapterIndex(customHint);
+        const chapterText = DIIN_STUDY_CHAPTERS[startChapterIdx];
+        const shortTitleMatch = chapterText.match(/—\s*([^:]+):/);
+        const shortTitle = shortTitleMatch ? shortTitleMatch[1].trim() : 'waajibaadka diinta';
+
+        let opener: string;
+        if (customHint && customHint.split(/\s+/).length >= 4) {
+          opener = customHint;
+        } else if (myRole === 'macallin') {
+          const peerAddr = peerSpk === 'safa' ? 'Safa' : peerSpk === 'mohamed' ? 'Maxamed' : 'walaal';
+          opener =
+            startChapterIdx === 0
+              ? `Assalaamu calaykum ${peerAddr}, maanta ma diyaar baad u tahay inaan darsiga diinta ka bilowno qiimaha cilmiga iyo niyadda?`
+              : `Assalaamu calaykum ${peerAddr}, maanta waxaan darsigeenna ka bilaabaynaa ${shortTitle}, ma diyaar baad u tahay?`;
+        } else {
+          const teacherAddr = peerSpk === 'safa' ? 'macallimad' : peerSpk === 'mohamed' ? 'ustaad' : 'macallin';
+          opener =
+            startChapterIdx === 0
+              ? `Assalaamu calaykum ${teacherAddr}, maanta waxaan rabaa inaan si fiican u barto waajibaadka diinta, halkeen ka bilownaa?`
+              : `Assalaamu calaykum ${teacherAddr}, maanta waxaan jeclaan lahaa inaad si kooban iigu sharraxdo ${shortTitle}, halkeen ka bilownaa?`;
+        }
+
+        botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
+        if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
+        this.pingPongGuard.resetChat(targetJid);
+        if (startPeerTid) {
+          botPeerRegistry.resetSharedRomanceChapter([this.tenantId, startPeerTid].sort().join('::'));
+        }
+        botPeerRegistry.startDiinSession(this.tenantId, myRole, startChapterIdx, targetJid, phoneRaw);
+        await transport.sendMessage(targetJid, opener);
+        this.pingPongGuard.recordBotReply(targetJid, Date.now(), { text: opener, isVoice: false });
+        if (this.memory) {
+          try {
+            const peerStu = await this.memory.getOrCreateStudent(targetJid);
+            await this.memory.saveMessage({
+              studentId: peerStu.studentId,
+              chatId: targetJid,
+              role: 'model',
+              content: opener,
+              languageDetected: 'so',
+              timestamp: Date.now(),
+            });
+          } catch {}
+        }
+
+        const myRoleLabel = myRole === 'macallin' ? (mySpk === 'safa' ? 'Macallimad' : 'Macallin/Ustaad') : (mySpk === 'safa' ? 'Ardayad' : 'Arday');
+        const peerRoleLabel = myRole === 'macallin' ? (peerSpk === 'safa' ? 'Ardayad' : 'Arday') : (peerSpk === 'safa' ? 'Macallimad' : peerSpk === 'mohamed' ? 'Macallin/Ustaad' : 'Macallin');
+        const peerOffNotice =
+          startPeerTid && !botPeerRegistry.isBotToBotChatEnabled(startPeerTid)
+            ? `\n• ⚠️ _Fiiro gaar ah: bot-ka kale hadda wuu xidhan yahay — ka shid \`!botchat on\` si uu uga jawaabo._`
+            : '';
+        await transport.sendMessage(
+          message.chatId,
+          `🕌 *Xalqada Diinta (Macallin & Arday) waa la bilaabay* \`${targetJid}\`! ✅\n` +
+          `• *Doorka bot-kan:* ${myRoleLabel} · *Bot-ka kale:* ${peerRoleLabel}\n` +
+          `• *Cutubka bilowga (${startChapterIdx + 1}/24):* ${shortTitle}\n` +
+          `• *Fariinta koowaad:* _"${opener}"_\n` +
+          `• _Markay hal mawduuc dhameeyaan waxay si isku xidhan ugu gudbayaan ka xiga (tawxiid, wayso, salaad, zako, soon, xaj, akhlaaq...)._\n` +
+          `• _Si aad doorka u beddesho:_ \`!botchat diin ${phoneRaw} ${myRole === 'macallin' ? 'arday' : 'macalin'}\` · _Joojin:_ \`!botchat off\`` +
+          peerOffNotice,
+          { replyToMessageId: message.id }
+        );
+        return { handled: true, reason: 'Islamic teacher/student bot chat started' };
       }
       const romanceStartMatch = arg.match(/^(?:shukaansi|love|sheeko)\s+([0-9+]{7,15})(?:\s+([\s\S]+))?$/i);
       if (romanceStartMatch) {
@@ -3411,6 +3560,7 @@ SHURUUCDA DUGSIIYA:
         botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
         if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
         this.pingPongGuard.resetChat(targetJid);
+        botPeerRegistry.clearDiinSession(this.tenantId, targetJid, romanceStartMatch[1]);
         const startPeerTid = botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, targetJid, romanceStartMatch[1]);
         if (startPeerTid) {
           botPeerRegistry.resetSharedRomanceChapter([this.tenantId, startPeerTid].sort().join('::'));
@@ -3433,9 +3583,9 @@ SHURUUCDA DUGSIIYA:
         }
         await transport.sendMessage(
           message.chatId,
-          `💘 *Sheekada Safa & Mohamed (Aan Istaagayn + Cod & Hees!) waa la bilaabay* \`${targetJid}\`!\n` +
+          `💘 *Sheekada Safa & Mohamed (24 Cutub oo Dhab ah!) waa la bilaabay* \`${targetJid}\`!\n` +
           `• Fariinta koowaad: _"${opener}"_\n` +
-          `• _Hadallo gaagaaban oo dabiici ah, shaah, ereyo jacayl macaan, amaan, kaftan, qosol, iyo marbay iyagu doonaan cod & heeso jacayl (0% celcelin)!_\n` +
+          `• _Hadallo gaagaaban oo dabiici ah, mawduucyo isku xiga (is-barasho, shaqo, deegaan, guur, carruur, mustaqbal), iyo codad dabiici ah markay doonaan (0% celcelin)!_\n` +
           `• _Si aad u joojiso mar kasta qor:_ \`!botchat off\``,
           { replyToMessageId: message.id }
         );
@@ -3448,6 +3598,7 @@ SHURUUCDA DUGSIIYA:
         botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
         if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
         this.pingPongGuard.resetChat(targetJid);
+        botPeerRegistry.clearDiinSession(this.tenantId, targetJid, startMatch[1]);
         await transport.sendMessage(targetJid, opener);
         this.pingPongGuard.recordBotReply(targetJid, Date.now(), { text: opener, isVoice: false });
         if (this.memory) {
@@ -3465,7 +3616,7 @@ SHURUUCDA DUGSIIYA:
         }
         await transport.sendMessage(
           message.chatId,
-          `💬 *Sheeko Dabiici ah ayaa loo bilaabay* \`${targetJid}\`!\n• Fariinta koowaad: _"${opener}"_\n• _Haddii mid yahay **Safa** midna **Mohamed**, si toos ah ayay isku shukaansanayaan, isku amaanayaan, isku kaftamayaan, u qoslayaan (0% celcelin)!_`,
+          `💬 *Sheeko Dabiici ah ayaa loo bilaabay* \`${targetJid}\`!\n• Fariinta koowaad: _"${opener}"_\n• _Haddii mid yahay **Safa** midna **Mohamed**, si toos ah ayay u wada sheekaysanayaan (0% celcelin)!_`,
           { replyToMessageId: message.id }
         );
         return { handled: true, reason: 'Bot-to-bot natural chat started' };
@@ -3473,11 +3624,13 @@ SHURUUCDA DUGSIIYA:
       const isOn = botPeerRegistry.isBotToBotChatEnabled(this.tenantId);
       await transport.sendMessage(
         message.chatId,
-        `🤖 *Sheekada Laba Bot (Human-Like & Safa 💘 Mohamed)*\n\n` +
+        `🤖 *Sheekada Laba Bot (Human-Like · Safa 💘 Mohamed · Diin 🕌)*\n\n` +
         `• *Xaaladda hadda:* ${isOn ? '✅ SHIDAN (Sidii dadka · 0% celcelin)' : '🚫 XIDHAN'}\n` +
-        `• *Safa + Mohamed:* Marka mid \`!setvoice safa\` yahay midna \`!setvoice maxamed\`, **si toos ah oo aan istaagayn** ayay isku shukaansadaan (hadallo gaagaaban, shaah, ereyo jacayl macaan, amaan, kaftan, qosol, iyo cod/heeso jacayl markay doonaan)!\n\n` +
+        `• *Safa + Mohamed:* Marka mid \`!setvoice safa\` yahay midna \`!setvoice maxamed\`, **si toos ah** ayay u wada sheekaystaan (24 cutub oo nolosha dhabta ah, bilaa celcelin)!\n` +
+        `• *Xalqada Diinta:* Mid wuxuu noqdaa **Macallin/Ustaad** midna **Arday** — waxay si isku xiga uga wada hadlaan salaadda iyo dhammaan waajibaadka diinta!\n\n` +
         `• \`!botchat on\` — Shid sheekada dabiiciga ah ee labada bot\n` +
         `• \`!botchat off\` — Xidh (laba bot isuma jawaabaan)\n` +
+        `• \`!botchat diin 25263xxxxxxx\` — Bilow cashar & sheeko diini ah (Macallin & Arday · 24 cutub)!\n` +
         `• \`!botchat shukaansi 25263xxxxxxx\` — Toos u bilow shukaansi & kaftan xiiso leh!\n` +
         `• \`!botchat 25263xxxxxxx <fariin>\` — U bilow sheeko adigoo qoraya fariinta koowaad!`,
         { replyToMessageId: message.id }
@@ -4973,8 +5126,9 @@ SHURUUCDA DUGSIIYA:
       return { handled: false, reason: 'Rate limited' };
     }
 
-    // 6b. Check custom auto-reply keywords before invoking AI
-    if (this.memory?.findMatchingAutoReply) {
+    // 6b. Check custom auto-reply keywords before invoking AI (skip inside structured romance/diin bot-to-bot chats so canned replies never hijack the dialogue)
+    const isStructuredPeerChat = Boolean(isPeerBotConversation && (botPeerGuidance?.romanceMode || botPeerGuidance?.diinMode));
+    if (this.memory?.findMatchingAutoReply && !isStructuredPeerChat) {
       const autoReply = await this.memory.findMatchingAutoReply(queryText || text);
       if (autoReply) {
         if (this.shouldUsePingPongGuard(transport) && !message.isFromMe) {
@@ -5051,8 +5205,10 @@ SHURUUCDA DUGSIIYA:
     }
 
     // Anti-Loop Outgoing Repetition Shield: if two bots are bouncing the same phrases back & forth, stay silent!
-    // In Safa & Mohamed romance mode, automatically do ONE fresh creative rewrite with a new spark before ever stopping!
+    // In continuous romance/diin modes, automatically do a fresh creative rewrite with a new chapter/spark before ever stopping!
     const isRomanceBotChat = Boolean(isPeerBotConversation && botPeerGuidance?.romanceMode);
+    const isDiinBotChat = Boolean(isPeerBotConversation && botPeerGuidance?.diinMode);
+    const isContinuousBotChat = isRomanceBotChat || isDiinBotChat;
     if ((this.shouldUsePingPongGuard(transport) || isPeerBotConversation) && !message.isFromMe && !/^[!./#]/.test(text)) {
       const outNow = this.resolveBurstWindowMs(transport) > 0 ? Date.now() : (message.rawTimestamp || Date.now());
       let outRepCheck = this.pingPongGuard.checkOutgoingReplyRepetition(
@@ -5061,14 +5217,16 @@ SHURUUCDA DUGSIIYA:
         outNow,
         message.senderId,
         isPeerBotConversation,
-        { romanceMode: isRomanceBotChat, skipMute: isRomanceBotChat }
+        { romanceMode: isRomanceBotChat, diinMode: isDiinBotChat, skipMute: isContinuousBotChat }
       );
-      if (outRepCheck.blocked && isRomanceBotChat && botPeerGuidance) {
+      if (outRepCheck.blocked && isContinuousBotChat && botPeerGuidance) {
         const triedDrafts = [trimmedReply];
         for (let attempt = 1; attempt <= 2 && outRepCheck.blocked; attempt++) {
           try {
-            console.log(`🔄 [BotPeerGuard:${this.tenantId}] Safa & Mohamed draft looked similar (retry ${attempt}/2) — picking a brand-new spark!`);
-            const freshSpark = this.pingPongGuard.pickFreshRomanceSpark(message.chatId, message.senderId, botPeerGuidance.myPersona);
+            console.log(`🔄 [BotPeerGuard:${this.tenantId}] ${isDiinBotChat ? 'Diin' : 'Safa & Mohamed'} draft looked similar (retry ${attempt}/2) — advancing to next chapter/spark!`);
+            const freshSpark = isDiinBotChat
+              ? this.pingPongGuard.pickFreshDiinChapter(message.chatId, message.senderId, botPeerGuidance.diinSessionKey)
+              : this.pingPongGuard.pickFreshRomanceSpark(message.chatId, message.senderId, botPeerGuidance.myPersona);
             const retryResult = await this.engine.processMessage({
               rawSenderId: message.senderId,
               chatId: message.chatId,
@@ -5089,6 +5247,7 @@ SHURUUCDA DUGSIIYA:
               preferredVoiceSpeaker: explicitVoiceSpeakerOverride,
               botPeerGuidance: {
                 ...botPeerGuidance,
+                ...(isDiinBotChat ? { currentChapter: freshSpark } : {}),
                 storySpark: freshSpark,
                 forceFreshPivot: true,
                 forceFreshRewrite: true,
@@ -5104,7 +5263,7 @@ SHURUUCDA DUGSIIYA:
                 Date.now(),
                 message.senderId,
                 true,
-                { romanceMode: true, skipMute: true }
+                { romanceMode: isRomanceBotChat, diinMode: isDiinBotChat, skipMute: true }
               );
               if (!outRepCheck.blocked) {
                 advisorResult.replyText = retryResult.replyText;
@@ -5138,12 +5297,14 @@ SHURUUCDA DUGSIIYA:
     // Human-like reading, typing & voice-recording pacing when chatting with another bot on live WhatsApp
     if (isPeerBotConversation && this.resolveBurstWindowMs(transport) > 0) {
       const isVoiceOut = advisorResult.replyMedia?.type === 'audio';
-      const isRelaxedBreather = isRomanceBotChat && botPeerGuidance && botPeerGuidance.turnIndex % 25 === 0;
+      const isRelaxedBreather = isContinuousBotChat && botPeerGuidance && botPeerGuidance.turnIndex % 25 === 0;
       const humanDelayMs = isRelaxedBreather
         ? 10000 + Math.floor(Math.random() * 6000)
-        : isRomanceBotChat
-          ? (isVoiceOut ? 7000 + Math.floor(Math.random() * 5000) : 5000 + Math.floor(Math.random() * 5000))
-          : 4000 + Math.floor(Math.random() * 3000);
+        : isDiinBotChat
+          ? (isVoiceOut ? 8000 + Math.floor(Math.random() * 5000) : 6000 + Math.floor(Math.random() * 5000))
+          : isRomanceBotChat
+            ? (isVoiceOut ? 7000 + Math.floor(Math.random() * 5000) : 5000 + Math.floor(Math.random() * 5000))
+            : 4000 + Math.floor(Math.random() * 3000);
       await new Promise((resolve) => setTimeout(resolve, humanDelayMs));
     }
 

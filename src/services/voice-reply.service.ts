@@ -232,6 +232,8 @@ export class VoiceReplyService {
         .replace(/\bmasha\s*allah\b|\bmashallah\b/gi, 'Maa shaa Allaah')
         .replace(/\balx\b/gi, 'Alxamdulillaah')
         .replace(/\bswt\b/gi, 'Subxaanahu wa tacaalaa')
+        .replace(/ﷺ|\bscw\b|\bs\.c\.w\.?|\bnnkh\b/gi, 'Sallallaahu calayhi wasallam')
+        .replace(/\bjzk\b/gi, 'Jazaakallaahu khayr')
         .replace(/\bcsw\b|\bsaw\b/gi, 'Calayhi salaatu wa salaam');
 
       // 2. Expand common Somali chat abbreviations (so TTS never misreads "mcn" as "man" or "kkkk" as letters!)
@@ -355,6 +357,10 @@ export class VoiceReplyService {
     }
     if (emo === 'happy' || emo === 'excited' || emo === 'laugh' || /\b(?:haha|haa-haa|kkkk|hehe)\b/i.test(t)) {
       return { rate: fmtRate(4 + rateJitter), pitch: fmtPitch(3 + pitchJitter) };
+    }
+    if (emo === 'calm' || emo === 'warm' || emo === 'scholar' || emo === 'deggan') {
+      // Calm, dignified, warm Somali teacher cadence (clear & unhurried without sounding sad)
+      return { rate: fmtRate(-4 + rateJitter), pitch: fmtPitch(0 + pitchJitter) };
     }
     if (emo === 'tired' || emo === 'sleepy') {
       return { rate: fmtRate(-5 + rateJitter), pitch: fmtPitch(-1 + pitchJitter) };

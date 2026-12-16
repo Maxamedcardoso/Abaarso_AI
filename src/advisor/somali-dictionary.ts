@@ -303,6 +303,40 @@ export function enforceRomanceGenderSomali(text: string, speakerPersona: 'safa' 
 }
 
 /**
+ * Respectful Somali gender & register guard for Islamic teacher/student study mode (!botchat diin).
+ * Blocks accidental romance/flirt vocatives and ensures male/female teacher titles match the peer's gender.
+ */
+export function sanitizeDiinSomaliReply(text: string, peerGender: 'male' | 'female' | 'unknown'): string {
+  if (!text || text.trim().length < 2) return text;
+  let out = sanitizeGenderedSomaliReply(text, peerGender);
+
+  // Strip any accidental flirt/romance/slang terms from Islamic study dialogue
+  out = out.replace(
+    /\b(?:macaanto+y?|macaane+y|macaano+w|mcnto|mcno+w|mcn|quruxlay|quruxlow|xabiibi+(?:gayga)?|xabiibti+(?:dayda|gayda)?|gacaliso(?:dayda)?|gacaliye(?:hayga)?|boqorad|doqonyahay|doqonyahow|doqonow|doqonoow|beenlay|beenlow|faanlay|faanlow|aboowe)\b/gi,
+    'walaal'
+  );
+
+  if (peerGender === 'female') {
+    out = out
+      .replace(/\bustaad(?:ow)?\b/gi, 'macallimad')
+      .replace(/\bmacall?inow\b/gi, 'macallimad')
+      .replace(/\bsheekhow\b/gi, 'macallimad')
+      .replace(/\bardayow\b/gi, 'walaal');
+  } else if (peerGender === 'male') {
+    out = out
+      .replace(/\bmacall?imad(?:ay)?\b/gi, 'macallin')
+      .replace(/\bustaadad\b/gi, 'ustaad')
+      .replace(/\bardayad(?:ay)?\b/gi, 'walaal');
+  }
+
+  return out
+    .replace(/\b(walaal|macallin|macallimad|ustaad)\s+\1\b/gi, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,!?.،؟])/g, '$1')
+    .trim();
+}
+
+/**
  * Looks up technical terms mentioned in user input to provide instant Somali clarifications.
  */
 export function findTechnicalTermsInText(text: string): TechnicalTermExplanation[] {

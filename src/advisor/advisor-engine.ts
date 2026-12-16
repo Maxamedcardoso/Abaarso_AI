@@ -14,7 +14,7 @@ import { PhotoEditorService } from '../services/photo-editor.service.js';
 import { VoiceReplyService } from '../services/voice-reply.service.js';
 import { ResponseCacheService } from '../services/response-cache.service.js';
 import { EmotionDetector } from './emotion-detector.js';
-import { detectInstantGreetingReply, enforceRomanceGenderSomali, polishSomaliReply, sanitizeGenderedSomaliReply } from './somali-dictionary.js';
+import { detectInstantGreetingReply, enforceRomanceGenderSomali, polishSomaliReply, sanitizeDiinSomaliReply, sanitizeGenderedSomaliReply } from './somali-dictionary.js';
 import { evaluateNaturalSilence, detectMoneyRequestReply } from './conversation-filter.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 import { BroadcastService, broadcastService } from '../services/broadcast.service.js';
@@ -56,6 +56,10 @@ export interface ProcessMessageInput {
     recentOwnTexts: string[];
     recentPeerTexts: string[];
     romanceMode?: boolean;
+    diinMode?: boolean;
+    diinRole?: 'macallin' | 'arday';
+    currentChapter?: string;
+    diinSessionKey?: string;
     myPersona?: 'safa' | 'mohamed';
     peerPersona?: 'safa' | 'mohamed';
     storySpark?: string;
@@ -252,17 +256,19 @@ export class StudentAdvisorEngine {
         cachedCustomConfig = await this.memory.getBotConfig();
       } catch {}
     }
-    const isRomanceBotChat = Boolean(input.botPeerGuidance?.isBotPeer && input.botPeerGuidance?.romanceMode);
+    const isDiinBotChat = Boolean(input.botPeerGuidance?.isBotPeer && input.botPeerGuidance?.diinMode);
+    const isRomanceBotChat = Boolean(input.botPeerGuidance?.isBotPeer && input.botPeerGuidance?.romanceMode && !isDiinBotChat);
+    const isStructuredBotChat = isRomanceBotChat || isDiinBotChat;
     let activeVoiceSpeaker: 'mohamed' | 'safa' =
       input.preferredVoiceSpeaker ||
-      (isRomanceBotChat && input.botPeerGuidance?.myPersona ? input.botPeerGuidance.myPersona : undefined) ||
+      (isStructuredBotChat && input.botPeerGuidance?.myPersona ? input.botPeerGuidance.myPersona : undefined) ||
       (input.botPeerGuidance?.isBotPeer ? cachedCustomConfig?.voiceSpeaker : student.preferredVoice) ||
       cachedCustomConfig?.voiceSpeaker ||
       'mohamed';
 
     // 3c. Fetch recent isolated conversation history early so silence & greeting closure are context-aware
-    // Fetch deeper history (20 turns) in Safa & Mohamed romance mode so their story stays 100% connected!
-    const storedHistory = await this.memory.getConversationHistory(student.studentId, isRomanceBotChat ? 20 : 14);
+    // Fetch deeper history (20 turns) in structured bot-to-bot modes (romance / diin) so the dialogue stays 100% connected!
+    const storedHistory = await this.memory.getConversationHistory(student.studentId, isStructuredBotChat ? 20 : 14);
     const lastBotMsgObj = [...storedHistory].reverse().find((m) => m.role === 'model');
     const lastBotMessage = lastBotMsgObj?.content;
 
@@ -282,7 +288,7 @@ export class StudentAdvisorEngine {
     });
     if (
       silenceDecision.silent &&
-      !(isRomanceBotChat && (silenceDecision.reason === 'wellbeing_closure' || silenceDecision.reason === 'pure_acknowledgment'))
+      !(isStructuredBotChat && (silenceDecision.reason === 'wellbeing_closure' || silenceDecision.reason === 'pure_acknowledgment'))
     ) {
       if (silenceDecision.reason === 'wellbeing_closure' || silenceDecision.reason === 'pure_acknowledgment') {
         await this.memory.saveMessage({
@@ -784,8 +790,8 @@ export class StudentAdvisorEngine {
     const aiHistory: ConversationMessage[] = storedHistory
       .filter((m) => {
         if (!m.content || !m.content.trim()) return false;
-        if (isRomanceBotChat && /^🎙️?\s*\[(?:View Once )?Voice Note\]$/i.test(m.content.trim())) return false;
-        if (isRomanceBotChat && /(?:CARDOSO AI Error|Zero-Cost Safeguard|API key is missing)/i.test(m.content)) return false;
+        if (isStructuredBotChat && /^🎙️?\s*\[(?:View Once )?Voice Note\]$/i.test(m.content.trim())) return false;
+        if (isStructuredBotChat && /(?:CARDOSO AI Error|Zero-Cost Safeguard|API key is missing)/i.test(m.content)) return false;
         return true;
       })
       .map(m => ({
@@ -924,7 +930,7 @@ export class StudentAdvisorEngine {
     const profileUpdates: { firstName?: string; interests?: string; occupation?: string } = {};
     let currentStudent = student;
 
-    if (detectedName && detectedName !== student.firstName && !isRomanceBotChat) {
+    if (detectedName && detectedName !== student.firstName && !isStructuredBotChat) {
       profileUpdates.firstName = detectedName;
       // Also update the user's real name in the broadcast contacts list
       if (!isGroup) {
@@ -979,11 +985,11 @@ export class StudentAdvisorEngine {
       Boolean(input.forceVoiceReply) ||
       /(?:@?cod\b|!cod\b|cod\s+i[si]oo?\s+duub|cod\s+ii?\s+duub|cod\s+ahaan|cod\s+ku\s+jawaab|cod\s+iigu\s+soo\s+jawaab|cod\s+iigu\s+jawaab)/i.test(content);
 
-    const romanceSuggestedVoice = isRomanceBotChat ? input.botPeerGuidance?.suggestedVoiceMode : undefined;
-    // In Safa & Mohamed romance mode, naturally mix crisp text & spontaneous voice notes (singing/compliments/chat)
+    const romanceSuggestedVoice = isStructuredBotChat ? input.botPeerGuidance?.suggestedVoiceMode : undefined;
+    // In structured bot-to-bot modes (romance / diin), naturally mix crisp text & spontaneous voice notes
     // instead of getting locked into 100% voice forever once one voice note is sent!
     let wantsVoice = !isCardosoMentioned && (
-      isRomanceBotChat
+      isStructuredBotChat
         ? Boolean(isExplicitVoiceCmd || romanceSuggestedVoice)
         : (isExplicitVoiceCmd || media?.type === 'audio')
     );
@@ -1000,20 +1006,22 @@ export class StudentAdvisorEngine {
     }
 
     const effectivePromptUserName =
-      isRomanceBotChat && input.botPeerGuidance?.peerPersona
+      isStructuredBotChat && input.botPeerGuidance?.peerPersona
         ? (input.botPeerGuidance.peerPersona === 'safa' ? 'Safa' : 'Mohamed')
         : effectiveUserName;
     const effectivePromptGender: 'male' | 'female' | 'unknown' =
-      isRomanceBotChat && input.botPeerGuidance?.peerPersona
+      isStructuredBotChat && input.botPeerGuidance?.peerPersona
         ? (input.botPeerGuidance.peerPersona === 'safa' ? 'female' : 'male')
-        : detectedGender;
+        : isDiinBotChat
+          ? 'unknown'
+          : detectedGender;
 
     const systemInstruction = PromptBuilder.buildSystemInstruction({
-      detectedLanguage: isRomanceBotChat ? 'so' : lang,
+      detectedLanguage: isStructuredBotChat ? 'so' : lang,
       isGroupChat: isGroup,
       isDirectGroupTag: Boolean(input.isDirectGroupTag),
       userName: effectivePromptUserName,
-      savedContactName: isRomanceBotChat ? undefined : savedContactName,
+      savedContactName: isStructuredBotChat ? undefined : savedContactName,
       userGender: effectivePromptGender,
       userInterests: currentStudent.interests,
       userOccupation: currentStudent.occupation,
@@ -1037,8 +1045,8 @@ export class StudentAdvisorEngine {
     // 10. Preserve user's raw everyday texting vibe (slang, typos, multi-line bursts) so AI matches their energy naturally!
     let enrichedPrompt = PromptBuilder.enrichUserPrompt(
       content,
-      isRomanceBotChat ? 'so' : lang,
-      isRomanceBotChat ? '' : (customConfig?.knowledgeBase || '')
+      isStructuredBotChat ? 'so' : lang,
+      isStructuredBotChat ? '' : (customConfig?.knowledgeBase || '')
     );
     if (isGroup && input.quotedText && input.quotedText.trim()) {
       enrichedPrompt = `[Group context — message being replied to: "${input.quotedText.trim().slice(0, 220)}"]\n${enrichedPrompt}`;
@@ -1055,9 +1063,16 @@ export class StudentAdvisorEngine {
         : 'You are Safa (WOMAN) replying to Mohamed (MAN) — use masculine words (macaanow/quruxlow/doqonyahow/beenlow), NEVER doqonyahay/macaanto/beenlay/mcn!';
     const isRawAudioPlaceholder = Boolean(media?.type === 'audio' && /^🎙️?\s*\[(?:View Once )?Voice Note\]$/i.test(content.trim()));
 
+    const isDiinTeacher = isDiinBotChat && input.botPeerGuidance?.diinRole === 'macallin';
+    const diinMyLabel = isDiinTeacher ? 'Macallin' : 'Arday';
+    const diinPeerLabel = isDiinTeacher ? 'Arday' : 'Macallin';
+
     // Spoken Voice Note Natural & Proportional Guidance:
     if (wantsVoice) {
-      if (isRomanceBotChat && romanceSuggestedVoice === 'sing') {
+      if (isDiinBotChat) {
+        const lenHint = isDiinTeacher ? '1-2 calm, clear spoken Somali sentences (14-36 words)' : '1 short, clear spoken Somali question (7-18 words)';
+        enrichedPrompt = `[${diinMyLabel} -> ${diinPeerLabel} | CALM VOICE REPLY]: Start with [VOICE] then answer ${diinPeerLabel}'s exact message below in ${lenHint} (NO emojis, NO markdown, NO robotic praise, full spoken words, NEVER [SING]).\n${diinPeerLabel}: ${enrichedPrompt}`;
+      } else if (isRomanceBotChat && romanceSuggestedVoice === 'sing') {
         enrichedPrompt = `[${romanceMyName} -> ${romancePeerName} | SINGING VOICE NOTE]: First react directly in 2-4 words to what ${romancePeerName} JUST said, then write [SING] + an original, sweet, rhythmic 2-line Somali love lyric (14-26 words, NO emojis, NO markdown, NO "mcn"). Start your ENTIRE reply with [SING]. ${romanceGenderCue}\n${romancePeerName}: ${enrichedPrompt}`;
       } else if (isRomanceBotChat && romanceSuggestedVoice === 'compliment') {
         enrichedPrompt = `[${romanceMyName} -> ${romancePeerName} | COMPLIMENT VOICE NOTE]: Start with [VOICE] then answer ${romancePeerName}'s EXACT message below with ONE warm, heartfelt spoken Somali compliment (7-16 words, NO emojis, NO markdown, full words — never "mcn"). ${romanceGenderCue}\n${romancePeerName}: ${enrichedPrompt}`;
@@ -1078,6 +1093,10 @@ The user is listening to your answer as a SPOKEN AUDIO VOICE NOTE on WhatsApp.
 
 ${enrichedPrompt}`;
       }
+    } else if (isDiinBotChat) {
+      const lenHint = isDiinTeacher ? '1-2 clear, warm Somali sentences (12-34 words, NO markdown, NO bullets, NO numbered lists, NO "su\'aal aad u wanaagsan")' : '1 short, natural, curious Somali sentence (6-18 words, NO markdown, NO bullets)';
+      const pivotTag = input.botPeerGuidance?.storySpark ? ' Briefly wrap up/answer first, then transition smoothly to the next lesson in your system instruction.' : ' STAY INSIDE THIS EXACT LESSON — do NOT jump to a different topic!';
+      enrichedPrompt = `[${diinMyLabel} -> ${diinPeerLabel} | ANSWER DIRECTLY]: Read ${diinPeerLabel}'s exact message below and reply directly in ${lenHint}.${pivotTag}\n${diinPeerLabel}: ${enrichedPrompt}`;
     } else if (isRomanceBotChat) {
       const pivotTag = input.botPeerGuidance?.forceFreshPivot ? ' Briefly react first, then pivot smoothly to the new spark.' : ' STAY ON THIS EXACT TOPIC — do NOT jump to a random unrelated subject!';
       enrichedPrompt = `[${romanceMyName} -> ${romancePeerName} | ANSWER DIRECTLY]: Read ${romancePeerName}'s exact words below and reply DIRECTLY to them in ONE ultra-short Somali line (4-14 words, NO markdown, NO "—").${pivotTag} ${romanceGenderCue}\n${romancePeerName}: ${enrichedPrompt}`;
@@ -1087,9 +1106,10 @@ ${enrichedPrompt}`;
 
     // Audio Understanding Enhancement (Normal & View-Once / One-Click 1️⃣ Voice Notes):
     // If incoming message contains an audio voice note, instruct Gemini with high-accuracy speech comprehension.
-    if (media?.type === 'audio' && isRomanceBotChat) {
+    if (media?.type === 'audio' && isStructuredBotChat) {
       if (isRawAudioPlaceholder) {
-        enrichedPrompt = `[🎧 ${romancePeerName} sent you a Somali voice note! Listen carefully to every word ${romancePeerName} actually says/sings, reply directly to THAT exact message, and at the very end append: <!-- transcript: exact words ${romancePeerName} said -->]\n${enrichedPrompt}`;
+        const speakerName = isDiinBotChat ? diinPeerLabel : romancePeerName;
+        enrichedPrompt = `[🎧 ${speakerName} sent you a Somali voice note! Listen carefully to every word ${speakerName} actually says, reply directly to THAT exact message, and at the very end append: <!-- transcript: exact words ${speakerName} said -->]\n${enrichedPrompt}`;
       }
       // If we already recovered the exact same-server spoken transcript into `content`, Gemini has both the crisp text and audio without a bulky override block!
     } else if (media?.type === 'audio') {
@@ -1120,7 +1140,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     }
 
     // ── LIVE WEB SEARCH (100% Free) ──────────────────────────────────────────
-    if (!media && !isRomanceBotChat && WebSearchService.shouldSearch(content)) {
+    if (!media && !isStructuredBotChat && WebSearchService.shouldSearch(content)) {
       const snippets = await WebSearchService.search(content);
       if (snippets.length > 0) {
         const searchContext = snippets.join('\n• ');
@@ -1202,7 +1222,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
     // NOTE: Gemini 2.5/3.x Flash-Lite models spend internal thinking tokens out of maxOutputTokens.
     // Keep >= 512 tokens so Gemini NEVER starves and returns empty ""; enforce 1-3 short line brevity
     // via PromptBuilder + post-generation casual brevity clamp below!
-    const roleTemperature = this.tenantCategory === 'business' ? 0.65 : this.tenantCategory === 'education' ? 0.72 : 0.85;
+    const roleTemperature = isDiinBotChat ? 0.58 : this.tenantCategory === 'business' ? 0.65 : this.tenantCategory === 'education' ? 0.72 : 0.85;
     const asksDetailedExplanation =
       intentResult.intent === 'programming' ||
       intentResult.intent === 'homework' ||
@@ -1213,7 +1233,9 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
         ? 1200
         : (this.tenantCategory === 'business' || this.tenantCategory === 'education')
           ? 800
-          : media?.type === 'audio'
+          : isDiinBotChat
+            ? 750
+            : media?.type === 'audio'
             ? 650
             : isGroup
               ? 512
@@ -1280,13 +1302,14 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       aiResult.text = aiResult.text.replace(/<!--\s*lead:\s*[\s\S]*?-->/gi, '').trim();
     }
 
-    // Detect spontaneous [SING] / [HEES] / [VOICE] / [COD] prefix chosen by Safa & Mohamed
+    // Detect spontaneous [SING] / [HEES] / [VOICE] / [COD] prefix chosen in structured bot-to-bot chats
     let romanceVoiceTag: 'sing' | 'voice' | undefined;
-    if (isRomanceBotChat) {
+    if (isStructuredBotChat) {
       const tagMatch = aiResult.text.match(/^\s*\[(SING|HEES|VOICE|COD)\]\s*/i);
       if (tagMatch) {
         const tag = tagMatch[1].toUpperCase();
-        romanceVoiceTag = (tag === 'SING' || tag === 'HEES') ? 'sing' : 'voice';
+        // Never use singing prosody in Islamic study mode (!botchat diin)
+        romanceVoiceTag = (!isDiinBotChat && (tag === 'SING' || tag === 'HEES')) ? 'sing' : 'voice';
         aiResult.text = aiResult.text.slice(tagMatch[0].length).trim();
         if (!isCardosoMentioned) wantsVoice = true;
       }
@@ -1304,7 +1327,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       !media &&
       (/[?؟]/.test(content) || content.trim().length >= 16);
 
-    if (isExactSilenceToken && !userAskedRealQuestion && !isRomanceBotChat) {
+    if (isExactSilenceToken && !userAskedRealQuestion && !isStructuredBotChat) {
       aiResult.text = '[SILENCE]';
     } else {
       if (aiResult.text.includes('[SILENCE]')) {
@@ -1312,7 +1335,11 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       }
       if (!aiResult.text.trim()) {
         // Safety fallback if a thinking model mistakenly emitted only [SILENCE] to a real DM question
-        if (isRomanceBotChat && input.botPeerGuidance?.myPersona) {
+        if (isDiinBotChat) {
+          aiResult.text = isDiinTeacher
+            ? 'Hagaag walaal, bal su’aashaada ii sii wad ama aan u gudubno qodobka xiga.'
+            : 'Waa fahmay, bal qodobka xiga ee darsiga iiga sii faahfaahi.';
+        } else if (isRomanceBotChat && input.botPeerGuidance?.myPersona) {
           aiResult.text =
             input.botPeerGuidance.myPersona === 'mohamed'
               ? 'haye macaanto bal ii wad maxaad damacsanayd? 😌'
@@ -1322,7 +1349,10 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
           aiResult.text = lang === 'en' ? 'Hey, tell me what is up?' : `Haye ${fallbackVoc}, bal ii sheeg waxa jira?`;
         }
       }
-      if (isRomanceBotChat && input.botPeerGuidance?.myPersona) {
+      if (isDiinBotChat) {
+        aiResult.text = polishSomaliReply(aiResult.text);
+        aiResult.text = sanitizeDiinSomaliReply(aiResult.text, effectivePromptGender);
+      } else if (isRomanceBotChat && input.botPeerGuidance?.myPersona) {
         // Always enforce exact Somali gender agreement & polish in Safa <-> Mohamed mode (even on short 3-word lines!)
         aiResult.text = polishSomaliReply(aiResult.text);
         aiResult.text = enforceRomanceGenderSomali(aiResult.text, input.botPeerGuidance.myPersona);
@@ -1335,7 +1365,18 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       if (input.botPeerGuidance?.isBotPeer && !aiResult.text.includes('```')) {
         const isSingingVoice = isRomanceBotChat && wantsVoice && (romanceVoiceTag === 'sing' || romanceSuggestedVoice === 'sing');
         const isSpokenRomanceVoice = isRomanceBotChat && wantsVoice && !isSingingVoice;
-        if (isSingingVoice) {
+        if (isDiinBotChat) {
+          const diinFlat = aiResult.text
+            .replace(/\n+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const diinClean = wantsVoice
+            ? diinFlat.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim()
+            : diinFlat;
+          const diinMaxChars = wantsVoice ? (isDiinTeacher ? 320 : 175) : (isDiinTeacher ? 260 : 155);
+          const diinMaxWords = wantsVoice ? (isDiinTeacher ? 48 : 26) : (isDiinTeacher ? 40 : 23);
+          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(diinClean, diinMaxChars, diinMaxWords);
+        } else if (isSingingVoice) {
           // Keep poetic 2-4 line Somali love lyric flowing smoothly with soft commas for lyrical TTS pauses
           const lyricClean = aiResult.text
             .replace(/\*\*/g, '')
@@ -1395,7 +1436,9 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
 
     if (wantsVoice && aiResult.text !== '[SILENCE]' && (!this.planGuard || this.planGuard.checkFeature('voice').allowed)) {
       let voiceEmotion: string = emotionResult.tone;
-      if (isRomanceBotChat) {
+      if (isDiinBotChat) {
+        voiceEmotion = 'calm';
+      } else if (isRomanceBotChat) {
         if (romanceVoiceTag === 'sing' || romanceSuggestedVoice === 'sing') {
           voiceEmotion = 'sing';
         } else if (romanceSuggestedVoice === 'compliment') {
@@ -1412,7 +1455,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       const voiceLabel = activeVoiceSpeaker === 'safa' ? 'Safa' : 'Mohamed';
       console.log(`🎙️ [AdvisorEngine] Voice reply la doonayaa — synthesizing ${voiceLabel} Human Voice (emotion=${voiceEmotion})...`);
       try {
-        const voiceResult = await VoiceReplyService.synthesizeVoice(aiResult.text, lang, {
+        const voiceResult = await VoiceReplyService.synthesizeVoice(aiResult.text, isStructuredBotChat ? 'so' : lang, {
           emotion: voiceEmotion,
           speaker: activeVoiceSpeaker,
           humanMaster: true,

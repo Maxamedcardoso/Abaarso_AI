@@ -7,10 +7,14 @@ import { PassThrough } from 'stream';
 import {
   BotPingPongGuard,
   CARDOSO_PEER_MARK,
+  DIIN_STUDY_CHAPTERS,
+  MAX_DIIN_STUDY_TURNS,
   MAX_SAFA_MOHAMED_TURNS,
   botPeerRegistry,
   checkBotPeerIncoming,
+  detectCardosoDiinRole,
   detectCardosoPeerSpeaker,
+  findDiinStartChapterIndex,
   stripCardosoPeerMark,
   tagOutboundBotText,
 } from '../src/pipeline/bot-peer-guard.js';
@@ -25,7 +29,7 @@ import { config } from '../src/config/env.js';
 import { IMessagingTransport, IncomingMessage, OutgoingMedia, OutgoingMessageOptions } from '../src/transports/transport.interface.js';
 import { VoiceReplyService } from '../src/services/voice-reply.service.js';
 import { PromptBuilder } from '../src/advisor/prompt-builder.js';
-import { enforceRomanceGenderSomali } from '../src/advisor/somali-dictionary.js';
+import { enforceRomanceGenderSomali, sanitizeDiinSomaliReply } from '../src/advisor/somali-dictionary.js';
 import { renderAdminDashboardHTML } from '../src/web/views/admin-page.js';
 import { renderClientPortalHTML } from '../src/web/views/client-page.js';
 import { renderPwaAppHTML } from '../src/web/views/app-page.js';
@@ -490,6 +494,223 @@ async function runTests(): Promise<void> {
   botPeerRegistry.clearForTests();
   console.log('  ✅ PASS: Safa & Mohamed Playful Romance/Shukaansi Mode (auto-detect, 28-turn arc, rotating sparks & zero-repeat)');
 
+  // ─── 6d. Islamic Study Bot-to-Bot Mode (!botchat diin — Macallin & Arday) ───
+  botPeerRegistry.clearForTests();
+  const taggedTeacher = tagOutboundBotText('Waysadu waxay leedahay lix faral https://cardoso.example', 'mohamed', 'macallin');
+  const taggedStudent = tagOutboundBotText('Ustaad ii sharax shuruudaha salaadda', 'safa', 'arday');
+  assert(
+    taggedTeacher.includes(CARDOSO_PEER_MARK) &&
+      taggedTeacher.endsWith('https://cardoso.example') &&
+      detectCardosoPeerSpeaker(taggedTeacher) === 'mohamed' &&
+      detectCardosoDiinRole(taggedTeacher) === 'macallin' &&
+      stripCardosoPeerMark(taggedTeacher) === 'Waysadu waxay leedahay lix faral https://cardoso.example',
+    'Cross-server diin teacher mark must preserve URLs, encode speaker+macallin without collision, and strip cleanly'
+  );
+  assert(
+    detectCardosoPeerSpeaker(taggedStudent) === 'safa' &&
+      detectCardosoDiinRole(taggedStudent) === 'arday' &&
+      stripCardosoPeerMark(taggedStudent) === 'Ustaad ii sharax shuruudaha salaadda',
+    'Cross-server diin student mark must encode speaker+arday without collision and strip cleanly'
+  );
+  assert(
+    detectCardosoDiinRole(tagOutboundBotText('Fariin caadi ah', 'safa')) === undefined,
+    'Normal/romance tagged messages must not carry a diin role mark'
+  );
+
+  // 24 sequential unique Islamic curriculum chapters covering all core pillars & obligations
+  assert(DIIN_STUDY_CHAPTERS.length === 24 && new Set(DIIN_STUDY_CHAPTERS).size === 24, 'DIIN_STUDY_CHAPTERS must contain 24 unique chapters');
+  assert(
+    DIIN_STUDY_CHAPTERS[0].includes('Niyadda') &&
+      DIIN_STUDY_CHAPTERS[1].includes('Tawxiidka') &&
+      DIIN_STUDY_CHAPTERS[5].includes('Waysada') &&
+      DIIN_STUDY_CHAPTERS[8].includes('Salaadda') &&
+      DIIN_STUDY_CHAPTERS[15].includes('Zakada') &&
+      DIIN_STUDY_CHAPTERS[16].includes('Soonka') &&
+      DIIN_STUDY_CHAPTERS[17].includes('Xajka') &&
+      DIIN_STUDY_CHAPTERS[18].includes('Waalidka') &&
+      DIIN_STUDY_CHAPTERS[23].includes('Tawbadda'),
+    'DIIN_STUDY_CHAPTERS must progress sequentially through tawxiid, wayso, salaad, zako, soon, xaj, waalid, and tawbad'
+  );
+  assert(
+    findDiinStartChapterIndex('') === 0 &&
+      findDiinStartChapterIndex('salaada') === 8 &&
+      findDiinStartChapterIndex('waysada') === 5 &&
+      findDiinStartChapterIndex('zakada') === 15 &&
+      findDiinStartChapterIndex('soonka ramadaan') === 16 &&
+      findDiinStartChapterIndex('xajka') === 17 &&
+      findDiinStartChapterIndex('waalidka') === 18,
+    'findDiinStartChapterIndex must jump to the requested Islamic topic chapter'
+  );
+
+  // Same-server shared diin session synchronization & strict override over romanceMode
+  botPeerRegistry.registerOwnIdentity('bot_safa', '252634200001@s.whatsapp.net');
+  botPeerRegistry.registerOwnIdentity('bot_moh', '252634200002@s.whatsapp.net');
+  botPeerRegistry.setBotToBotChatEnabled('bot_safa', true);
+  botPeerRegistry.setBotToBotChatEnabled('bot_moh', true);
+  VoiceReplyService.setDefaultSpeaker('bot_safa', 'safa');
+  VoiceReplyService.setDefaultSpeaker('bot_moh', 'mohamed');
+
+  const diinKey = botPeerRegistry.startDiinSession('bot_moh', 'macallin', 8, '252634200001@s.whatsapp.net');
+  const mohSess = botPeerRegistry.getActiveDiinSession('bot_moh', '252634200001@s.whatsapp.net');
+  const safaSess = botPeerRegistry.getActiveDiinSession('bot_safa', '252634200002@s.whatsapp.net');
+  assert(
+    Boolean(diinKey) &&
+      mohSess?.myRole === 'macallin' &&
+      mohSess?.peerRole === 'arday' &&
+      safaSess?.myRole === 'arday' &&
+      safaSess?.peerRole === 'macallin' &&
+      mohSess.sessionKey === safaSess.sessionKey &&
+      mohSess.chapterIndex === 8,
+    'Same-server diin session must synchronize opposite teacher/student roles on the same chapter'
+  );
+
+  const diinGuard = new BotPingPongGuard();
+  let dNow = 1_780_000_000_000;
+  const diinBridges: string[] = [];
+  for (let i = 0; i < 24; i++) {
+    const turn = diinGuard.checkIncomingTurn('252634200001@s.whatsapp.net', dNow, {
+      text: `darsi_${i} qodob_${i * 17} xukun_${i * 31} masalo_${i * 43}`,
+      isBotPeer: true,
+      mySpeaker: 'mohamed',
+      peerSpeaker: 'safa',
+      diinRole: 'macallin',
+      diinSessionKey: diinKey,
+    });
+    assert(
+      !turn.blocked &&
+        turn.botPeerGuidance?.diinMode === true &&
+        turn.botPeerGuidance?.romanceMode !== true &&
+        turn.botPeerGuidance?.diinRole === 'macallin' &&
+        turn.botPeerGuidance?.maxTurns === MAX_DIIN_STUDY_TURNS &&
+        turn.botPeerGuidance?.suggestedVoiceMode !== 'sing' &&
+        Boolean(turn.botPeerGuidance?.currentChapter),
+      `Diin turn #${i + 1} must override romanceMode for Safa/Mohamed, stay continuous, and never trigger [SING]`
+    );
+    if (turn.botPeerGuidance?.storySpark) {
+      diinBridges.push(turn.botPeerGuidance.storySpark);
+    }
+    diinGuard.recordBotReply('252634200001@s.whatsapp.net', dNow + 7000, {
+      text: `sharax_${i} faaido_${i * 19} daliil_${i * 37} tusaale_${i * 53}`,
+      isVoice: Boolean(turn.botPeerGuidance?.suggestedVoiceMode),
+    });
+    dNow += 16000;
+  }
+  assert(
+    diinBridges.length === 3 &&
+      diinBridges[0] === DIIN_STUDY_CHAPTERS[9] &&
+      diinBridges[1] === DIIN_STUDY_CHAPTERS[10] &&
+      diinBridges[2] === DIIN_STUDY_CHAPTERS[11],
+    `Shared diin session should advance 1 chapter every 8 turns from index 8 -> 9, 10, 11 (got ${diinBridges.length})`
+  );
+
+  // Same-persona pair (mohamed + mohamed) must ALSO support diinMode
+  const sameDiin = new BotPingPongGuard().checkIncomingTurn('252634200099@s.whatsapp.net', dNow, {
+    text: 'Ustaad bal ii sheeg shuruudaha salaadda',
+    isBotPeer: true,
+    mySpeaker: 'mohamed',
+    peerSpeaker: 'mohamed',
+    diinRole: 'macallin',
+  });
+  assert(!sameDiin.blocked && sameDiin.botPeerGuidance?.diinMode === true && !sameDiin.botPeerGuidance?.romanceMode, 'Two Mohamed bots must support diinMode cleanly');
+
+  // PromptBuilder: zero-contradiction Islamic teacher & student prompts (never romance, never Mohamed Dahir header)
+  const teacherPrompt = PromptBuilder.buildSystemInstruction({
+    detectedLanguage: 'so',
+    voiceSpeaker: 'mohamed',
+    ownerDisplayName: 'Mohamed Dahir',
+    savedContactName: 'Other Phone',
+    botPeerGuidance: {
+      isBotPeer: true,
+      turnIndex: 2,
+      maxTurns: MAX_DIIN_STUDY_TURNS,
+      recentOwnTexts: [],
+      recentPeerTexts: [],
+      diinMode: true,
+      diinRole: 'macallin',
+      currentChapter: DIIN_STUDY_CHAPTERS[8],
+      myPersona: 'mohamed',
+      peerPersona: 'safa',
+    },
+  });
+  assert(
+    teacherPrompt.includes('XALQADA DIINTA') &&
+      teacherPrompt.includes('TEACHER') &&
+      teacherPrompt.includes('CURRENT LESSON') &&
+      teacherPrompt.includes('NEVER fabricate a Hadith') &&
+      teacherPrompt.includes('BANNED AI PHRASES') &&
+      !teacherPrompt.includes('COURTSHIP') &&
+      !teacherPrompt.includes('Mohamed Dahir') &&
+      !teacherPrompt.includes('Other Phone'),
+    'Diin teacher prompt must be grounded, zero-contradiction, and isolated from romance/default headers'
+  );
+  const studentPromptToFemale = PromptBuilder.buildSystemInstruction({
+    detectedLanguage: 'so',
+    voiceSpeaker: 'mohamed',
+    botPeerGuidance: {
+      isBotPeer: true,
+      turnIndex: 8,
+      maxTurns: MAX_DIIN_STUDY_TURNS,
+      recentOwnTexts: [],
+      recentPeerTexts: [],
+      diinMode: true,
+      diinRole: 'arday',
+      storySpark: DIIN_STUDY_CHAPTERS[9],
+      myPersona: 'mohamed',
+      peerPersona: 'safa',
+    },
+  });
+  assert(
+    studentPromptToFemale.includes('STUDENT') &&
+      studentPromptToFemale.includes('macallimad') &&
+      studentPromptToFemale.includes('FINISH CURRENT LESSON -> MOVE TO NEXT'),
+    'Male student talking to female teacher must address her as macallimad and bridge to next lesson on storySpark'
+  );
+
+  // sanitizeDiinSomaliReply strips flirt/slang words & aligns teacher titles to peer gender
+  const cleanToFemale = sanitizeDiinSomaliReply('Waa sax macaanto ustaad doqonoow', 'female');
+  assert(
+    !/\b(?:macaanto|ustaad|doqonoow)\b/i.test(cleanToFemale) && cleanToFemale.includes('macallimad') && cleanToFemale.includes('walaal'),
+    `sanitizeDiinSomaliReply (female) must strip romance words and fix ustaad -> macallimad (got "${cleanToFemale}")`
+  );
+  const cleanToMale = sanitizeDiinSomaliReply('Mahadsanid macallimad xabiibi mcn', 'male');
+  assert(
+    !/\b(?:macallimad|xabiibi|mcn)\b/i.test(cleanToMale) && cleanToMale.includes('macallin'),
+    `sanitizeDiinSomaliReply (male) must strip romance words and fix macallimad -> macallin (got "${cleanToMale}")`
+  );
+
+  // TTS Islamic expansions & calm teacher prosody
+  const diinTts = VoiceReplyService.cleanTextForSpeech('Nabiga ﷺ scw jzk', 'so');
+  assert(
+    diinTts.includes('Sallallaahu calayhi wasallam') && diinTts.includes('Jazaakallaahu khayr'),
+    `TTS cleaner must expand ﷺ/scw/jzk for Islamic mode (got "${diinTts}")`
+  );
+  const calmProsody = VoiceReplyService.prosodyForChatEmotion('calm', 'Salaaddu waa tiirka labaad');
+  assert(calmProsody.rate.startsWith('-'), `Calm teacher prosody should be slightly unhurried (got rate=${calmProsody.rate})`);
+
+  // Clearing diin session marks short cooldown against stale in-flight re-activation
+  botPeerRegistry.clearDiinSession('bot_moh', '252634200001@s.whatsapp.net');
+  assert(
+    !botPeerRegistry.getActiveDiinSession('bot_moh', '252634200001@s.whatsapp.net') &&
+      !botPeerRegistry.getActiveDiinSession('bot_safa', '252634200002@s.whatsapp.net') &&
+      botPeerRegistry.wasDiinRecentlyCleared('bot_safa', '252634200002@s.whatsapp.net'),
+    'clearDiinSession must clear both sides and prevent immediate stale re-activation'
+  );
+
+  // Cross-server incoming diin mark detection
+  const crossDiinCheck = checkBotPeerIncoming({
+    tenantId: 'remote_a',
+    senderId: '252639111222@s.whatsapp.net',
+    chatId: '252639111222@s.whatsapp.net',
+    content: taggedTeacher,
+    allowHumanBotChat: true,
+  });
+  assert(
+    !crossDiinCheck.blocked && crossDiinCheck.isBotPeer && crossDiinCheck.peerDiinRole === 'macallin',
+    'Cross-server checkBotPeerIncoming must extract peerDiinRole="macallin"'
+  );
+  botPeerRegistry.clearForTests();
+  console.log('  ✅ PASS: Islamic Study Mode (!botchat diin — Macallin & Arday, 24 chapters, sync, marks & guard)');
+
   // ─── 7. Safa & Maxamed Persistence, WhatsApp Switcher, Natural Switch & Web Dashboards ───
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cardoso-voice-switch-test-'));
   const dbPath = path.join(tmpDir, 'voice-switch.db');
@@ -642,6 +863,52 @@ async function runTests(): Promise<void> {
     assert((await memory.getBotConfig()).voiceSpeaker === 'mohamed', 'Admin !setvoice maxamed should restore bot-wide default to mohamed');
     assert(VoiceReplyService.getDefaultSpeaker('owner') === 'mohamed', 'Admin !setvoice maxamed should restore VoiceReplyService default to mohamed');
     console.log('  ✅ PASS: WhatsApp !safa, !maxamed, !voice & Admin !setvoice/!setvocice bot-wide override commands');
+
+    // Admin !botchat diin command parsing, topic start, role swap & clean teardown via !botchat off / !botchat shukaansi
+    botPeerRegistry.registerOwnIdentity('owner', '252634949642@s.whatsapp.net');
+    botPeerRegistry.registerOwnIdentity('peer_safa', '252639555666@s.whatsapp.net');
+    VoiceReplyService.setDefaultSpeaker('owner', 'mohamed');
+    VoiceReplyService.setDefaultSpeaker('peer_safa', 'safa');
+    botPeerRegistry.setBotToBotChatEnabled('peer_safa', true);
+
+    sentTexts.length = 0;
+    await router.handleIncomingMessage(mk(adminJid, '!botchat diin'), fakeTransport);
+    assert(sentTexts.some((m) => m.text.includes('!botchat diin 25263xxxxxxx')), 'Bare !botchat diin should display Somali usage guide');
+
+    sentTexts.length = 0;
+    await router.handleIncomingMessage(mk(adminJid, '!botchat diin 252639555666 salaada'), fakeTransport);
+    const diinOwnerSess = botPeerRegistry.getActiveDiinSession('owner', '252639555666@s.whatsapp.net');
+    const diinPeerSess = botPeerRegistry.getActiveDiinSession('peer_safa', '252634949642@s.whatsapp.net');
+    assert(
+      diinOwnerSess?.myRole === 'macallin' &&
+        diinPeerSess?.myRole === 'arday' &&
+        diinOwnerSess?.chapterIndex === 8 &&
+        sentTexts.some((m) => m.chatId === '252639555666@s.whatsapp.net' && /Salaadda/i.test(m.text)) &&
+        sentTexts.some((m) => m.chatId === adminJid && m.text.includes('9/24')),
+      '!botchat diin <num> salaada should assign Mohamed=macallin, Safa=arday, start at chapter 9/24, and send opener'
+    );
+
+    sentTexts.length = 0;
+    await router.handleIncomingMessage(mk(adminJid, '!botchat diin 252639555666 arday'), fakeTransport);
+    assert(
+      botPeerRegistry.getActiveDiinSession('owner', '252639555666@s.whatsapp.net')?.myRole === 'arday' &&
+        sentTexts.some((m) => m.chatId === '252639555666@s.whatsapp.net' && /macallimad/i.test(m.text)),
+      '!botchat diin <num> arday should swap owner to arday and address Safa as macallimad'
+    );
+
+    await router.handleIncomingMessage(mk(adminJid, '!botchat shukaansi 252639555666'), fakeTransport);
+    assert(
+      !botPeerRegistry.getActiveDiinSession('owner', '252639555666@s.whatsapp.net'),
+      '!botchat shukaansi must clear any active diin session before starting romance chat'
+    );
+
+    await router.handleIncomingMessage(mk(adminJid, '!botchat diin 252639555666'), fakeTransport);
+    await router.handleIncomingMessage(mk(adminJid, '!botchat off'), fakeTransport);
+    assert(
+      !botPeerRegistry.getActiveDiinSession('owner', '252639555666@s.whatsapp.net'),
+      '!botchat off must clear all active diin sessions for this tenant'
+    );
+    console.log('  ✅ PASS: WhatsApp !botchat diin command (usage, topic start, role swap & clean teardown)');
 
     // 7d. Express Studio Server /api/config + Dashboard & PWA HTML/JS syntax verification
     const consoleTransport = new ConsoleSimulatorTransport();

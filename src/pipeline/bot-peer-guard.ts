@@ -15,7 +15,10 @@
 export const CARDOSO_PEER_MARK = '\u200B\u2060\u200C';
 export const CARDOSO_SPEAKER_MARK_SAFA = `${CARDOSO_PEER_MARK}\u200D`;
 export const CARDOSO_SPEAKER_MARK_MOHAMED = `${CARDOSO_PEER_MARK}\u2060`;
+export const CARDOSO_DIIN_MARK_MACALLIN = `${CARDOSO_PEER_MARK}\u200C\u200D`;
+export const CARDOSO_DIIN_MARK_ARDAY = `${CARDOSO_PEER_MARK}\u200C\u200B`;
 export type BotPeerSpeaker = 'safa' | 'mohamed';
+export type BotPeerDiinRole = 'macallin' | 'arday';
 
 const DEFAULT_PEER_TTL_MS = 24 * 60 * 60 * 1000;       // 24 hours
 const PING_PONG_COOLDOWN_MS = 15 * 60 * 1000;          // 15 minutes mute when a bot-to-bot loop is detected
@@ -23,6 +26,7 @@ const BOT_CHAT_REST_COOLDOWN_MS = 10 * 60 * 1000;      // 10 minutes natural bre
 const ROMANCE_CHAT_REST_COOLDOWN_MS = 30 * 1000;       // Brief 30s breather only if a peer gets genuinely stuck repeating identical text 3x
 export const MAX_BOT_PEER_CONVERSATION_TURNS = 8;      // Natural human-length arc for standard bot-to-bot chats
 export const MAX_SAFA_MOHAMED_TURNS = 9999;            // Continuous non-stopping Safa & Mohamed chat (stopped only by admin !botchat off)
+export const MAX_DIIN_STUDY_TURNS = 9999;              // Continuous sequential Islamic teacher/student study chat (stopped by !botchat off)
 const FAST_REPLY_THRESHOLD_MS = 1800;                  // <=1.8s reply after bot sent = robotic instant auto-reply (never catches humans)
 const MAX_CONSECUTIVE_FAST_TURNS = 3;                  // 3 consecutive sub-1.8s robotic bounces => bot loop
 const BURST_WINDOW_MS = 2 * 60 * 1000;                 // 2 minutes window
@@ -66,6 +70,73 @@ export const SAFA_MOHAMED_STORY_ARCS: string[] = [
   'Cutubka 23 — Mustaqbalka Fog (15 Sano Kaddib): Markay carruurtu waynaadaan oo guri deggenaansho leh joogtaan, maxaad ka xusuusan lahaydeen maanta?',
   'Cutubka 24 — Duco & Ballan-qaad Dhab ah: Hal duco oo qurux badan iyo ballan-qaad fudud oo daacad ah oo aad isku samaysaan mustaqbalka.',
 ];
+
+/**
+ * 24 sequential, authentic Somali Islamic study chapters (Macallin & Arday) covering all
+ * core pillars and daily obligations (waajibaadka) of Islam in natural xalqo/madrasad order.
+ */
+export const DIIN_STUDY_CHAPTERS: string[] = [
+  'Cutubka 1 — Qiimaha Cilmiga Diinta & Niyadda: Fadliga barashada diinta, daacadnimada niyadda (camal walba niyaddiisa ayuu ku xidhan yahay), iyo in wixii la barto lagu dhaqmo.',
+  'Cutubka 2 — Shahaadada & Tawxiidka: Macnaha Laa ilaaha illallaah Muxammad Rasuulullaah, in Allaah keliya la caabudo, iyo in Nabiga ﷺ lagu daydo.',
+  'Cutubka 3 — Lixda Tiir ee Iimaanka (Qaybta 1): Rumaynta Allaah, Malaa’igta, iyo Kutubta la soo dejiyay (Qur’aanka Kariimka ah).',
+  'Cutubka 4 — Lixda Tiir ee Iimaanka (Qaybta 2): Rumaynta Rususha, Maalinta Aakhiro, iyo Qadarka khayrkiisa iyo shartiisa — iyo sida uu qalbiga u dejiyo.',
+  'Cutubka 5 — Dahaarada & Nijaasada: Muhiimadda nadaafadda ee Islaamka, waxyaabaha nijaasada ah, iyo sida jidhka, dharka, iyo goobta loo daahiriyo.',
+  'Cutubka 6 — Waysada & Faraa’idkeeda: Waajibaadka waysada (niyadda, wejiga, gacmaha ilaa xusulka, masaxa madaxa, lugaha ilaa anqowga, iyo tartiibta) iyo sunnooyinkeeda.',
+  'Cutubka 7 — Waxyaabaha Waysada Jabiya & Tayammumka: Maxaa waysada buriya? Goormaase la oggol yahay tayammumka marka biyo la waayo ama xanuun jiro?',
+  'Cutubka 8 — Qubayska Waajibka ah (Janaabada): Sababaha keena qubayska waajibka ah iyo sida fudud ee saxda ah ee loo maydho.',
+  'Cutubka 9 — Salaadda & Booskeeda Islaamka: Tiirka labaad ee Islaamka, shanta salaadood ee faralka ah iyo waqtiyadooda, iyo khatarta in salaadda laga tago ama dib loo dhigo.',
+  'Cutubka 10 — Shuruudaha Salaadda: Waxyaabaha waajibka ah ka hor intaan salaadda la xidhan — dahaarada, waqtiga oo gala, asturidda cawrada, iyo u jeedsashada qiblada.',
+  'Cutubka 11 — Arkaanta Salaadda (Qaybta 1): Niyadda, takbiiratul-ixraam, istaagga (qofka awooda), iyo akhrinta Suuradda Al-Faatixa.',
+  'Cutubka 12 — Arkaanta Salaadda (Qaybta 2): Rukuucda, ictidaalka (ka soo kaca rukuucda), sujuudda, fadhiga labada sujuudood u dhexeeya, xasilloonida (dhuma’niinah), ataxiyaadka dambe, iyo salaama-naqsiga.',
+  'Cutubka 13 — Waxyaabaha Salaadda Buriya & Sujuudu-Sahwiga: Hadalka, qosolka, degdegga salaadda, iyo sida loo saxo qaladka ama illowshaha salaadda.',
+  'Cutubka 14 — Khushuuca Salaadda & Salaadda Jamaacada: Sidee qalbiga loogu soo jeediyaa salaadda loogana fogaadaa maqnaanshaha? Iyo fadliga weyn ee salaadda jamaacada.',
+  'Cutubka 15 — Salaadaha Sunnaha & Salaadda Jimcaha: Sunnooyinka rawaatibta, witriga, duxada, iyo waajibnimada & aadaabta maalinta Jimcaha.',
+  'Cutubka 16 — Zakada (Tiirka Saddexaad): Cidda zakadu ku waajibto, xoolaha laga bixiyo (lacag, dahab, ganacsi, xoolo nool), nisaabka, iyo dadka xaqa u leh zakada.',
+  'Cutubka 17 — Soonka Bisha Ramadaan (Tiirka Afraad): Xukunka soonka, waxyaabaha soonka jabiya, cidda loo fududeeyay (bukaanka, musaafirka, waayeelka), iyo ujeeddada dhabta ah ee soonka.',
+  'Cutubka 18 — Xajka & Cumrada (Tiirka Shanaad): Xajka oo waajib ku ah qofka awoodda leh hal mar nolosha, iyo arkaantiisa waaweyn (ixraamka, Carafa, dawaafka, sacyiga).',
+  'Cutubka 19 — Baarrinimada Waalidka & Xidhiidhinta Qaraabada: Waajibnimada u samafalka hooyada iyo aabbaha, qaddarintooda, iyo khatarta caasinimada iyo jaridda riximka.',
+  'Cutubka 20 — Xaquuqda Dadka, Jaarka & Amaanada: Run-sheegidda, ilaalinta amaanada, ballan-oofinta, ixtiraamka jaarka, iyo ka fogaanshaha dulmiga iyo beenta.',
+  'Cutubka 21 — Xalaal-quudashada & Ka Fogaanshaha Xaraanta: Muhiimadda risqiga xalaasha ah, ka dheeraanshaha ribada, khiyaamada ganacsiga, iyo xatooyada.',
+  'Cutubka 22 — Ilaalinta Carrabka, Indhaha & Xishoodka: Xakamaynta carrabka, ka fogaanshaha xanta iyo cayda, ilaalinta aragga, iyo qiimaha xishoodka.',
+  'Cutubka 23 — Akhrinta Qur’aanka, Dikriga & Ducada: Adkaarta subaxa iyo galabta, istighfaarka, saliga Nabiga ﷺ, iyo waqtiyada ducada la aqbalo.',
+  'Cutubka 24 — Tawbadda, Samirka & Ku Sugnaanshaha Diinta: Shuruudaha tawbadda dhabta ah, rajada naxariista Allaah, samirka xilliga imtixaanka, iyo duco lagu soo xidho darsiga.',
+];
+
+export function findDiinStartChapterIndex(hint?: string): number {
+  const h = (hint || '').trim().toLowerCase();
+  if (!h) return 0;
+  if (/shuruud.*salaad|cawrad|qiblad/.test(h)) return 9;
+  if (/arkaan.*salaad|rukuuc|sujuud|faatix/.test(h)) return 10;
+  if (/sahwi|salaad.*buri/.test(h)) return 12;
+  if (/khushuuc|jamaac/.test(h)) return 13;
+  if (/jimc|witri|dux|sunn/.test(h)) return 14;
+  if (/salaad/.test(h)) return 8;
+  if (/tayamm?um|ways.*jabi|ways.*buri/.test(h)) return 6;
+  if (/ways|wees|wudu|wudhu/.test(h)) return 5;
+  if (/qubays|qubeys|janaab/.test(h)) return 7;
+  if (/dahaar|nijaas/.test(h)) return 4;
+  if (/zak|sak/.test(h)) return 15;
+  if (/soon|ramadaan/.test(h)) return 16;
+  if (/xaj|cumr/.test(h)) return 17;
+  if (/waalid|hooy|aabb|baarr|qaraab/.test(h)) return 18;
+  if (/amaan|jaar|xaquuq|ballan/.test(h)) return 19;
+  if (/xalaal|rib|xaraan/.test(h)) return 20;
+  if (/xan|carrab|xishood|xijaab/.test(h)) return 21;
+  if (/qur.?aan|dikri|duc|adkaar|istighfaar/.test(h)) return 22;
+  if (/tawba|toob|samir/.test(h)) return 23;
+  if (/iimaan|qadar|aakhir|malaa/.test(h)) return 2;
+  if (/tawxiid|shahaad|caqiid/.test(h)) return 1;
+  return 0;
+}
+
+const DIIN_FILLER_TOKENS = new Set([
+  'walaal', 'wll', 'abaayo', 'ustaad', 'macallin', 'macalin', 'macallimad', 'macalimad',
+  'arday', 'ardayad', 'safa', 'mohamed', 'maxamed', 'waa', 'iyo', 'inaad', 'inaan',
+  'baa', 'ayaa', 'aad', 'haa', 'maya', 'hagaag', 'sax', 'weeye', 'haye', 'hadda',
+  'marka', 'laakiin', 'bal', 'jazaakallaahu', 'jazaakillaahu', 'khayr', 'mahadsanid',
+  'allaah', 'alle', 'insha', 'maa', 'shaa', 'alxamdulillaah', 'subxaanallaah',
+  'assalaamu', 'calaykum', 'calaykumus', 'salaam', 'diinta', 'darsiga', 'qofka', 'qofku',
+]);
 
 const ROMANCE_FILLER_TOKENS = new Set([
   'kkkk', 'kkkkk', 'kkkkkk', 'haha', 'hahaha', 'hahahaha', 'hehe', 'wlhi', 'wallaahi', 'wllhi',
@@ -149,12 +220,15 @@ function normalizeTextForLoopCheck(text?: string): string {
     .trim();
 }
 
-function tokenizeLoopText(norm: string, stripRomanceFillers: boolean = false): Set<string> {
+function tokenizeLoopText(norm: string, stripMode: boolean | 'romance' | 'diin' = false): Set<string> {
   const set = new Set<string>();
   if (!norm) return set;
+  const useRomance = stripMode === true || stripMode === 'romance';
+  const useDiin = stripMode === 'diin';
   for (const w of norm.split(' ')) {
     if (w.length < 2) continue;
-    if (stripRomanceFillers && (ROMANCE_FILLER_TOKENS.has(w) || /^k{3,}$/.test(w) || /^(?:ha){2,}$/.test(w))) continue;
+    if (useRomance && (ROMANCE_FILLER_TOKENS.has(w) || /^k{3,}$/.test(w) || /^(?:ha){2,}$/.test(w))) continue;
+    if (useDiin && DIIN_FILLER_TOKENS.has(w)) continue;
     set.add(w);
   }
   return set;
@@ -198,6 +272,7 @@ interface PingPongState {
   botPeerWindowStartedAt: number;
   turnsOnCurrentTopic: number;
   usedSparkIndices: number[];
+  diinChapterIndex: number;
   lastVoiceTurn: number;
   exactSameIncomingStreak: number;
   lastIncomingNorm: string;
@@ -222,6 +297,20 @@ class GlobalBotPeerRegistry {
   private recentSpokenByTenant: Map<string, Array<{ recipientKey: string; text: string; at: number }>> = new Map();
   // sorted pairKey (e.g. "admin_a::owner") -> synchronized sequential story chapter so both bots NEVER jump to competing topics!
   private sharedRomanceChapters: Map<string, { chapterIndex: number; turnsInChapter: number; updatedAt: number }> = new Map();
+  // sessionKey ("admin_a::owner" or "remote::<tenantId>::<peerKey>") -> synchronized sequential Islamic teacher/student session
+  private diinSessions: Map<
+    string,
+    {
+      roleByTenant: Record<string, BotPeerDiinRole>;
+      chapterIndex: number;
+      turnsInChapter: number;
+      startedAt: number;
+      updatedAt: number;
+      isRemote?: boolean;
+    }
+  > = new Map();
+  // Recently cleared diin session keys (20s window) so stale in-flight tagged messages do not immediately re-activate diin mode
+  private diinClearedAt: Map<string, number> = new Map();
 
   public setBotToBotChatEnabled(tenantId: string, enabled: boolean): void {
     const tid = (tenantId || 'owner').trim();
@@ -427,6 +516,163 @@ class GlobalBotPeerRegistry {
     };
   }
 
+  private resolveDiinSessionKeys(
+    myTenantId: string,
+    ...peerIds: Array<string | undefined | null>
+  ): { primaryKey?: string; lookupKeys: string[]; localPeerTid?: string } {
+    const myTid = (myTenantId || 'owner').trim();
+    const localPeerTid = this.getOtherLocalBotTenantId(myTid, ...peerIds);
+    if (localPeerTid) {
+      const pairKey = [myTid, localPeerTid].sort().join('::');
+      return { primaryKey: pairKey, lookupKeys: [pairKey], localPeerTid };
+    }
+    const norms: string[] = [];
+    for (const id of peerIds) {
+      if (!id) continue;
+      for (const n of normalizeIdentifier(id)) {
+        if (!norms.includes(n)) norms.push(n);
+      }
+    }
+    if (norms.length === 0) return { lookupKeys: [] };
+    // Prefer 9-digit local canonical key when available so "+25263..." and "25263...@s.whatsapp.net" match cleanly
+    const canonical = norms.find((n) => /^\d{9}$/.test(n)) || norms[norms.length - 1];
+    const lookupKeys = Array.from(new Set([canonical, ...norms])).map((n) => `remote::${myTid}::${n}`);
+    return { primaryKey: `remote::${myTid}::${canonical}`, lookupKeys };
+  }
+
+  public startDiinSession(
+    myTenantId: string,
+    myRole: BotPeerDiinRole,
+    startChapterIndex: number = 0,
+    ...peerIds: Array<string | undefined | null>
+  ): string | undefined {
+    const myTid = (myTenantId || 'owner').trim();
+    const { primaryKey, lookupKeys, localPeerTid } = this.resolveDiinSessionKeys(myTid, ...peerIds);
+    if (!primaryKey) return undefined;
+    for (const k of lookupKeys) {
+      this.diinClearedAt.delete(k);
+    }
+    const safeIdx = ((Math.floor(startChapterIndex) % DIIN_STUDY_CHAPTERS.length) + DIIN_STUDY_CHAPTERS.length) % DIIN_STUDY_CHAPTERS.length;
+    const now = Date.now();
+    const peerRole: BotPeerDiinRole = myRole === 'macallin' ? 'arday' : 'macallin';
+    const roleByTenant: Record<string, BotPeerDiinRole> = { [myTid]: myRole };
+    if (localPeerTid) {
+      roleByTenant[localPeerTid] = peerRole;
+    }
+    this.diinSessions.set(primaryKey, {
+      roleByTenant,
+      chapterIndex: safeIdx,
+      turnsInChapter: 0,
+      startedAt: now,
+      updatedAt: now,
+      isRemote: !localPeerTid,
+    });
+    return primaryKey;
+  }
+
+  public getActiveDiinSession(
+    myTenantId: string,
+    ...peerIds: Array<string | undefined | null>
+  ): { sessionKey: string; myRole: BotPeerDiinRole; peerRole: BotPeerDiinRole; chapterIndex: number; isRemote?: boolean; startedAt: number } | undefined {
+    const myTid = (myTenantId || 'owner').trim();
+    const { lookupKeys } = this.resolveDiinSessionKeys(myTid, ...peerIds);
+    const now = Date.now();
+    for (const key of lookupKeys) {
+      const rec = this.diinSessions.get(key);
+      if (!rec) continue;
+      if (now - rec.updatedAt > 6 * 60 * 60 * 1000) {
+        this.diinSessions.delete(key);
+        continue;
+      }
+      const myRole = rec.roleByTenant[myTid];
+      if (!myRole) continue;
+      return {
+        sessionKey: key,
+        myRole,
+        peerRole: myRole === 'macallin' ? 'arday' : 'macallin',
+        chapterIndex: rec.chapterIndex,
+        isRemote: rec.isRemote,
+        startedAt: rec.startedAt,
+      };
+    }
+    return undefined;
+  }
+
+  public getActiveDiinRole(
+    myTenantId: string,
+    ...peerIds: Array<string | undefined | null>
+  ): BotPeerDiinRole | undefined {
+    return this.getActiveDiinSession(myTenantId, ...peerIds)?.myRole;
+  }
+
+  public wasDiinRecentlyCleared(
+    myTenantId: string,
+    ...peerIds: Array<string | undefined | null>
+  ): boolean {
+    const { lookupKeys } = this.resolveDiinSessionKeys(myTenantId, ...peerIds);
+    const now = Date.now();
+    for (const key of lookupKeys) {
+      const clearedAt = this.diinClearedAt.get(key);
+      if (clearedAt !== undefined) {
+        if (now - clearedAt <= 20_000) return true;
+        this.diinClearedAt.delete(key);
+      }
+    }
+    return false;
+  }
+
+  public stepSharedDiinChapter(
+    sessionKey: string,
+    forceAdvance: boolean = false,
+    turnsPerChapter: number = 8
+  ): { shouldBridge: boolean; chapter: string; chapterIndex: number } {
+    const now = Date.now();
+    const total = DIIN_STUDY_CHAPTERS.length;
+    const rec = this.diinSessions.get(sessionKey);
+    if (!rec) {
+      return { shouldBridge: false, chapter: DIIN_STUDY_CHAPTERS[0], chapterIndex: 0 };
+    }
+    rec.updatedAt = now;
+    rec.turnsInChapter += 1;
+    if (forceAdvance || rec.turnsInChapter >= turnsPerChapter) {
+      rec.chapterIndex = (rec.chapterIndex + 1) % total;
+      rec.turnsInChapter = 0;
+      return {
+        shouldBridge: true,
+        chapter: DIIN_STUDY_CHAPTERS[rec.chapterIndex],
+        chapterIndex: rec.chapterIndex,
+      };
+    }
+    return {
+      shouldBridge: false,
+      chapter: DIIN_STUDY_CHAPTERS[rec.chapterIndex],
+      chapterIndex: rec.chapterIndex,
+    };
+  }
+
+  public clearDiinSession(myTenantId: string, ...peerIds: Array<string | undefined | null>): void {
+    const { primaryKey, lookupKeys } = this.resolveDiinSessionKeys(myTenantId, ...peerIds);
+    const now = Date.now();
+    for (const key of lookupKeys) {
+      this.diinSessions.delete(key);
+      this.diinClearedAt.set(key, now);
+    }
+    if (primaryKey) {
+      this.diinClearedAt.set(primaryKey, now);
+    }
+  }
+
+  public clearDiinSessionsForTenant(myTenantId: string): void {
+    const myTid = (myTenantId || 'owner').trim();
+    const now = Date.now();
+    for (const [key, rec] of this.diinSessions.entries()) {
+      if (rec.roleByTenant[myTid] || key.startsWith(`remote::${myTid}::`) || key.split('::').includes(myTid)) {
+        this.diinSessions.delete(key);
+        this.diinClearedAt.set(key, now);
+      }
+    }
+  }
+
   public clearForTests(): void {
     this.ownIdentitiesByTenant.clear();
     this.detectedBotPeers.clear();
@@ -435,6 +681,8 @@ class GlobalBotPeerRegistry {
     this.detectedPeerSpeaker.clear();
     this.recentSpokenByTenant.clear();
     this.sharedRomanceChapters.clear();
+    this.diinSessions.clear();
+    this.diinClearedAt.clear();
   }
 }
 
@@ -451,9 +699,20 @@ export function detectCardosoPeerSpeaker(text?: string): BotPeerSpeaker | undefi
   return undefined;
 }
 
+export function detectCardosoDiinRole(text?: string): BotPeerDiinRole | undefined {
+  if (!text) return undefined;
+  if (text.includes(CARDOSO_DIIN_MARK_MACALLIN)) return 'macallin';
+  if (text.includes(CARDOSO_DIIN_MARK_ARDAY)) return 'arday';
+  return undefined;
+}
+
 export function stripCardosoPeerMark(text: string): string {
   if (!text || !text.includes(CARDOSO_PEER_MARK)) return text;
   return text
+    .split(CARDOSO_DIIN_MARK_MACALLIN)
+    .join('')
+    .split(CARDOSO_DIIN_MARK_ARDAY)
+    .join('')
     .split(CARDOSO_SPEAKER_MARK_SAFA)
     .join('')
     .split(CARDOSO_SPEAKER_MARK_MOHAMED)
@@ -470,7 +729,7 @@ export function stripCardosoPeerMark(text: string): string {
  *
  * Skips pure short numeric OTPs so copy-pasting 4-8 digit codes is never affected.
  */
-export function tagOutboundBotText(text: string, speaker?: BotPeerSpeaker): string {
+export function tagOutboundBotText(text: string, speaker?: BotPeerSpeaker, diinRole?: BotPeerDiinRole): string {
   if (!text) return text;
   if (text.includes(CARDOSO_PEER_MARK)) return text;
   const trimmed = text.trim();
@@ -478,12 +737,19 @@ export function tagOutboundBotText(text: string, speaker?: BotPeerSpeaker): stri
   if (/^\d{4,8}$/.test(trimmed)) {
     return text;
   }
-  const mark =
+  const speakerMark =
     speaker === 'safa'
       ? CARDOSO_SPEAKER_MARK_SAFA
       : speaker === 'mohamed'
         ? CARDOSO_SPEAKER_MARK_MOHAMED
         : CARDOSO_PEER_MARK;
+  const diinMark =
+    diinRole === 'macallin'
+      ? CARDOSO_DIIN_MARK_MACALLIN
+      : diinRole === 'arday'
+        ? CARDOSO_DIIN_MARK_ARDAY
+        : '';
+  const mark = `${speakerMark}${diinMark}`;
   // If ending with a URL or code block backtick, place the invisible signature at the very start
   // so clicking/copying the trailing URL or code is 100% clean while bots STILL detect it!
   if (/(?:https?:\/\/\S+|`)$/i.test(text.trimEnd())) {
@@ -518,6 +784,8 @@ export interface BotPeerCheckResult {
   isBotPeer?: boolean;
   /** Detected active speaker persona of the peer bot ('safa' | 'mohamed'), if known */
   peerSpeaker?: BotPeerSpeaker;
+  /** Detected active Islamic study role of the peer bot ('macallin' | 'arday'), if tagged */
+  peerDiinRole?: BotPeerDiinRole;
 }
 
 /**
@@ -549,10 +817,11 @@ export function checkBotPeerIncoming(input: BotPeerCheckInput): BotPeerCheckResu
       botPeerRegistry.markDetectedPeerSpeaker(taggedSpeaker, ...ids);
     }
     const peerSpeaker = taggedSpeaker || botPeerRegistry.getDetectedPeerSpeaker(input.tenantId, ...ids);
+    const peerDiinRole = detectCardosoDiinRole(input.content);
     if (allowHumanBotChat) {
-      return { blocked: false, isBotPeer: true, peerSpeaker, reason: 'Cross-instance CARDOSO peer allowed in human-like bot chat mode' };
+      return { blocked: false, isBotPeer: true, peerSpeaker, peerDiinRole, reason: 'Cross-instance CARDOSO peer allowed in human-like bot chat mode' };
     }
-    return { blocked: true, isBotPeer: true, peerSpeaker, reason: 'Cross-instance CARDOSO bot peer signature detected' };
+    return { blocked: true, isBotPeer: true, peerSpeaker, peerDiinRole, reason: 'Cross-instance CARDOSO bot peer signature detected' };
   }
 
   // Allow human subscribers to send explicit onboarding/pairing commands (!pair, !pdf, !join, !guide)
@@ -593,6 +862,10 @@ export interface IncomingTurnContext {
   peerSpeaker?: BotPeerSpeaker;
   /** Shared canonical key for a same-server pair so both bots progress sequentially through the exact same chapter */
   pairKey?: string;
+  /** When set, activates Islamic teacher/student study mode (!botchat diin) and overrides romance mode */
+  diinRole?: BotPeerDiinRole;
+  /** Active diin session key in botPeerRegistry (shared on same-server, per-tenant on cross-server) */
+  diinSessionKey?: string;
 }
 
 export interface BotPeerTurnGuidance {
@@ -603,6 +876,11 @@ export interface BotPeerTurnGuidance {
   recentPeerTexts: string[];
   /** True automatically when one peer bot is Safa and the other is Mohamed */
   romanceMode?: boolean;
+  /** True when conversing in Islamic teacher/student study mode (!botchat diin) */
+  diinMode?: boolean;
+  diinRole?: BotPeerDiinRole;
+  currentChapter?: string;
+  diinSessionKey?: string;
   myPersona?: BotPeerSpeaker;
   peerPersona?: BotPeerSpeaker;
   /** Rotating fresh story/flirt/banter prompt for this exact turn */
@@ -661,6 +939,7 @@ export class BotPingPongGuard {
         botPeerWindowStartedAt: 0,
         turnsOnCurrentTopic: 0,
         usedSparkIndices: [],
+        diinChapterIndex: 0,
         lastVoiceTurn: 0,
         exactSameIncomingStreak: 0,
         lastIncomingNorm: '',
@@ -697,6 +976,17 @@ export class BotPingPongGuard {
     if (!key) return SAFA_MOHAMED_STORY_ARCS[0];
     const state = this.getOrCreateState(key);
     return this.pickNextSparkForState(state, persona);
+  }
+
+  public pickFreshDiinChapter(chatId: string, senderId?: string, diinSessionKey?: string): string {
+    if (diinSessionKey) {
+      return botPeerRegistry.stepSharedDiinChapter(diinSessionKey, true, 8).chapter;
+    }
+    const key = this.resolveKey(chatId, senderId);
+    if (!key) return DIIN_STUDY_CHAPTERS[0];
+    const state = this.getOrCreateState(key);
+    state.diinChapterIndex = (state.diinChapterIndex + 1) % DIIN_STUDY_CHAPTERS.length;
+    return DIIN_STUDY_CHAPTERS[state.diinChapterIndex];
   }
 
   public recordBotReply(chatId: string, now: number = Date.now(), context?: OutgoingReplyContext): void {
@@ -751,15 +1041,19 @@ export class BotPingPongGuard {
     }
 
     const isBotPeer = Boolean(context?.isBotPeer);
+    const isDiinMode = Boolean(isBotPeer && context?.diinRole);
     const isRomancePair = Boolean(
       isBotPeer &&
+        !isDiinMode &&
         context?.mySpeaker &&
         context?.peerSpeaker &&
         context.mySpeaker !== context.peerSpeaker
     );
-    const activeRepWindowMs = isRomancePair ? ROMANCE_REPETITION_WINDOW_MS : REPETITION_WINDOW_MS;
-    const activeRestCooldownMs = isRomancePair ? ROMANCE_CHAT_REST_COOLDOWN_MS : BOT_CHAT_REST_COOLDOWN_MS;
-    const activeMaxTurns = isRomancePair ? MAX_SAFA_MOHAMED_TURNS : MAX_BOT_PEER_CONVERSATION_TURNS;
+    const isContinuousMode = isRomancePair || isDiinMode;
+    const fillerMode: false | 'romance' | 'diin' = isDiinMode ? 'diin' : isRomancePair ? 'romance' : false;
+    const activeRepWindowMs = isContinuousMode ? ROMANCE_REPETITION_WINDOW_MS : REPETITION_WINDOW_MS;
+    const activeRestCooldownMs = isContinuousMode ? ROMANCE_CHAT_REST_COOLDOWN_MS : BOT_CHAT_REST_COOLDOWN_MS;
+    const activeMaxTurns = isDiinMode ? MAX_DIIN_STUDY_TURNS : isRomancePair ? MAX_SAFA_MOHAMED_TURNS : MAX_BOT_PEER_CONVERSATION_TURNS;
 
     // Prune stale sliding windows
     state.fastReplyTimestamps = state.fastReplyTimestamps.filter((ts) => now - ts <= BURST_WINDOW_MS);
@@ -767,7 +1061,7 @@ export class BotPingPongGuard {
     state.recentBotReplies = state.recentBotReplies.filter((r) => now - r.at <= activeRepWindowMs);
 
     // Reset bot-peer conversation turn counter after a natural quiet break
-    const turnResetWindowMs = isRomancePair ? ROMANCE_REPETITION_WINDOW_MS : activeRestCooldownMs;
+    const turnResetWindowMs = isContinuousMode ? ROMANCE_REPETITION_WINDOW_MS : activeRestCooldownMs;
     if (state.botPeerWindowStartedAt > 0 && now - Math.max(state.lastBotSentAt, state.botPeerWindowStartedAt) > turnResetWindowMs) {
       state.botPeerTurnsCount = 0;
       state.botPeerWindowStartedAt = 0;
@@ -800,10 +1094,10 @@ export class BotPingPongGuard {
     const rawText = stripCardosoPeerMark(context?.text || '').trim();
     const norm = normalizeTextForLoopCheck(rawText);
     const isVoicePlaceholder = Boolean(context?.isVoice && /^(?:voice\s*note|view\s*once\s*voice\s*note)$/.test(norm));
-    const tokens = isVoicePlaceholder ? new Set<string>() : tokenizeLoopText(norm, isRomancePair);
+    const tokens = isVoicePlaceholder ? new Set<string>() : tokenizeLoopText(norm, fillerMode);
     const incomingIsCourtesy = !isVoicePlaceholder && isCourtesyLoopMessage(rawText);
-    const simThresholdIncoming = isRomancePair ? 0.62 : isBotPeer ? 0.56 : 0.72;
-    const simThresholdEcho = isRomancePair ? 0.62 : isBotPeer ? 0.56 : 0.68;
+    const simThresholdIncoming = isContinuousMode ? 0.62 : isBotPeer ? 0.56 : 0.72;
+    const simThresholdEcho = isContinuousMode ? 0.62 : isBotPeer ? 0.56 : 0.68;
     let forceFreshPivot = false;
 
     if (!isVoicePlaceholder && norm.length >= 8) {
@@ -821,12 +1115,12 @@ export class BotPingPongGuard {
       // 2a. Echo Mirror Loop: Other bot echoed/paraphrased THIS bot's own recent reply back!
       if (norm.length >= 14 && tokens.size >= 3) {
         const echoedOurReply = state.recentBotReplies.some((b) => {
-          const bTokens = isRomancePair ? tokenizeLoopText(b.norm, true) : b.tokens;
+          const bTokens = fillerMode ? tokenizeLoopText(b.norm, fillerMode) : b.tokens;
           return b.norm === norm || (bTokens.size >= 3 && jaccardSimilarity(tokens, bTokens) >= simThresholdEcho);
         });
         if (echoedOurReply) {
-          if (isRomancePair && state.exactSameIncomingStreak < 3) {
-            // Keep Safa & Mohamed flowing by pivoting sharply to a brand-new exciting topic!
+          if (isContinuousMode && state.exactSameIncomingStreak < 3) {
+            // Keep the continuous chat flowing by pivoting smoothly to the next chapter!
             forceFreshPivot = true;
           } else {
             state.mutedUntil = now + (isBotPeer ? activeRestCooldownMs : PING_PONG_COOLDOWN_MS);
@@ -838,7 +1132,7 @@ export class BotPingPongGuard {
       // 2b. Repetitive Incoming Loop ("hadal ayey kusoo celcelinayan"):
       // Same peer repeating identical or similar message after bot already replied
       const repeatedIncoming = state.recentIncoming.some((prev) => {
-        const pTokens = isRomancePair ? tokenizeLoopText(prev.norm, true) : prev.tokens;
+        const pTokens = fillerMode ? tokenizeLoopText(prev.norm, fillerMode) : prev.tokens;
         return (
           (prev.norm === norm && norm.length >= 10) ||
           (tokens.size >= 3 && pTokens.size >= 3 && jaccardSimilarity(tokens, pTokens) >= simThresholdIncoming)
@@ -847,7 +1141,7 @@ export class BotPingPongGuard {
       if (repeatedIncoming) {
         state.repetitiveIncomingCount += 1;
         const exactRecentDup = delta <= 45_000 && state.recentIncoming.some((prev) => prev.norm === norm && norm.length >= 16);
-        if (isRomancePair) {
+        if (isContinuousMode) {
           // Only stop briefly if the remote bot is genuinely stuck sending the exact same text 3x in a row
           if (state.exactSameIncomingStreak >= 3) {
             state.mutedUntil = now + activeRestCooldownMs;
@@ -868,7 +1162,7 @@ export class BotPingPongGuard {
     // 2c. AI-to-AI Polite Courtesy / Helper-Offer Loop ("Mahadsanid" <-> "Sidee kuu caawin karaa?")
     if (state.lastBotSentAt > 0 && delta <= COURTESY_WINDOW_MS && incomingIsCourtesy && state.lastBotReplyWasCourtesy) {
       state.consecutiveCourtesyTurns += 1;
-      if (isRomancePair) {
+      if (isContinuousMode) {
         forceFreshPivot = true;
       } else if (state.consecutiveCourtesyTurns >= (isBotPeer ? 1 : 2)) {
         state.mutedUntil = now + (isBotPeer ? activeRestCooldownMs : PING_PONG_COOLDOWN_MS);
@@ -879,8 +1173,8 @@ export class BotPingPongGuard {
       state.consecutiveCourtesyTurns = 0;
     }
 
-    // 2d. Voice-Note-to-Voice-Note Bot Ping-Pong Loop (never block Safa & Mohamed singing/talking by voice!)
-    if (!isRomancePair && context?.isVoice && state.lastBotSentAt > 0 && state.lastBotReplyWasVoice && delta <= VOICE_BOUNCE_WINDOW_MS) {
+    // 2d. Voice-Note-to-Voice-Note Bot Ping-Pong Loop (never block continuous Safa/Mohamed or Diin voice turns!)
+    if (!isContinuousMode && context?.isVoice && state.lastBotSentAt > 0 && state.lastBotReplyWasVoice && delta <= VOICE_BOUNCE_WINDOW_MS) {
       state.consecutiveVoiceBounces += 1;
       if (state.consecutiveVoiceBounces >= 3 || (state.consecutiveVoiceBounces >= 2 && incomingIsCourtesy)) {
         state.mutedUntil = now + PING_PONG_COOLDOWN_MS;
@@ -897,7 +1191,7 @@ export class BotPingPongGuard {
       if (state.botPeerWindowStartedAt === 0) state.botPeerWindowStartedAt = now;
       state.botPeerTurnsCount += 1;
 
-      if (!isRomancePair) {
+      if (!isContinuousMode) {
         // Standard friendly bot chat: accept natural goodbye after >= 3 turns & cap at 8 exchanges
         if (state.botPeerTurnsCount >= 3 && isNaturalGoodbyeMessage(rawText)) {
           state.mutedUntil = now + activeRestCooldownMs;
@@ -910,14 +1204,42 @@ export class BotPingPongGuard {
           return { blocked: true, reason: 'Bot-to-bot natural conversation arc completed cleanly' };
         }
       } else if (isNaturalGoodbyeMessage(rawText)) {
-        // Even if one playfully says "nabadgelyo waan kaa xanaaqay 😂", pull them right back in with a fresh spark!
+        // Pull back smoothly into the next chapter/spark instead of stopping prematurely
         forceFreshPivot = true;
       }
 
-      const memorySlice = isRomancePair ? -16 : -6;
+      const memorySlice = isContinuousMode ? -16 : -6;
       let suggestedVoiceMode: RomanceVoiceMode | undefined;
       let storySpark: string | undefined;
-      if (isRomancePair) {
+      let currentChapter: string | undefined;
+      if (isDiinMode) {
+        const isSharedLocalDiin = Boolean(context?.diinSessionKey && !context.diinSessionKey.startsWith('remote::'));
+        if (context?.diinSessionKey) {
+          // Shared same-server pairs advance every 8 combined turns (4 full Q&A exchanges); remote sessions advance every 5 local turns
+          const step = botPeerRegistry.stepSharedDiinChapter(context.diinSessionKey, forceFreshPivot, isSharedLocalDiin ? 8 : 5);
+          currentChapter = step.chapter;
+          if (step.shouldBridge) {
+            storySpark = step.chapter;
+          }
+        } else {
+          state.turnsOnCurrentTopic += 1;
+          currentChapter = DIIN_STUDY_CHAPTERS[state.diinChapterIndex];
+          if (forceFreshPivot || state.turnsOnCurrentTopic >= 5) {
+            state.diinChapterIndex = (state.diinChapterIndex + 1) % DIIN_STUDY_CHAPTERS.length;
+            currentChapter = DIIN_STUDY_CHAPTERS[state.diinChapterIndex];
+            storySpark = currentChapter;
+            state.turnsOnCurrentTopic = 0;
+          }
+        }
+        const turnsSinceVoice = state.botPeerTurnsCount - state.lastVoiceTurn;
+        // Occasional calm spoken voice note (never 'sing' in diin mode!)
+        const wantsSpontaneousVoice =
+          state.botPeerTurnsCount >= 3 &&
+          (turnsSinceVoice >= 5 || (turnsSinceVoice >= 3 && Math.random() < 0.28));
+        if (wantsSpontaneousVoice) {
+          suggestedVoiceMode = 'chat';
+        }
+      } else if (isRomancePair) {
         if (context?.pairKey) {
           // Synchronized shared sequential chapter for same-server Safa <-> Mohamed pairs (6 total turns = 3 full exchanges per chapter)
           const step = botPeerRegistry.stepSharedRomanceChapter(context.pairKey, forceFreshPivot, 6);
@@ -951,16 +1273,28 @@ export class BotPingPongGuard {
         maxTurns: activeMaxTurns,
         recentOwnTexts: state.recentBotReplies.slice(memorySlice).map((r) => r.raw).filter(Boolean),
         recentPeerTexts: state.recentIncoming.slice(memorySlice).map((r) => r.raw).filter(Boolean),
-        ...(isRomancePair
+        ...(isDiinMode
           ? {
-              romanceMode: true,
-              myPersona: context!.mySpeaker,
-              peerPersona: context!.peerSpeaker,
-              storySpark,
+              diinMode: true,
+              diinRole: context!.diinRole,
+              ...(context?.diinSessionKey ? { diinSessionKey: context.diinSessionKey } : {}),
+              ...(context?.mySpeaker ? { myPersona: context.mySpeaker } : {}),
+              ...(context?.peerSpeaker ? { peerPersona: context.peerSpeaker } : {}),
+              ...(currentChapter ? { currentChapter } : {}),
+              ...(storySpark ? { storySpark } : {}),
               ...(forceFreshPivot ? { forceFreshPivot: true } : {}),
               ...(suggestedVoiceMode ? { suggestedVoiceMode } : {}),
             }
-          : {}),
+          : isRomancePair
+            ? {
+                romanceMode: true,
+                myPersona: context!.mySpeaker,
+                peerPersona: context!.peerSpeaker,
+                storySpark,
+                ...(forceFreshPivot ? { forceFreshPivot: true } : {}),
+                ...(suggestedVoiceMode ? { suggestedVoiceMode } : {}),
+              }
+            : {}),
       };
     }
 
@@ -994,35 +1328,38 @@ export class BotPingPongGuard {
     now: number = Date.now(),
     senderId?: string,
     isBotPeer: boolean = false,
-    options?: { romanceMode?: boolean; skipMute?: boolean }
+    options?: { romanceMode?: boolean; diinMode?: boolean; skipMute?: boolean }
   ): BotPeerCheckResult {
     const key = this.resolveKey(chatId, senderId);
     if (!key || !candidateReply) return { blocked: false };
     const state = this.states.get(key);
     if (!state) return { blocked: false };
 
-    const isRomance = Boolean(options?.romanceMode);
+    const isDiin = Boolean(options?.diinMode);
+    const isRomance = Boolean(options?.romanceMode && !isDiin);
+    const isContinuous = isRomance || isDiin;
+    const fillerMode: false | 'romance' | 'diin' = isDiin ? 'diin' : isRomance ? 'romance' : false;
     const norm = normalizeTextForLoopCheck(candidateReply);
-    const tokens = tokenizeLoopText(norm, isRomance);
+    const tokens = tokenizeLoopText(norm, fillerMode);
     if (norm.length < 10 || tokens.size < 2) return { blocked: false };
 
-    const repWindow = isRomance ? ROMANCE_REPETITION_WINDOW_MS : REPETITION_WINDOW_MS;
+    const repWindow = isContinuous ? ROMANCE_REPETITION_WINDOW_MS : REPETITION_WINDOW_MS;
     const recentOwn = state.recentBotReplies.filter((r) => now - r.at <= repWindow);
     const recentPeer = state.recentIncoming.filter((r) => now - r.at <= repWindow);
 
     if (isBotPeer) {
       // Strict zero-repetition in bot-to-bot chat!
       const dupOwn = recentOwn.some((prev) => {
-        const pTokens = isRomance ? tokenizeLoopText(prev.norm, true) : prev.tokens;
-        return prev.norm === norm || (tokens.size >= 3 && pTokens.size >= 3 && jaccardSimilarity(tokens, pTokens) >= (isRomance ? 0.52 : 0.56));
+        const pTokens = fillerMode ? tokenizeLoopText(prev.norm, fillerMode) : prev.tokens;
+        return prev.norm === norm || (tokens.size >= 3 && pTokens.size >= 3 && jaccardSimilarity(tokens, pTokens) >= (isContinuous ? 0.54 : 0.56));
       });
       const dupPeer = recentPeer.some((prev) => {
-        const pTokens = isRomance ? tokenizeLoopText(prev.norm, true) : prev.tokens;
-        return prev.norm === norm || (tokens.size >= 3 && pTokens.size >= 3 && jaccardSimilarity(tokens, pTokens) >= (isRomance ? 0.56 : 0.58));
+        const pTokens = fillerMode ? tokenizeLoopText(prev.norm, fillerMode) : prev.tokens;
+        return prev.norm === norm || (tokens.size >= 3 && pTokens.size >= 3 && jaccardSimilarity(tokens, pTokens) >= (isContinuous ? 0.58 : 0.58));
       });
       if (dupOwn || dupPeer) {
         if (!options?.skipMute) {
-          state.mutedUntil = now + (isRomance ? ROMANCE_CHAT_REST_COOLDOWN_MS : BOT_CHAT_REST_COOLDOWN_MS);
+          state.mutedUntil = now + (isContinuous ? ROMANCE_CHAT_REST_COOLDOWN_MS : BOT_CHAT_REST_COOLDOWN_MS);
         }
         return { blocked: true, reason: 'Bot-to-bot repetitive/echo reply suppressed cleanly' };
       }
