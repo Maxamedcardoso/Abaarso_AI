@@ -561,7 +561,7 @@ export class StatusEngineService {
             if (typeof socket.sendReceipt === 'function') {
               await socket.sendReceipt('status@broadcast', participant, [id], undefined).catch(() => {});
             }
-            cleanMessage(msg, meId);
+            cleanMessage(msg, meId, meLid);
           }
 
           // Hand decrypted story (or CIPHERTEXT stub for fast retry) into the unified StatusEngine pipeline

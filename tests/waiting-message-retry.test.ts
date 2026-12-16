@@ -90,7 +90,17 @@ async function createRealSignalPeer(authDir: string, preKeyStartId: number = 100
     },
   };
   installSerializedSignalTransactions(mockSock, cleanStore);
-  const sigRepo = makeLibSignalRepository(mockSock.authState);
+  const silentLogger: any = {
+    level: 'silent',
+    trace() {},
+    debug() {},
+    info() {},
+    warn() {},
+    error() {},
+    fatal() {},
+    child() { return this; },
+  };
+  const sigRepo = makeLibSignalRepository(mockSock.authState, silentLogger);
 
   let nextKeyCursor = preKeyStartId;
   const issuePreKeyBundle = () => {

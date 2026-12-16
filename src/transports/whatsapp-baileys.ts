@@ -355,7 +355,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
    * newer `@lid` addressing can always reply cleanly over Baileys 6.7.9's reliable `@s.whatsapp.net`
    * Signal path (and still fall back to `@lid` if needed).
    */
-  public recordLidPnMapping(lidRaw?: string | null, pnRaw?: string | null): void {
+  public recordLidPnMapping(lidRaw?: string | null, pnRaw?: string | null, syncToBaileys: boolean = true): void {
     const cleanLid = String(lidRaw || '').trim();
     const cleanPn = String(pnRaw || '').trim();
     if (!cleanLid || !cleanPn) return;
@@ -366,10 +366,20 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     if (!lidUser || !pnUser || pnUser.length < 7) return;
     const normLid = `${lidUser}@lid`;
     const normPn = `${pnUser}@s.whatsapp.net`;
+    const alreadyKnown = this.lidToPnMap.get(normLid) === normPn;
     this.lidToPnMap.set(normLid, normPn);
     this.pnToLidMap.set(normPn, normLid);
     this.trimBoundedMap(this.lidToPnMap, 5000);
     this.trimBoundedMap(this.pnToLidMap, 5000);
+    if (
+      syncToBaileys &&
+      !alreadyKnown &&
+      typeof (this.socket as any)?.signalRepository?.lidMapping?.storeLIDPNMappings === 'function'
+    ) {
+      Promise.resolve(
+        (this.socket as any).signalRepository.lidMapping.storeLIDPNMappings([{ lid: normLid, pn: normPn }])
+      ).catch(() => {});
+    }
   }
 
   /**
@@ -1036,7 +1046,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     const doResolve = async (): Promise<[number, number, number]> => {
       // 1. Primary: Baileys' official fetchLatestWaWebVersion (ONLY accept when isLatest === true!)
       try {
-        const waRes = await waWebFetcher({ timeout: 8000, headers: chromeHeaders } as any);
+        const waRes = await waWebFetcher({ signal: AbortSignal.timeout(8000), headers: chromeHeaders });
         if (
           waRes?.isLatest === true &&
           Array.isArray(waRes.version) &&
@@ -1115,7 +1125,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
       // 4. Quaternary: Baileys GitHub version JSON (ONLY accept if isLatest === true AND >= verified floor!)
       try {
-        const bRes = await baileysFetcher({ timeout: 6000 });
+        const bRes = await baileysFetcher({ signal: AbortSignal.timeout(6000) });
         if (
           bRes?.isLatest === true &&
           Array.isArray(bRes.version) &&
@@ -1294,7 +1304,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       defaultQueryTimeoutMs: 25_000,
       keepAliveIntervalMs: 25_000,
       syncFullHistory: false, // Do not dump hundreds of old historical chat messages on every connect
-      shouldSyncHistoryMessage: () => false,
+      // Allow initial bootstrap & push-name syncs so Baileys 7.x imports existing tcTokens & LID mappings on connect
+      // (while skipping FULL/RECENT/ON_DEMAND message archives; our botStartTime guard still drops old messages).
+      shouldSyncHistoryMessage: ({ syncType }) =>
+        syncType === proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP ||
+        syncType === proto.HistorySync.HistorySyncType.PUSH_NAME ||
+        syncType === proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA,
       shouldIgnoreJid: () => false, // NEVER ignore status@broadcast or any contact JID
       markOnlineOnConnect: true, // Ensure WhatsApp marks companion available and streams status@broadcast events
       emitOwnEvents: false, // Prevents Baileys 6.7.x sendMessage -> upsertMessage -> ev.buffer() stuck-buffer trap
@@ -1312,41 +1327,42 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       delayBetweenTriesMs: 250,
     });
 
-    // Fix Baileys 6.7.9 GroupCipher.encrypt off-by-one iteration bug (`iteration === 0 ? 0 : iteration + 1` -> `iteration`)
-    // so status #2, #3, #4+ never skip odd iterations (1, 3, 5...) and always match SenderKeyDistributionMessage iteration.
-    try {
-      // @ts-ignore
-      const { GroupCipher, SenderKeyMessage } = await import('@whiskeysockets/baileys/lib/Signal/Group/index.js');
-      const protoAny: any = GroupCipher?.prototype;
-      if (protoAny && !protoAny._cardosoPatched) {
-        protoAny.encrypt = async function (this: any, paddedPlaintext: any) {
-          return await this.queueJob(async () => {
-            const record = await this.senderKeyStore.loadSenderKey(this.senderKeyName);
-            if (!record) {
-              throw new Error('No SenderKeyRecord found for encryption');
-            }
-            const senderKeyState = record.getSenderKeyState();
-            if (!senderKeyState) {
-              throw new Error('No session to encrypt message');
-            }
-            const iteration = senderKeyState.getSenderChainKey().getIteration();
-            const senderKey = this.getSenderKey(senderKeyState, iteration);
-            const ciphertext = await this.getCipherText(senderKey.getIv(), senderKey.getCipherKey(), paddedPlaintext);
-            const senderKeyMessage = new (SenderKeyMessage as any)(
-              senderKeyState.getKeyId(),
-              senderKey.getIteration(),
-              ciphertext,
-              senderKeyState.getSigningKeyPrivate()
-            );
-            await this.senderKeyStore.storeSenderKey(this.senderKeyName, record);
-            return senderKeyMessage.serialize();
-          });
-        };
-        protoAny._cardosoPatched = true;
-        console.log('🛡️ [Signal GroupCipher] Patched Baileys GroupCipher.encrypt iteration bug (0,1,2,3... sequential).');
+    // Legacy Baileys 6.7.9 GroupCipher.encrypt patch (Baileys 7.x uses native libsignal groupEncrypt & removed queueJob)
+    if (!(this.socket as any)?.signalRepository?.supportsStatusSessions) {
+      try {
+        // @ts-ignore
+        const { GroupCipher, SenderKeyMessage } = await import('@whiskeysockets/baileys/lib/Signal/Group/index.js');
+        const protoAny: any = GroupCipher?.prototype;
+        if (protoAny && typeof protoAny.queueJob === 'function' && !protoAny._cardosoPatched) {
+          protoAny.encrypt = async function (this: any, paddedPlaintext: any) {
+            return await this.queueJob(async () => {
+              const record = await this.senderKeyStore.loadSenderKey(this.senderKeyName);
+              if (!record) {
+                throw new Error('No SenderKeyRecord found for encryption');
+              }
+              const senderKeyState = record.getSenderKeyState();
+              if (!senderKeyState) {
+                throw new Error('No session to encrypt message');
+              }
+              const iteration = senderKeyState.getSenderChainKey().getIteration();
+              const senderKey = this.getSenderKey(senderKeyState, iteration);
+              const ciphertext = await this.getCipherText(senderKey.getIv(), senderKey.getCipherKey(), paddedPlaintext);
+              const senderKeyMessage = new (SenderKeyMessage as any)(
+                senderKeyState.getKeyId(),
+                senderKey.getIteration(),
+                ciphertext,
+                senderKeyState.getSigningKeyPrivate()
+              );
+              await this.senderKeyStore.storeSenderKey(this.senderKeyName, record);
+              return senderKeyMessage.serialize();
+            });
+          };
+          protoAny._cardosoPatched = true;
+          console.log('🛡️ [Signal GroupCipher] Patched legacy Baileys GroupCipher.encrypt iteration bug.');
+        }
+      } catch (err: any) {
+        console.warn('⚠️ [Signal GroupCipher] Could not apply legacy GroupCipher patch:', err?.message);
       }
-    } catch (err: any) {
-      console.warn('⚠️ [Signal GroupCipher] Could not apply GroupCipher patch:', err?.message);
     }
 
     // Install self-healing Signal encryption & stanza guards (also callable from unit tests)
@@ -1357,7 +1373,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     if ((this.socket as any)?.signalRepository?.decryptMessage) {
       const sigRepo: any = (this.socket as any).signalRepository;
       const origDecrypt = sigRepo.decryptMessage.bind(sigRepo);
-      sigRepo.decryptMessage = async (args: { jid: string; type: 'pkmsg' | 'msg'; ciphertext: Uint8Array }) => {
+      sigRepo.decryptMessage = async (args: { jid: string; type: 'pkmsg' | 'msg'; ciphertext: Uint8Array; sessionScope?: 'status' }) => {
         const signalId =
           typeof sigRepo.jidToSignalProtocolAddress === 'function' && args?.jid
             ? String(sigRepo.jidToSignalProtocolAddress(args.jid))
@@ -1384,10 +1400,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
               this.lastSessionHealAt.set(signalId, now);
               this.badMacCounts.set(signalId, 0);
               try {
-                await (this.socket as any)?.authState?.keys?.set?.({ session: { [signalId]: null } });
-                const safeFile = path.join(this.authDir, `session-${signalId.replace(/\//g, '__').replace(/:/g, '-')}.json`);
-                if (fs.existsSync(safeFile)) {
-                  fs.unlinkSync(safeFile);
+                if (typeof sigRepo.deleteSession === 'function' && args?.jid) {
+                  await sigRepo.deleteSession([args.jid], args.sessionScope);
+                } else {
+                  await (this.socket as any)?.authState?.keys?.set?.({ session: { [signalId]: null } });
+                  const safeFile = path.join(this.authDir, `session-${signalId.replace(/\//g, '__').replace(/:/g, '-')}.json`);
+                  if (fs.existsSync(safeFile)) {
+                    fs.unlinkSync(safeFile);
+                  }
                 }
                 console.warn(`🩹 [Signal Self-Heal:${this.tenantId}] Cleared corrupted decrypt session "${signalId}" (${msg.slice(0, 60)}) so next retry establishes a fresh session.`);
               } catch {}
@@ -1963,14 +1983,16 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       if (Array.isArray(updates)) updates.forEach(syncContactEntry);
     });
 
-    this.socket.ev.on('chats.phoneNumberShare', ({ lid, jid }: { lid: string; jid: string }) => {
-      if (lid && jid) {
-        this.statusEngine.recordLidMapping(lid, jid);
-        this.recordLidPnMapping(lid, jid);
+    this.socket.ev.on('lid-mapping.update', ({ lid, pn }) => {
+      const lidJid = lid ? (lid.includes('@') ? lid : `${lid}@lid`) : '';
+      const pnJid = pn ? (pn.includes('@') ? pn : `${pn}@s.whatsapp.net`) : '';
+      if (lidJid && pnJid) {
+        this.statusEngine.recordLidMapping(lidJid, pnJid);
+        this.recordLidPnMapping(lidJid, pnJid, false);
       }
-      if (jid && this.broadcast.isValidIndividualJid(jid)) {
-        const existingName = lid ? this.broadcast.getContactName(lid) : undefined;
-        this.broadcast.recordContact(jid, existingName, false, Boolean(existingName));
+      if (pnJid && this.broadcast.isValidIndividualJid(pnJid)) {
+        const existingName = lidJid ? this.broadcast.getContactName(lidJid) : undefined;
+        this.broadcast.recordContact(pnJid, existingName, false, Boolean(existingName));
       }
     });
 
@@ -4579,7 +4601,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         } catch (err: any) {
           const isDeviceQuery = Array.isArray(usyncQuery?.protocols) &&
             usyncQuery.protocols.some((p: any) => p?.name === 'devices');
-          if (isDeviceQuery) {
+          if (isDeviceQuery && !socket?.signalRepository?.supportsStatusSessions) {
             console.warn(`🩹 [USync Guard:${this.tenantId}] Device lookup error (${err?.message || err}) — falling back to primary device.`);
             return { list: [], sideList: [] };
           }

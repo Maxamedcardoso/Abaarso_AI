@@ -339,7 +339,7 @@ export class SignalRetryHandler {
       await lock.runExclusive(async () => {
         const runInsideTx = async (fn: () => Promise<void>) => {
           if (typeof keys.transaction === 'function') {
-            await keys.transaction(fn);
+            await keys.transaction(fn, `retry-fallback:${entry.activeTargetJid}`);
           } else {
             await fn();
           }
@@ -554,7 +554,7 @@ export class SignalRetryHandler {
         const account = socket?.authState?.creds?.account;
         const runInsideTx = async (fn: () => Promise<void>) => {
           if (typeof keys.transaction === 'function') {
-            await keys.transaction(fn);
+            await keys.transaction(fn, `retry:${requesterJid}`);
           } else {
             await fn();
           }

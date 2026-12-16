@@ -1206,7 +1206,7 @@ Respond with ONLY valid JSON:
 
     const rawParticipant = String(
       resolvedIdentity?.rawParticipant ||
-      msg.key.participant ||
+      msg.key?.participant ||
       (msg as any).participant ||
       ''
     ).trim();
@@ -1499,6 +1499,7 @@ Respond with ONLY valid JSON:
       )}s...`
     );
 
+    const msgKeyId = msg.key?.id || '';
     // Schedule ONE clean interaction (react + reply) — never duplicate reactions!
     const timer = setTimeout(async () => {
       try {
@@ -1508,12 +1509,12 @@ Respond with ONLY valid JSON:
         console.error(`[StatusReactor] Error executing interaction: ${err?.message}`);
         errorLogService.record('StatusReactor:Execute', err, 'error');
       } finally {
-        this.pendingTimeouts.delete(msg.key.id || senderJid);
+        this.pendingTimeouts.delete(msgKeyId || senderJid);
       }
     }, delayMs);
 
-    if (msg.key.id) {
-      this.pendingTimeouts.set(msg.key.id, timer);
+    if (msgKeyId) {
+      this.pendingTimeouts.set(msgKeyId, timer);
     }
 
     return true;
@@ -1643,7 +1644,7 @@ Respond with ONLY valid JSON:
 
     const rawParticipant = String(
       resolvedIdentity?.normalizedParticipant ||
-      msg.key.participant ||
+      msg.key?.participant ||
       (msg as any).participant ||
       senderJid ||
       ''

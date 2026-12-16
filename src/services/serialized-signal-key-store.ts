@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import { Mutex } from 'async-mutex';
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'fs/promises';
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'fs/promises';
 import { join } from 'path';
 import NodeCache from '@cacheable/node-cache';
 import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
@@ -17,7 +17,7 @@ function getAtomicFileLock(filePath: string): Mutex {
 }
 
 function fixAuthFileName(file: string): string {
-  return String(file || '').replace(/\//g, '__').replace(/:/g, '-');
+  return String(file || '').replace(/\//g, '__').replace(/\\/g, '__').replace(/:/g, '-');
 }
 
 /**
@@ -31,6 +31,7 @@ export async function useAtomicMultiFileAuthState(folder: string): Promise<{
     keys: {
       get: (type: string, ids: string[]) => Promise<Record<string, any>>;
       set: (data: Record<string, Record<string, any>>) => Promise<void>;
+      listIds?: (type: string) => AsyncGenerator<string>;
     };
   };
   saveCreds: () => Promise<void>;
@@ -119,6 +120,16 @@ export async function useAtomicMultiFileAuthState(folder: string): Promise<{
           }
           await Promise.all(tasks);
         },
+        listIds: async function* (type: string): AsyncGenerator<string> {
+          const prefix = `${type}-`;
+          const files = await readdir(folder).catch(() => [] as string[]);
+          for (const f of files) {
+            if (!f.startsWith(prefix) || !f.endsWith('.json')) continue;
+            // Avoid matching sender-key-memory-* when enumerating sender-key-*
+            if (type === 'sender-key' && f.startsWith('sender-key-memory-')) continue;
+            yield f.slice(prefix.length, -'.json'.length);
+          }
+        },
       },
     },
     saveCreds: async () => {
@@ -131,6 +142,7 @@ export interface SimpleSignalKeyStore {
   get: (type: string, ids: string[]) => Promise<Record<string, any>>;
   set: (data: Record<string, Record<string, any>>) => Promise<void>;
   clear?: () => Promise<void>;
+  listIds?: (type: string) => AsyncGenerator<string>;
 }
 
 /**
@@ -201,6 +213,8 @@ export function makeCleanCacheableKeyStore(
       cache.flushAll();
       await store.clear?.();
     },
+
+    ...(store.listIds ? { listIds: (type: string) => store.listIds!(type) } : {}),
   };
 }
 
@@ -208,6 +222,7 @@ interface TransactionContext {
   txCache: Record<string, Record<string, any>>;
   mutations: Record<string, Record<string, any>>;
   depth: number;
+  heldLocks: Set<string>;
 }
 
 export interface SerializedTransactionOptions {
@@ -245,12 +260,28 @@ export function createSerializedTransactionKeyStore(
   get: (type: string, ids: string[]) => Promise<Record<string, any>>;
   set: (data: Record<string, Record<string, any>>) => Promise<void>;
   isInTransaction: () => boolean;
-  transaction: <T>(work: () => Promise<T>) => Promise<T>;
+  transaction: <T>(work: () => Promise<T>, key?: string) => Promise<T>;
+  transactWith: <T>(scope: { records: Array<{ type: string; id: string }> }, work: () => Promise<T>) => Promise<T>;
   clear?: () => Promise<void>;
+  listIds?: (type: string) => AsyncGenerator<string>;
 } {
   const maxCommitRetries = Math.max(1, options?.maxCommitRetries ?? 5);
   const delayBetweenTriesMs = Math.max(25, options?.delayBetweenTriesMs ?? 250);
   const txStorage = new AsyncLocalStorage<TransactionContext>();
+  const recordLocks = new Map<string, Mutex>();
+  const acquireSortedLocks = async (keys: string[]): Promise<Array<() => void>> => {
+    const uniqueSorted = Array.from(new Set(keys)).sort();
+    const releases: Array<() => void> = [];
+    for (const k of uniqueSorted) {
+      let mtx = recordLocks.get(k);
+      if (!mtx) {
+        mtx = new Mutex();
+        recordLocks.set(k, mtx);
+      }
+      releases.push(await mtx.acquire());
+    }
+    return releases;
+  };
 
   const commitWithRetries = async (mutations: Record<string, Record<string, any>>): Promise<void> => {
     if (Object.keys(mutations).length === 0) return;
@@ -333,7 +364,7 @@ export function createSerializedTransactionKeyStore(
       }
     },
 
-    transaction: async <T>(work: () => Promise<T>): Promise<T> => {
+    transaction: async <T>(work: () => Promise<T>, _key?: string): Promise<T> => {
       // Re-entrant nested transaction inside the SAME async execution chain
       const existing = txStorage.getStore();
       if (existing) {
@@ -350,6 +381,7 @@ export function createSerializedTransactionKeyStore(
         txCache: {},
         mutations: {},
         depth: 1,
+        heldLocks: new Set(),
       };
       return await txStorage.run(ctx, async () => {
         const result = await work();
@@ -358,9 +390,38 @@ export function createSerializedTransactionKeyStore(
       });
     },
 
+    transactWith: async <T>(scope: { records: Array<{ type: string; id: string }> }, work: () => Promise<T>): Promise<T> => {
+      const existing = txStorage.getStore();
+      const rawKeys = (scope?.records || []).map((r) => `${r.type}:${r.id}`);
+      const toAcquire = rawKeys.filter((k) => !existing?.heldLocks.has(k));
+      const releases = await acquireSortedLocks(toAcquire);
+      try {
+        if (existing) {
+          existing.depth += 1;
+          for (const k of toAcquire) existing.heldLocks.add(k);
+          try {
+            return await work();
+          } finally {
+            for (const k of toAcquire) existing.heldLocks.delete(k);
+            existing.depth -= 1;
+          }
+        }
+        const ctx: TransactionContext = { txCache: {}, mutations: {}, depth: 1, heldLocks: new Set(toAcquire) };
+        return await txStorage.run(ctx, async () => {
+          const result = await work();
+          await commitWithRetries(ctx.mutations);
+          return result;
+        });
+      } finally {
+        for (let i = releases.length - 1; i >= 0; i--) releases[i]();
+      }
+    },
+
     clear: async () => {
       await baseStore.clear?.();
     },
+
+    ...(baseStore.listIds ? { listIds: (type: string) => baseStore.listIds!(type) } : {}),
   };
 }
 
@@ -378,13 +439,23 @@ export function installSerializedSignalTransactions(
   if (!keysObj || (keysObj as any).__cardosoSerializedTxInstalled) {
     return;
   }
+  // Baileys 7.x implements native AsyncLocalStorage + LockManager + PreKeyManager + transactWith inside
+  // addTransactionCapability; keep it intact so transactWith shares the exact same transaction context.
+  if (typeof keysObj.transactWith === 'function') {
+    (keysObj as any).__cardosoSerializedTxInstalled = true;
+    return;
+  }
   const serialized = createSerializedTransactionKeyStore(baseStore, options);
   keysObj.get = serialized.get;
   keysObj.set = serialized.set;
   keysObj.transaction = serialized.transaction;
+  keysObj.transactWith = serialized.transactWith;
   keysObj.isInTransaction = serialized.isInTransaction;
   if (serialized.clear) {
     keysObj.clear = serialized.clear;
+  }
+  if (serialized.listIds) {
+    keysObj.listIds = serialized.listIds;
   }
   (keysObj as any).__cardosoSerializedTxInstalled = true;
 }
