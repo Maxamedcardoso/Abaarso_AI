@@ -962,9 +962,9 @@ SHURUUCDA DUGSIIYA:
       }
 
       if ((this.shouldUsePingPongGuard(transport) || isPeerBotConversation) && !/^[!./#]/.test(text)) {
-        // Resolve own & peer speaker personas (Safa vs Mohamed) for automatic playful shukaansi mode
+        // Resolve own & peer speaker personas (Safa vs Mohamed) for automatic playful shukaansi / diin mode
         let mySpeaker: 'safa' | 'mohamed' | undefined;
-        let peerSpeaker: 'safa' | 'mohamed' | undefined = peerCheck.peerSpeaker;
+        let peerSpeaker: 'safa' | 'mohamed' | undefined = peerCheck.peerSpeaker || message.peerSpeaker;
         if (isPeerBotConversation) {
           const inferSpeakerFromName = (name?: string): 'safa' | 'mohamed' | undefined => {
             if (!name) return undefined;
@@ -1001,45 +1001,47 @@ SHURUUCDA DUGSIIYA:
         }
         // Use consistent server wall-clock when live burst debounce is active so phone/WhatsApp
         // second-rounded rawTimestamp skew NEVER causes false ping-pong mutes on real humans!
+        const peerIdCandidates = message.isGroup
+          ? [message.senderId, message.senderPhone]
+          : [message.senderId, message.senderPhone, message.chatId];
         const localPeerTidForPair = isPeerBotConversation
-          ? botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, message.senderId, message.senderPhone, message.chatId)
+          ? botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, ...peerIdCandidates)
           : undefined;
         const romancePairKey = localPeerTidForPair
           ? [this.tenantId, localPeerTidForPair].sort().join('::')
           : undefined;
         // Resolve or auto-sync active Islamic study session (!botchat diin) — overrides romance mode cleanly!
         let activeDiinSession = isPeerBotConversation
-          ? botPeerRegistry.getActiveDiinSession(this.tenantId, message.senderId, message.senderPhone, message.chatId)
+          ? botPeerRegistry.getActiveDiinSession(this.tenantId, ...peerIdCandidates)
           : undefined;
-        const taggedDiinRole = peerCheck.peerDiinRole;
+        const taggedDiinRole = peerCheck.peerDiinRole || message.peerDiinRole;
+        const sawCardosoPeerMark = hasCardosoPeerMark(rawText) || Boolean(message.hadCardosoPeerMark);
         const isIncomingAudio = (message as any).media?.type === 'audio';
         if (
           isPeerBotConversation &&
           taggedDiinRole &&
           !activeDiinSession &&
-          !botPeerRegistry.wasDiinRecentlyCleared(this.tenantId, message.senderId, message.senderPhone, message.chatId)
+          !botPeerRegistry.wasDiinRecentlyCleared(this.tenantId, ...peerIdCandidates)
         ) {
           const inferredMyRole: BotPeerDiinRole = taggedDiinRole === 'macallin' ? 'arday' : 'macallin';
           botPeerRegistry.startDiinSession(
             this.tenantId,
             inferredMyRole,
             findDiinStartChapterIndex(text),
-            message.senderId,
-            message.senderPhone,
-            message.chatId
+            ...peerIdCandidates
           );
-          activeDiinSession = botPeerRegistry.getActiveDiinSession(this.tenantId, message.senderId, message.senderPhone, message.chatId);
+          activeDiinSession = botPeerRegistry.getActiveDiinSession(this.tenantId, ...peerIdCandidates);
         } else if (
           isPeerBotConversation &&
           !localPeerTidForPair &&
           activeDiinSession?.isRemote &&
           !taggedDiinRole &&
           !isIncomingAudio &&
-          hasCardosoPeerMark(rawText) &&
+          sawCardosoPeerMark &&
           Date.now() - activeDiinSession.startedAt > 20_000
         ) {
           // Remote cross-server peer switched back to normal/shukaansi mode
-          botPeerRegistry.clearDiinSession(this.tenantId, message.senderId, message.senderPhone, message.chatId);
+          botPeerRegistry.clearDiinSession(this.tenantId, ...peerIdCandidates);
           activeDiinSession = undefined;
         }
         const turnNow = this.resolveBurstWindowMs(transport) > 0 ? Date.now() : (message.rawTimestamp || Date.now());
@@ -3444,7 +3446,7 @@ SHURUUCDA DUGSIIYA:
       const diinStartMatch = arg.match(/^(?:diin|diini|islaam|darsi|cilmi)(?:\s+([\s\S]*))?$/i);
       if (diinStartMatch) {
         const diinRest = (diinStartMatch[1] || '').trim();
-        const diinNumMatch = diinRest.match(/^([0-9+]{7,15})(?:\s+([\s\S]+))?$/);
+        const diinNumMatch = diinRest.match(/^@?([0-9+]{7,18})(?:\s+([\s\S]+))?$/);
         if (!diinNumMatch) {
           await transport.sendMessage(
             message.chatId,
@@ -3459,17 +3461,20 @@ SHURUUCDA DUGSIIYA:
           return { handled: true, reason: 'Diin bot chat usage displayed' };
         }
         const phoneRaw = diinNumMatch[1];
-        const targetJid = this.whatsappManager.normalizeToJid(phoneRaw);
+        const cleanDigits = phoneRaw.replace(/\D/g, '');
+        const matchedMentionJid = (message.mentionedJids || []).find((jid) => jid.includes(cleanDigits));
+        const targetJid = matchedMentionJid || this.whatsappManager.normalizeToJid(phoneRaw);
+        const targetLookupIds = [targetJid, matchedMentionJid, phoneRaw, cleanDigits].filter(Boolean);
         const tailRaw = (diinNumMatch[2] || '').trim();
         const roleMatch = tailRaw.match(/^(macall?in(?:ad)?|ustaad(?:ad)?|sheekh|teacher|arday(?:ad)?|student)\b\s*([\s\S]*)$/i);
         const explicitRoleToken = roleMatch ? roleMatch[1].toLowerCase() : '';
         const customHint = (roleMatch ? roleMatch[2] : tailRaw).trim();
 
         const mySpk = VoiceReplyService.getDefaultSpeaker(this.tenantId);
-        const startPeerTid = botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, targetJid, phoneRaw);
+        const startPeerTid = botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, ...targetLookupIds);
         const peerSpk = startPeerTid
           ? (botPeerRegistry.getTenantSpeaker(startPeerTid) || 'mohamed')
-          : botPeerRegistry.getDetectedPeerSpeaker(this.tenantId, targetJid, phoneRaw);
+          : botPeerRegistry.getDetectedPeerSpeaker(this.tenantId, ...targetLookupIds);
 
         let myRole: BotPeerDiinRole;
         if (/^(?:macall?in|ustaad|sheekh|teacher)/.test(explicitRoleToken)) {
@@ -3508,19 +3513,29 @@ SHURUUCDA DUGSIIYA:
 
         botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
         if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
-        this.pingPongGuard.resetChat(targetJid);
+        const openerDestination = message.isGroup ? message.chatId : targetJid;
+        this.pingPongGuard.resetChat(openerDestination, message.isGroup ? targetJid : undefined);
         if (startPeerTid) {
           botPeerRegistry.resetSharedRomanceChapter([this.tenantId, startPeerTid].sort().join('::'));
         }
-        botPeerRegistry.startDiinSession(this.tenantId, myRole, startChapterIdx, targetJid, phoneRaw);
-        await transport.sendMessage(targetJid, opener);
-        this.pingPongGuard.recordBotReply(targetJid, Date.now(), { text: opener, isVoice: false });
+        botPeerRegistry.startDiinSession(this.tenantId, myRole, startChapterIdx, ...targetLookupIds);
+        console.log(`🕌 [Diin:${this.tenantId}] Starting diin session (myRole=${myRole}, chapter=${startChapterIdx + 1}/24, dest=${openerDestination}, localPeer=${startPeerTid || 'remote/unconnected'})`);
+        const openerSent = await transport.sendMessage(
+          openerDestination,
+          opener,
+          message.isGroup ? { mentions: [targetJid] } : undefined
+        );
+        this.pingPongGuard.recordBotReply(openerDestination, Date.now(), {
+          text: opener,
+          senderId: message.isGroup ? targetJid : undefined,
+          isVoice: false,
+        });
         if (this.memory) {
           try {
             const peerStu = await this.memory.getOrCreateStudent(targetJid);
             await this.memory.saveMessage({
               studentId: peerStu.studentId,
-              chatId: targetJid,
+              chatId: openerDestination,
               role: 'model',
               content: opener,
               languageDetected: 'so',
@@ -3531,19 +3546,23 @@ SHURUUCDA DUGSIIYA:
 
         const myRoleLabel = myRole === 'macallin' ? (mySpk === 'safa' ? 'Macallimad' : 'Macallin/Ustaad') : (mySpk === 'safa' ? 'Ardayad' : 'Arday');
         const peerRoleLabel = myRole === 'macallin' ? (peerSpk === 'safa' ? 'Ardayad' : 'Arday') : (peerSpk === 'safa' ? 'Macallimad' : peerSpk === 'mohamed' ? 'Macallin/Ustaad' : 'Macallin');
-        const peerOffNotice =
-          startPeerTid && !botPeerRegistry.isBotToBotChatEnabled(startPeerTid)
-            ? `\n• ⚠️ _Fiiro gaar ah: bot-ka kale hadda wuu xidhan yahay — ka shid \`!botchat on\` si uu uga jawaabo._`
-            : '';
+        const peerStatusNotice =
+          openerSent === false
+            ? `\n• ⚠️ _Digniin: WhatsApp wuu diiday dirista fariinta koowaad ee \`${openerDestination}\` — hubi xidhiidhka ama isku day gudaha group._`
+            : startPeerTid && botPeerRegistry.isBotToBotChatExplicitlyDisabled(startPeerTid)
+              ? `\n• ⚠️ _Fiiro gaar ah: bot-ka kale (\`${startPeerTid}\`) hadda wuu xidhan yahay — ka shid \`!botchat on\` si uu uga jawaabo._`
+              : !startPeerTid
+                ? `\n• ⚠️ _Fiiro gaar ah: lambarkan hadda server-kan kama xidhna (wuu go'an yahay ama server kale ayuu ku jiraa) — hubi in bot-ka kale uu ku xidhan yahay oo \`!botchat on\` ka shidan yahay._`
+                : '';
         await transport.sendMessage(
           message.chatId,
-          `🕌 *Xalqada Diinta (Macallin & Arday) waa la bilaabay* \`${targetJid}\`! ✅\n` +
+          `🕌 *Xalqada Diinta (Macallin & Arday) waa la bilaabay* \`${message.isGroup ? 'Group-kan' : targetJid}\`! ✅\n` +
           `• *Doorka bot-kan:* ${myRoleLabel} · *Bot-ka kale:* ${peerRoleLabel}\n` +
           `• *Cutubka bilowga (${startChapterIdx + 1}/24):* ${shortTitle}\n` +
           `• *Fariinta koowaad:* _"${opener}"_\n` +
           `• _Markay hal mawduuc dhameeyaan waxay si isku xidhan ugu gudbayaan ka xiga (tawxiid, wayso, salaad, zako, soon, xaj, akhlaaq...)._\n` +
           `• _Si aad doorka u beddesho:_ \`!botchat diin ${phoneRaw} ${myRole === 'macallin' ? 'arday' : 'macalin'}\` · _Joojin:_ \`!botchat off\`` +
-          peerOffNotice,
+          peerStatusNotice,
           { replyToMessageId: message.id }
         );
         return { handled: true, reason: 'Islamic teacher/student bot chat started' };
@@ -4935,10 +4954,11 @@ SHURUUCDA DUGSIIYA:
       (message.isDirectPersonalTag || routerDirectTag.isMentioned || message.isMentioned)
     );
 
+    const isActiveGroupPeerSession = Boolean(isPeerBotConversation && (botPeerGuidance?.diinMode || botPeerGuidance?.romanceMode));
     if (message.isGroup && this.config.messaging.groupResponseMode === 'mention_only') {
-      // Always pass through if isMentioned or has special command (covers voice note replies, @cod, and @sawir trigger)
-      if (!hasMention && !hasPrefix && !isMediaWithNoText) {
-        console.log(`ℹ️ [Router Ignored] Group message la iska indhatiray sababtoo ah kuma jirto tag, lambar, '@cardoso', '@cod', '@sawir' ama '${this.config.messaging.prefix}'. Qoraal: "${text}"`);
+      // Always pass through if isMentioned, has special command, or is the active paired bot in a diin/romance session
+      if (!hasMention && !hasPrefix && !isMediaWithNoText && !isActiveGroupPeerSession) {
+        console.log(`ℹ️ [Router Ignored:${this.tenantId}] Group message la iska indhatiray sababtoo ah kuma jirto tag, lambar, '@cardoso', '@cod', '@sawir' ama '${this.config.messaging.prefix}'. Qoraal: "${text}"`);
         return { handled: false, reason: 'Group message without mention or prefix' };
       }
     }
@@ -5314,6 +5334,10 @@ SHURUUCDA DUGSIIYA:
     // STRICT USER RULE: "@cardoso hadii qoro marnaba qof cod hagu jaawibin"
     // If the message contains @cardoso, suppress any audio replyMedia and send strictly text!
     let delivered: boolean | void = true;
+    const peerReplyOptions = {
+      replyToMessageId: message.id,
+      ...(message.isGroup && isContinuousBotChat && message.senderId ? { mentions: [message.senderId] } : {}),
+    };
     if (advisorResult.replyMedia && transport.sendMedia && !(hasCardosoText && advisorResult.replyMedia.type === 'audio')) {
       if (advisorResult.replyMedia.type === 'image') {
         // Send generated image with caption
@@ -5342,25 +5366,17 @@ SHURUUCDA DUGSIIYA:
         }
       } else if (advisorResult.replyMedia.type === 'audio') {
         // Send ONLY the voice note (no duplicated text message, as explicitly requested by user)
-        const sent = await transport.sendMedia(message.chatId, advisorResult.replyMedia, {
-          replyToMessageId: message.id,
-        });
+        const sent = await transport.sendMedia(message.chatId, advisorResult.replyMedia, peerReplyOptions);
         // Zero-Drop Fallback: If media upload was interrupted by WhatsApp, deliver text fallback immediately so user is never ignored!
         if (sent === false) {
           console.warn('[Router] Voice upload failed, seamlessly delivering text response to user');
-          delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, {
-            replyToMessageId: message.id,
-          });
+          delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, peerReplyOptions);
         }
       } else {
-        delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, {
-          replyToMessageId: message.id,
-        });
+        delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, peerReplyOptions);
       }
     } else {
-      delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, {
-        replyToMessageId: message.id,
-      });
+      delivered = await transport.sendMessage(message.chatId, advisorResult.replyText, peerReplyOptions);
     }
 
     if (delivered === false) {
@@ -5379,7 +5395,7 @@ SHURUUCDA DUGSIIYA:
       isVoice: advisorResult.replyMedia?.type === 'audio',
     });
     if (advisorResult.replyMedia?.type === 'audio' && advisorResult.replyText) {
-      botPeerRegistry.recordRecentSpokenVoice(this.tenantId, message.chatId, advisorResult.replyText);
+      botPeerRegistry.recordRecentSpokenVoice(this.tenantId, message.isGroup ? message.senderId : message.chatId, advisorResult.replyText);
     }
     console.log(`✅ [Router:${this.tenantId}] Jawaabtii si guul leh ayaa loogu diray WhatsApp!`);
 

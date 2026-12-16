@@ -32,6 +32,9 @@ export interface IncomingMessage {
   isDirectPersonalTag?: boolean; // True if bot's own number/LID was directly tagged/mentioned in a group (stealth human mode)
   isReplyingToEditedPhoto?: boolean; // True if message directly quotes/replies to a photo edited by this bot
   isBotPeer?: boolean;           // True if message originated from another CARDOSO/AI bot peer in natural bot-chat mode
+  peerSpeaker?: 'safa' | 'mohamed';       // Decoded peer speaker persona from invisible mark before stripping
+  peerDiinRole?: 'macallin' | 'arday';    // Decoded peer Islamic study role from invisible mark before stripping
+  hadCardosoPeerMark?: boolean;           // True if raw message carried an invisible CARDOSO peer signature
   media?: MessageMedia;          // Attached image, audio voice note, or PDF document
 }
 

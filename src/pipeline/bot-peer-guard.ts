@@ -322,6 +322,16 @@ class GlobalBotPeerRegistry {
     return this.botToBotChatByTenant.get(tid) === true;
   }
 
+  public hasBotToBotChatSetting(tenantId: string): boolean {
+    const tid = (tenantId || 'owner').trim();
+    return this.botToBotChatByTenant.has(tid);
+  }
+
+  public isBotToBotChatExplicitlyDisabled(tenantId: string): boolean {
+    const tid = (tenantId || 'owner').trim();
+    return this.botToBotChatByTenant.get(tid) === false;
+  }
+
   public setTenantSpeaker(tenantId: string, speaker: BotPeerSpeaker): void {
     const tid = (tenantId || 'owner').trim();
     this.speakerByTenant.set(tid, speaker === 'safa' ? 'safa' : 'mohamed');
@@ -521,21 +531,33 @@ class GlobalBotPeerRegistry {
     ...peerIds: Array<string | undefined | null>
   ): { primaryKey?: string; lookupKeys: string[]; localPeerTid?: string } {
     const myTid = (myTenantId || 'owner').trim();
-    const localPeerTid = this.getOtherLocalBotTenantId(myTid, ...peerIds);
+    const individualIds = peerIds.filter((id): id is string => {
+      if (!id) return false;
+      const lower = String(id).trim().toLowerCase();
+      return Boolean(lower) && !lower.endsWith('@g.us') && lower !== 'status@broadcast' && !lower.endsWith('@broadcast');
+    });
+    if (individualIds.length === 0) return { lookupKeys: [] };
+    const localPeerTid = this.getOtherLocalBotTenantId(myTid, ...individualIds);
     if (localPeerTid) {
       const pairKey = [myTid, localPeerTid].sort().join('::');
       return { primaryKey: pairKey, lookupKeys: [pairKey], localPeerTid };
     }
-    const norms: string[] = [];
-    for (const id of peerIds) {
-      if (!id) continue;
+    const phoneNorms: string[] = [];
+    const lidNorms: string[] = [];
+    for (const id of individualIds) {
+      const isLid = String(id).trim().toLowerCase().endsWith('@lid');
+      const target = isLid ? lidNorms : phoneNorms;
       for (const n of normalizeIdentifier(id)) {
-        if (!norms.includes(n)) norms.push(n);
+        if (!target.includes(n)) target.push(n);
       }
     }
+    const norms = Array.from(new Set([...phoneNorms, ...lidNorms]));
     if (norms.length === 0) return { lookupKeys: [] };
-    // Prefer 9-digit local canonical key when available so "+25263..." and "25263...@s.whatsapp.net" match cleanly
-    const canonical = norms.find((n) => /^\d{9}$/.test(n)) || norms[norms.length - 1];
+    // Prefer a real non-LID 9-digit local phone suffix when available so "+25263..." and "25263...@s.whatsapp.net" match cleanly
+    const canonical =
+      phoneNorms.find((n) => /^\d{9}$/.test(n)) ||
+      phoneNorms[0] ||
+      lidNorms[0];
     const lookupKeys = Array.from(new Set([canonical, ...norms])).map((n) => `remote::${myTid}::${n}`);
     return { primaryKey: `remote::${myTid}::${canonical}`, lookupKeys };
   }

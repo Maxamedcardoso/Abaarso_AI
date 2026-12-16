@@ -41,6 +41,7 @@ import { StatusEngineService, StatusEngineTelemetry } from '../services/status-e
 import {
   botPeerRegistry,
   checkBotPeerIncoming,
+  hasCardosoPeerMark,
   stripCardosoPeerMark,
   tagOutboundBotText,
 } from '../pipeline/bot-peer-guard.js';
@@ -2624,11 +2625,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     // ─── Log incoming message ─────────────────────────────────────────────────
     const mediaTag = isViewOnce ? '(VIEW-ONCE 1️⃣ MEDIA) ' : isMedia ? '(MEDIA) ' : '';
     if (isBroadcastList) {
-      console.log(`\n📢 [Broadcast List ${mediaTag}Message] "${text || msgType}" | List ID: ${chatId}`);
+      console.log(`\n📢 [Broadcast List ${mediaTag}Message:${this.tenantId}] "${text || msgType}" | List ID: ${chatId}`);
     } else if (isGroup) {
-      console.log(`\n📩 [Group ${mediaTag}Message] "${text || msgType}" | Group ID: ${chatId} | Qofka: ${senderId}`);
+      console.log(`\n📩 [Group ${mediaTag}Message:${this.tenantId}] "${text || msgType}" | Group ID: ${chatId} | Qofka: ${senderId}`);
     } else {
-      console.log(`\n📩 [Private ${mediaTag}Message] "${text || msgType}" | Laga soo diray: ${senderId}`);
+      console.log(`\n📩 [Private ${mediaTag}Message:${this.tenantId}] "${text || msgType}" | Laga soo diray: ${senderId}`);
     }
 
     // ─── Download & encode media (including View Once 1️⃣) to base64 for Gemini ─
@@ -2896,7 +2897,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     );
 
     if (isReplyingToBot) {
-      console.log(`💬 [Reply Detected] Ardaygu wuxuu reply ugu sameeyay bot-ka! quotedSender=${quotedSender} botJid=${botJid} botLid=${botLid} stanzaId=${quotedStanzaId}`);
+      console.log(`💬 [Reply Detected:${this.tenantId}] Ardaygu wuxuu reply ugu sameeyay bot-ka! quotedSender=${quotedSender} botJid=${botJid} botLid=${botLid} stanzaId=${quotedStanzaId}`);
     }
 
     // In 1-on-1 private DM: ALWAYS respond.
@@ -2939,12 +2940,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       console.log(`🔇 [Group @all Shield:${this.tenantId}] Mass/All mention (${groupMentionCheck.reason}) laga helay group-ka ${chatId} — aamusnaan buuxda.`);
     }
 
-    // For media in groups, skip if not mentioned/replied-to (avoid processing every group photo/video)
-    if (isMedia && isGroup && !isMentioned) return;
+    // For non-audio media in groups, skip early if not mentioned/replied-to (audio is checked after peer-bot detection below)
+    if (isMedia && !isAudio && isGroup && !isMentioned) return;
 
     // View-Once media whose bytes WhatsApp withheld (no mediaKey / download blocked):
     // never send a blind placeholder to Gemini (it would hallucinate) — explain instead.
-    if (isMedia && isViewOnce && !mediaAttachment) {
+    if (isMedia && isViewOnce && !mediaAttachment && (!isGroup || isMentioned)) {
       console.warn(`⚠️ [View-Once 1️⃣] Media-da lama soo dejin karin (mediaKey/url ma jiro). Jawaab caawimo ah ayaa la dirayaa.`);
       await this.sendViewOnceFallback(chatId, msg.key.id || undefined);
       return;
@@ -2989,8 +2990,15 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
     }
 
     // 2. BOT-TO-BOT SHIELD -> Drop automated external bots, or allow CARDOSO peer bots in natural human-like chat mode!
+    // NOTE: Defer to MessageRouter (which awaits SQLite getBotConfig) if botToBotChat hasn't hydrated yet on boot.
     let incomingIsBotPeer = false;
+    let incomingPeerSpeaker: 'safa' | 'mohamed' | undefined;
+    let incomingPeerDiinRole: 'macallin' | 'arday' | undefined;
+    const rawHadCardosoPeerMark = !msg.key.fromMe && hasCardosoPeerMark(text);
     if (!msg.key.fromMe) {
+      const allowHumanBotChatAtTransport = botPeerRegistry.hasBotToBotChatSetting(this.tenantId)
+        ? botPeerRegistry.isBotToBotChatEnabled(this.tenantId)
+        : true;
       const peerGuardCheck = checkBotPeerIncoming({
         tenantId: this.tenantId,
         senderId,
@@ -2999,7 +3007,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         content: text,
         isFromMe: false,
         isGroup,
-        allowHumanBotChat: botPeerRegistry.isBotToBotChatEnabled(this.tenantId),
+        allowHumanBotChat: allowHumanBotChatAtTransport,
       });
       if (peerGuardCheck.blocked) {
         console.log(`🛡️ [BotPeerGuard:${this.tenantId}] Dropped bot-to-bot message from ${resolvedSenderPhone || senderId}: ${peerGuardCheck.reason}`);
@@ -3009,7 +3017,18 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         return;
       }
       incomingIsBotPeer = Boolean(peerGuardCheck.isBotPeer);
+      incomingPeerSpeaker = peerGuardCheck.peerSpeaker;
+      incomingPeerDiinRole = peerGuardCheck.peerDiinRole;
     }
+
+    // Allow unmentioned voice notes/media in groups ONLY when coming from an active paired peer bot in a diin/romance session
+    const isActiveGroupPeerAudio = Boolean(
+      isGroup &&
+      isAudio &&
+      incomingIsBotPeer &&
+      (incomingPeerDiinRole || botPeerRegistry.getActiveDiinSession(this.tenantId, senderId, resolvedSenderPhone))
+    );
+    if (isMedia && isGroup && !isMentioned && !isActiveGroupPeerAudio) return;
 
     const cleanIncomingText = stripCardosoPeerMark(text);
 
@@ -3041,6 +3060,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       isDirectPersonalTag: isDirectPersonalTag || undefined,
       isReplyingToEditedPhoto: isReplyingToEditedPhoto || undefined,
       isBotPeer: incomingIsBotPeer || undefined,
+      peerSpeaker: incomingPeerSpeaker,
+      peerDiinRole: incomingPeerDiinRole,
+      hadCardosoPeerMark: rawHadCardosoPeerMark || undefined,
       media: mediaAttachment,
     };
 
@@ -3312,16 +3334,26 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
 
         let sentMsg: any = undefined;
+        const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
         // Append invisible cross-server CARDOSO peer signature + active speaker persona (Safa/Mohamed) + optional diin role
+        // In groups, look up the active diin session via the quoted participant or @mentions (NOT the @g.us group JID!).
         const activeBotSpeaker = VoiceReplyService.getDefaultSpeaker(this.tenantId);
-        const activeDiinRole = isStatus ? undefined : botPeerRegistry.getActiveDiinRole(this.tenantId, deliveryChatId, chatId);
+        const quotedPeerJid = rawQuoted?.key?.participant || rawQuoted?.participant;
+        const quotedPeerPn = (rawQuoted?.key as any)?.participantPn || (rawQuoted?.key as any)?.senderPn || (rawQuoted?.key as any)?.remoteJidAlt;
+        const diinPeerCandidates = isStatus
+          ? []
+          : deliveryChatId.endsWith('@g.us')
+            ? [quotedPeerJid, quotedPeerPn, ...(options?.mentions || [])]
+            : [deliveryChatId, chatId, altChatId, quotedPeerPn];
+        const activeDiinRole = diinPeerCandidates.length > 0
+          ? botPeerRegistry.getActiveDiinRole(this.tenantId, ...diinPeerCandidates)
+          : undefined;
         const outboundText = isStatus ? text : tagOutboundBotText(text, activeBotSpeaker, activeDiinRole);
         const msgPayload: any = { text: outboundText };
         if (options?.mentions && options.mentions.length > 0) {
           msgPayload.mentions = options.mentions;
         }
 
-        const altChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
         const hasSendOptions = Object.keys(sendOptions).length > 0;
         try {
           sentMsg = await this.socketSendWithTimeout(deliveryChatId, msgPayload, hasSendOptions ? sendOptions : undefined, 20_000);
@@ -3534,7 +3566,17 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         let sentMediaMsg: any = undefined;
 
         const activeCaptionSpeaker = VoiceReplyService.getDefaultSpeaker(this.tenantId);
-        const activeCaptionDiinRole = isStatus ? undefined : botPeerRegistry.getActiveDiinRole(this.tenantId, deliveryChatId, chatId);
+        const mediaAltChatId = !isStatus ? this.getFallbackAlternateChatId(deliveryChatId, rawQuoted) : null;
+        const mediaQuotedPeerJid = rawQuoted?.key?.participant || rawQuoted?.participant;
+        const mediaQuotedPeerPn = (rawQuoted?.key as any)?.participantPn || (rawQuoted?.key as any)?.senderPn || (rawQuoted?.key as any)?.remoteJidAlt;
+        const mediaDiinCandidates = isStatus
+          ? []
+          : deliveryChatId.endsWith('@g.us')
+            ? [mediaQuotedPeerJid, mediaQuotedPeerPn, ...(options?.mentions || [])]
+            : [deliveryChatId, chatId, mediaAltChatId, mediaQuotedPeerPn];
+        const activeCaptionDiinRole = mediaDiinCandidates.length > 0
+          ? botPeerRegistry.getActiveDiinRole(this.tenantId, ...mediaDiinCandidates)
+          : undefined;
         const taggedMediaCaption = media.caption
           ? (isStatus ? media.caption : tagOutboundBotText(media.caption, activeCaptionSpeaker, activeCaptionDiinRole))
           : undefined;

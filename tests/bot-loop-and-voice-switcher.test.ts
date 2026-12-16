@@ -783,15 +783,15 @@ async function runTests(): Promise<void> {
     console.log('  ✅ PASS: Natural Somali voice switch ("codka safa ka dhig" / "maxamed ku badal")');
 
     // 7c. WhatsApp MessageRouter commands (!safa, !maxamed, !voice, !setvoice safa, @cod safa <q>)
-    const sentTexts: Array<{ chatId: string; text: string }> = [];
+    const sentTexts: Array<{ chatId: string; text: string; mentions?: string[] }> = [];
     const sentMedias: Array<{ chatId: string; media: OutgoingMedia }> = [];
     const fakeTransport: IMessagingTransport = {
       name: 'whatsapp-baileys',
       isConnected: true,
       async start() {},
       async stop() {},
-      async sendMessage(chatId: string, text: string, _opts?: OutgoingMessageOptions) {
-        sentTexts.push({ chatId, text });
+      async sendMessage(chatId: string, text: string, opts?: OutgoingMessageOptions) {
+        sentTexts.push({ chatId, text, mentions: opts?.mentions });
         return true;
       },
       async sendMedia(chatId: string, media: OutgoingMedia) {
@@ -908,7 +908,69 @@ async function runTests(): Promise<void> {
       !botPeerRegistry.getActiveDiinSession('owner', '252639555666@s.whatsapp.net'),
       '!botchat off must clear all active diin sessions for this tenant'
     );
-    console.log('  ✅ PASS: WhatsApp !botchat diin command (usage, topic start, role swap & clean teardown)');
+
+    // hasBotToBotChatSetting / isBotToBotChatExplicitlyDisabled prevent startup hydration race while honoring !botchat off
+    assert(botPeerRegistry.isBotToBotChatExplicitlyDisabled('owner') === true, '!botchat off should mark owner explicitly disabled');
+    assert(botPeerRegistry.hasBotToBotChatSetting('fresh_unhydrated_tenant') === false, 'Unhydrated tenant must report hasBotToBotChatSetting=false');
+    await router.handleIncomingMessage(mk(adminJid, '!botchat on'), fakeTransport);
+
+    // Group !botchat diin @LID starts directly inside the group with native mention, warns when peer is not connected locally,
+    // and NEVER matches unrelated humans in that same group!
+    const testGroupJid = '120363161366955400@g.us';
+    sentTexts.length = 0;
+    await router.handleIncomingMessage(
+      {
+        id: `vmsg-${seq++}`,
+        senderId: adminJid,
+        senderPhone: '252634949642',
+        chatId: testGroupJid,
+        isGroup: true,
+        isFromMe: true,
+        content: '!botchat diin @117000009416739 salaada',
+        rawTimestamp: Date.now(),
+        isMentioned: true,
+        mentionedJids: ['117000009416739@lid'],
+      },
+      fakeTransport
+    );
+    assert(
+      sentTexts.some((m) => m.chatId === testGroupJid && /Salaadda/i.test(m.text) && m.mentions?.includes('117000009416739@lid')) &&
+        sentTexts.some((m) => m.chatId === testGroupJid && m.text.includes('Group-kan') && m.text.includes('server-kan kama xidhna')),
+      'Group !botchat diin @LID must post opener in the group with native mention and warn if target bot is not connected locally'
+    );
+    assert(
+      Boolean(botPeerRegistry.getActiveDiinSession('owner', '117000009416739@lid')) &&
+        !botPeerRegistry.getActiveDiinSession('owner', '90392150167671@lid', testGroupJid),
+      'Diin session in a group must match ONLY the paired peer LID and ignore @g.us group JID for unrelated members'
+    );
+
+    // Stripped incoming cross-server message (after WhatsAppBaileysTransport strips CARDOSO_DIIN_MARK_*) still auto-syncs via peerDiinRole!
+    const remotePeerLid = '555444333222111@lid';
+    botPeerRegistry.markDetectedBotPeer(60_000, remotePeerLid);
+    await router.handleIncomingMessage(
+      {
+        id: `vmsg-${seq++}`,
+        senderId: remotePeerLid,
+        senderPhone: '252639777888',
+        chatId: testGroupJid,
+        isGroup: true,
+        content: 'Assalaamu calaykum, maanta waysada ayaan ka bilaabaynaa',
+        rawTimestamp: Date.now(),
+        isMentioned: false,
+        isBotPeer: true,
+        peerSpeaker: 'mohamed',
+        peerDiinRole: 'macallin',
+        hadCardosoPeerMark: true,
+      },
+      fakeTransport
+    );
+    const autoSynced = botPeerRegistry.getActiveDiinSession('owner', remotePeerLid, '252639777888');
+    assert(
+      autoSynced?.myRole === 'arday' && autoSynced?.chapterIndex === 5,
+      `Stripped incoming message with peerDiinRole="macallin" must auto-sync receiver as "arday" on waysada (got role=${autoSynced?.myRole}, ch=${autoSynced?.chapterIndex})`
+    );
+    botPeerRegistry.clearDiinSessionsForTenant('owner');
+    console.log('  ✅ PASS: WhatsApp !botchat diin command (usage, topic start, role swap, group @LID, stripped cross-server sync & teardown)');
 
     // 7d. Express Studio Server /api/config + Dashboard & PWA HTML/JS syntax verification
     const consoleTransport = new ConsoleSimulatorTransport();
