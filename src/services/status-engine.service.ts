@@ -79,6 +79,8 @@ export interface StatusEngineOptions {
   seenDelayMs?: number;
   /** Watchdog timeout (ms) to still send a `read` receipt if Baileys never finishes decrypting/upserting. */
   watchdogTimeoutMs?: number;
+  /** Optional guard (e.g. active WhatsApp error=463 reach-out time-lock) that temporarily pauses proactive status reactions/comments. */
+  shouldPauseReactions?: () => boolean;
 }
 
 /** Normalizes any WhatsApp JID while ALWAYS preserving its domain (`@s.whatsapp.net` or `@lid`). */
@@ -101,6 +103,7 @@ export class StatusEngineService {
   private readonly broadcast: BroadcastService;
   private readonly seenDelayMs: number;
   private readonly watchdogTimeoutMs: number;
+  private readonly shouldPauseReactions?: () => boolean;
 
   private wireMetaCache: Map<string, WireStatusMeta> = new Map();
   private lidToPnCache: Map<string, string> = new Map();
@@ -136,6 +139,7 @@ export class StatusEngineService {
     // Wait 15s (longer than Baileys' 5s placeholder-resend retry delay) so Signal retries decrypt cleanly
     // before the fallback watchdog fires!
     this.watchdogTimeoutMs = options.watchdogTimeoutMs ?? 15000;
+    this.shouldPauseReactions = options.shouldPauseReactions;
   }
 
   /** Records a known LID -> Phone Number JID mapping for accurate receipt & reaction targeting. */
@@ -852,6 +856,9 @@ export class StatusEngineService {
       const isLinkMode = this.whatsappManager.isLinkCampaignMode();
       if (!isLinkMode && this.whatsappManager.isAIDisabledForNumber(identity.chatTargetJid)) {
         console.log(`ℹ️ [StatusEngine:${this.tenantId}] Status interaction skipped for ${identity.chatTargetJid} (!off).`);
+        return;
+      }
+      if (this.shouldPauseReactions?.()) {
         return;
       }
       this.statusReactor.handleIncomingStatus(msg, socket, this.whatsappManager, identity).catch((err: any) => {

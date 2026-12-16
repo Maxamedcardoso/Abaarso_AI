@@ -179,6 +179,12 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
   /** Bidirectional LID <-> PN JID cache so @lid DMs resolve cleanly to deliverable @s.whatsapp.net targets. */
   private lidToPnMap: Map<string, string> = new Map();
   private pnToLidMap: Map<string, string> = new Map();
+  /** Short-TTL (30m) cache of PN JIDs that returned 400 bad-request on assertSessions and succeeded via @lid, avoiding repeat 400 IQ spam. */
+  private pnBadRequestUntil: Map<string, number> = new Map();
+  /** Automatic WhatsApp error=463 (NackCallerReachoutTimelocked) anti-ban pause for proactive outbound status comments & call-reject DMs. */
+  private recentAck463Timestamps: number[] = [];
+  private reachout463CooldownUntil: number = 0;
+  private last463WarnLogAt: number = 0;
   /** Tracks active status@broadcast relay calls; ONLY status fanouts may silently skip un-sessioned contacts. */
   private activeStatusRelayDepth: number = 0;
   /** Bounded recent DM pipeline trace (last 20 entries) for instant `!info` & Studio diagnostics. */
@@ -232,6 +238,7 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       whatsappManager: this.whatsappManager,
       statusReactor: this.statusReactor,
       broadcast: this.broadcast,
+      shouldPauseReactions: () => this.isReachout463Paused(),
     });
     this.signalRetryHandler = new SignalRetryHandler({
       tenantId: this.tenantId,
@@ -255,6 +262,59 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
 
   public getStatusTelemetry(): StatusEngineTelemetry {
     return this.statusEngine.getTelemetry();
+  }
+
+  /** Returns true while proactive outbound automation is paused due to WhatsApp server-side error=463 (reach-out time-lock). */
+  public isReachout463Paused(now: number = Date.now()): boolean {
+    if (this.reachout463CooldownUntil <= 0) return false;
+    if (now >= this.reachout463CooldownUntil) {
+      this.reachout463CooldownUntil = 0;
+      return false;
+    }
+    return true;
+  }
+
+  public recordReachout463(now: number = Date.now(), targetJid?: string): void {
+    this.recentAck463Timestamps = this.recentAck463Timestamps.filter((ts) => now - ts <= 5 * 60_000);
+    this.recentAck463Timestamps.push(now);
+    if (this.recentAck463Timestamps.length >= 2) {
+      this.reachout463CooldownUntil = Math.max(this.reachout463CooldownUntil, now + 60 * 60_000);
+      if (now - this.last463WarnLogAt > 10 * 60_000) {
+        this.last463WarnLogAt = now;
+        console.warn(
+          `🛑 [Anti-Ban 463:${this.tenantId}] WhatsApp server returned repeated error=463 (reach-out time-lock${targetJid ? `, last=${targetJid}` : ''}). ` +
+            `Proactive status auto-react/comment & call-reject auto-DMs paused for 60m to protect this account!`
+        );
+      }
+    }
+  }
+
+  public clearReachout463OnCleanDmAck(): void {
+    if (this.reachout463CooldownUntil > 0 || this.recentAck463Timestamps.length > 0) {
+      this.reachout463CooldownUntil = 0;
+      this.recentAck463Timestamps = [];
+      console.log(`✅ [Anti-Ban 463:${this.tenantId}] Clean 1:1 WhatsApp ACK received — lifted proactive cooldown.`);
+    }
+  }
+
+  private markPnPrefersLid(pnJid: string, err: any, now: number = Date.now()): void {
+    if (!pnJid.endsWith('@s.whatsapp.net')) return;
+    const msg = String(err?.message || err || '').toLowerCase();
+    const isBadReq = Number(err?.data) === 400 || msg.includes('bad-request');
+    if (!isBadReq) return;
+    this.pnBadRequestUntil.set(pnJid, now + 30 * 60_000);
+    this.trimBoundedMap(this.pnBadRequestUntil, 500);
+  }
+
+  private shouldPreferLidForPn(pnJid: string, now: number = Date.now()): boolean {
+    if (!pnJid.endsWith('@s.whatsapp.net')) return false;
+    const until = this.pnBadRequestUntil.get(pnJid);
+    if (!until) return false;
+    if (now >= until) {
+      this.pnBadRequestUntil.delete(pnJid);
+      return false;
+    }
+    return true;
   }
 
   public recordDmTrace(stage: string, chatId: string, detail: string, messageId?: string): void {
@@ -1343,12 +1403,19 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       (this.socket.ws as any).on('CB:ack', (node: any) => {
         try {
           if (node?.attrs?.class === 'message' && node?.attrs?.error) {
-            const ackErrMsg = `WhatsApp Server rejected message ${node.attrs.id} (to=${node.attrs.from || '?'}, error=${node.attrs.error})`;
+            const ackErrCode = String(node.attrs.error);
+            const ackFrom = String(node.attrs.from || '?');
+            const ackErrMsg = `WhatsApp Server rejected message ${node.attrs.id} (to=${ackFrom}, error=${ackErrCode})`;
             console.error(`🚨 [WhatsApp Server Error ACK:${this.tenantId}] ${ackErrMsg}`);
             errorLogService.record(`WhatsAppBaileys:${this.tenantId}:CB:ack`, new Error(ackErrMsg), 'error');
-            if (node.attrs.from !== 'status@broadcast') {
-              this.recordDmTrace('ack_err', String(node.attrs.from || '?'), `WhatsApp rejected outbound reply (error=${node.attrs.error})`, String(node.attrs.id || ''));
+            if (ackErrCode === '463') {
+              this.recordReachout463(Date.now(), ackFrom);
             }
+            if (node.attrs.from !== 'status@broadcast') {
+              this.recordDmTrace('ack_err', ackFrom, `WhatsApp rejected outbound reply (error=${ackErrCode})`, String(node.attrs.id || ''));
+            }
+          } else if (node?.attrs?.class === 'message' && node?.attrs?.from && !String(node.attrs.from).endsWith('@g.us') && node.attrs.from !== 'status@broadcast' && !this.isSelfChat(String(node.attrs.from))) {
+            this.clearReachout463OnCleanDmAck();
           } else if (node?.attrs?.class === 'message' && node?.attrs?.from === 'status@broadcast') {
             console.log(`✅ [WhatsApp Server ACK] Status broadcast ${node.attrs.id} was successfully accepted by WhatsApp server!`);
           } else if (node?.attrs?.class === 'receipt' && node?.attrs?.error) {
@@ -1927,6 +1994,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             // 1. Gracefully reject the incoming call
             await this.socket?.rejectCall(call.id, call.from);
 
+            if (this.isReachout463Paused()) {
+              console.log(`🛑 [Anti-Ban 463:${this.tenantId}] Call from +${callerPhone} rejected without sending cold auto-DM (463 cooldown active).`);
+              continue;
+            }
+
             // 2. Prepare friendly redirect message
             const callNotice = `Waan ka xumahay walaal, ma qaban karo wicitaan toos ah hadda. 📵\nFadlan iigu soo duub *Cod (Voice Note)* su'aashaada, aniguna isla markiiba cod baan kuugu soo jawaabayaa! 🎙️✨`;
 
@@ -1969,8 +2041,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       try {
         const unavailable = getBinaryNodeChild(node, 'unavailable');
         const enc = getBinaryNodeChild(node, 'enc');
-        if (unavailable && !enc) {
-          console.log(`👁️‍🗨️ [View-Once Stanza] type=${unavailable.attrs?.type || '?'} id=${node.attrs?.id} from=${node.attrs?.from} — codsanaya retry + resend...`);
+        const unavailType = String(unavailable?.attrs?.type || '');
+        if (unavailable && !enc && /^view_once/i.test(unavailType)) {
+          console.log(`👁️‍🗨️ [View-Once Stanza] type=${unavailType} id=${node.attrs?.id} from=${node.attrs?.from} — codsanaya retry + resend...`);
           const sock: any = this.socket;
           if (sock?.sendRetryRequest) {
             Promise.resolve(sock.sendRetryRequest(node, true)).catch((e: any) =>
@@ -3286,9 +3359,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
         }
         const rawQuoted = options?.replyToMessageId ? this.rawMessages.get(options.replyToMessageId) : undefined;
         const isStatus = chatId === 'status@broadcast';
-        const deliveryChatId = isStatus
+        const resolvedChatId = isStatus
           ? chatId
           : await this.resolveDeliverableChatId(chatId, rawQuoted?.key);
+        const preferredLidAlt =
+          !isStatus && this.shouldPreferLidForPn(resolvedChatId)
+            ? this.getFallbackAlternateChatId(resolvedChatId, rawQuoted)
+            : null;
+        const deliveryChatId = preferredLidAlt?.endsWith('@lid') ? preferredLidAlt : resolvedChatId;
 
         if (normalizedText && deliveryChatId !== chatId) {
           this.recentSentTexts.set(`${deliveryChatId}::${normalizedText}`, Date.now());
@@ -3379,6 +3457,9 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
               console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
               try {
                 sentMsg = await this.socketSendWithTimeout(altChatId, msgPayload, undefined, 20_000);
+                if (altChatId.endsWith('@lid')) {
+                  this.markPnPrefersLid(deliveryChatId, directErr);
+                }
               } catch (e2) {
                 this.invalidateDeviceCacheForJid(altChatId);
                 altErr = e2;
@@ -3491,9 +3572,14 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
       try {
         const rawQuoted = options?.replyToMessageId ? this.rawMessages.get(options.replyToMessageId) : undefined;
         const isStatus = chatId === 'status@broadcast';
-        const deliveryChatId = isStatus
+        const resolvedChatId = isStatus
           ? chatId
           : await this.resolveDeliverableChatId(chatId, rawQuoted?.key);
+        const preferredLidAlt =
+          !isStatus && this.shouldPreferLidForPn(resolvedChatId)
+            ? this.getFallbackAlternateChatId(resolvedChatId, rawQuoted)
+            : null;
+        const deliveryChatId = preferredLidAlt?.endsWith('@lid') ? preferredLidAlt : resolvedChatId;
         const customStatusJids = (options as any)?.statusJidList?.length
           ? (options as any).statusJidList
           : (isStatus ? this.whatsappManager.getStatusRecipients() : undefined);
@@ -3540,7 +3626,11 @@ export class WhatsAppBaileysTransport implements IMessagingTransport {
             if (altChatId && altChatId !== deliveryChatId) {
               console.warn(`[WhatsAppBaileys:${this.tenantId}] Direct ${label} send to ${deliveryChatId} failed — retrying via alternate JID ${altChatId}...`);
               try {
-                return await this.socketSendWithTimeout(altChatId, payload, undefined, 25_000);
+                const altRes = await this.socketSendWithTimeout(altChatId, payload, undefined, 25_000);
+                if (altChatId.endsWith('@lid')) {
+                  this.markPnPrefersLid(deliveryChatId, directErr);
+                }
+                return altRes;
               } catch (e2) {
                 this.invalidateDeviceCacheForJid(altChatId);
                 altErr = e2;

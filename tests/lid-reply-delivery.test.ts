@@ -630,6 +630,26 @@ export async function runLidReplyDeliveryTests(): Promise<{ passed: boolean; mes
       `Single-key 429 fails over immediately to next model without wasting retry (calls=${JSON.stringify(modelCalls)})`
     );
 
+    // ─── Test 15: Automatic error=463 anti-ban pause & PN-400->LID preference cache ──
+    const guardTransport = new WhatsAppBaileysTransport({ authDir: path.join(tmpDir, 'guard_463'), tenantId: 't_463_guard' });
+    const t463 = 1_790_000_000_000;
+    assert(!guardTransport.isReachout463Paused(t463), 'Fresh transport starts without error=463 cooldown');
+    guardTransport.recordReachout463(t463, '12279479275615@lid');
+    assert(!guardTransport.isReachout463Paused(t463 + 1000), 'Single error=463 does not immediately pause proactive sends');
+    guardTransport.recordReachout463(t463 + 5000, '50861657071851@lid');
+    assert(guardTransport.isReachout463Paused(t463 + 6000), 'Repeated error=463 within 5m activates 60m anti-ban cooldown');
+    assert(!guardTransport.isReachout463Paused(t463 + 61 * 60_000), 'error=463 cooldown expires cleanly after 60m');
+    guardTransport.recordReachout463(t463 + 70 * 60_000, 'a@lid');
+    guardTransport.recordReachout463(t463 + 70 * 60_000 + 2000, 'b@lid');
+    guardTransport.clearReachout463OnCleanDmAck();
+    assert(!guardTransport.isReachout463Paused(t463 + 70 * 60_000 + 3000), 'Clean 1:1 DM ACK lifts error=463 cooldown immediately');
+    (guardTransport as any).markPnPrefersLid('252636759326@s.whatsapp.net', Object.assign(new Error('bad-request'), { data: 400 }), t463);
+    assert(
+      (guardTransport as any).shouldPreferLidForPn('252636759326@s.whatsapp.net', t463 + 1000) === true &&
+        (guardTransport as any).shouldPreferLidForPn('252636759326@s.whatsapp.net', t463 + 31 * 60_000) === false,
+      'PN 400 bad-request caches @lid preference for 30m and expires cleanly'
+    );
+
     await manager.shutdown();
     registry.close();
     botPeerRegistry.clearForTests();
