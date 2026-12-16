@@ -25,6 +25,7 @@ import { config } from '../src/config/env.js';
 import { IMessagingTransport, IncomingMessage, OutgoingMedia, OutgoingMessageOptions } from '../src/transports/transport.interface.js';
 import { VoiceReplyService } from '../src/services/voice-reply.service.js';
 import { PromptBuilder } from '../src/advisor/prompt-builder.js';
+import { enforceRomanceGenderSomali } from '../src/advisor/somali-dictionary.js';
 import { renderAdminDashboardHTML } from '../src/web/views/admin-page.js';
 import { renderClientPortalHTML } from '../src/web/views/client-page.js';
 import { renderPwaAppHTML } from '../src/web/views/app-page.js';
@@ -281,13 +282,22 @@ async function runTests(): Promise<void> {
   const sparksSeen = new Set<string>();
   const voiceModesSeen = new Set<string>();
   // Run 40 continuous turns — MUST NEVER stop, MUST get 40 distinct sparks (zero repeats!), and MUST spontaneously trigger voice/singing!
+  const distinctLines = [
+    'maanta maxaad qabanaysaa adiga?',
+    'shaah hayl leh baan karinayaa hadda',
+    'caano geel ma ku dartay mise bigays?',
+    'sonkor yar uun baa ku filan',
+    'berri xeebta berbera aan u baxno',
+  ];
   for (let i = 0; i < 40; i++) {
     const isVoiceTurn = i === 5 || i === 6 || i === 12;
     const incomingText = isVoiceTurn
       ? '🎙️ [Voice Note]'
       : i === 15
         ? 'nabadgelyo waan kaa xanaaqay 😂'
-        : `Fariin gaar ah oo cusub lambarka ${i * 31 + 7} sheeko xiiso leh berbera ${i}`;
+        : i < distinctLines.length
+          ? distinctLines[i]
+          : `tix_${i} erey_${i * 13} hadal_${i * 29} qiso_${i * 41}`;
     const turn = romGuard.checkIncomingTurn(rChat, rNow, {
       text: incomingText,
       isVoice: isVoiceTurn,
@@ -300,11 +310,18 @@ async function runTests(): Promise<void> {
         turn.botPeerGuidance?.romanceMode === true &&
         turn.botPeerGuidance?.myPersona === 'mohamed' &&
         turn.botPeerGuidance?.peerPersona === 'safa' &&
-        turn.botPeerGuidance?.maxTurns === MAX_SAFA_MOHAMED_TURNS &&
-        Boolean(turn.botPeerGuidance?.storySpark),
+        turn.botPeerGuidance?.maxTurns === MAX_SAFA_MOHAMED_TURNS,
       `Endless Safa & Mohamed turn #${i + 1} must NEVER stop (even on voice notes or playful goodbye!)`
     );
-    sparksSeen.add(turn.botPeerGuidance!.storySpark!);
+    if (i < 4) {
+      assert(turn.botPeerGuidance?.storySpark === undefined, `Turns 1-4 must stay on the SAME topic for coherence (got spark on turn ${i + 1})`);
+    }
+    if (i === 4) {
+      assert(Boolean(turn.botPeerGuidance?.storySpark), 'Turn 5 should smoothly offer a fresh optional topic bridge');
+    }
+    if (turn.botPeerGuidance?.storySpark) {
+      sparksSeen.add(turn.botPeerGuidance.storySpark);
+    }
     if (turn.botPeerGuidance?.suggestedVoiceMode) {
       voiceModesSeen.add(turn.botPeerGuidance.suggestedVoiceMode);
     }
@@ -317,37 +334,124 @@ async function runTests(): Promise<void> {
     });
     rNow += 15000;
   }
-  assert(sparksSeen.size === 40, `All 40 shuffled sparks must be used before any repeat (got ${sparksSeen.size})`);
-  assert(voiceModesSeen.size >= 2, `Spontaneous voice modes (sing/compliment/chat) must trigger across 40 turns (got ${Array.from(voiceModesSeen).join(',')})`);
+  assert(sparksSeen.size >= 7, `Sequential chapter bridge sparks should advance smoothly across 40 turns (got ${sparksSeen.size})`);
+  // Also verify pickFreshRomanceSpark walks sequentially through all 24 real-life chapters (no repeats, no shaah spam!)
+  const freshSparkGuard = new BotPingPongGuard();
+  const chaptersOrdered: string[] = [];
+  for (let s = 0; s < 24; s++) {
+    chaptersOrdered.push(freshSparkGuard.pickFreshRomanceSpark('spark-test@s.whatsapp.net', undefined, 'mohamed'));
+  }
+  assert(new Set(chaptersOrdered).size === 24, `All 24 sequential chapters must be unique before looping (got ${new Set(chaptersOrdered).size})`);
+  assert(chaptersOrdered[0].includes('Is-barasho') && chaptersOrdered[4].includes('Shaqada') && chaptersOrdered[5].includes('Halkay Degi') && chaptersOrdered[7].includes('Guurka') && chaptersOrdered[9].includes('Carruurta'), 'Chapters must progress sequentially through real-life courtship topics');
+  assert(!chaptersOrdered.slice(1).some((c) => /\bshaah/i.test(c)), 'Story chapters must NOT spam shaah');
+  assert(voiceModesSeen.size >= 1, `Spontaneous voice modes (chat/compliment/sing) must trigger across 40 turns (got ${Array.from(voiceModesSeen).join(',')})`);
 
-  // Verify PromptBuilder emits Safa & Mohamed endless shukaansi + [SING] love song + [VOICE] compliment prompts
-  const romPrompt = PromptBuilder.buildSystemInstruction({
+  // Verify synchronized shared chapter progression so both bots NEVER jump to competing topics
+  botPeerRegistry.resetSharedRomanceChapter('bot_moh::bot_safa');
+  for (let k = 0; k < 5; k++) {
+    const st = botPeerRegistry.stepSharedRomanceChapter('bot_moh::bot_safa', false, 6);
+    assert(st.shouldBridge === false && st.chapterIndex === 0, 'Turns 1-5 of a shared chapter stay synchronized on chapter 0');
+  }
+  const st6 = botPeerRegistry.stepSharedRomanceChapter('bot_moh::bot_safa', false, 6);
+  assert(st6.shouldBridge === true && st6.chapterIndex === 1, 'Turn 6 cleanly advances the shared pair to chapter 1');
+
+  // Verify zero-split-brain PromptBuilder & strict gender separation (Mohamed=MAN -> Safa=WOMAN, Safa=WOMAN -> Mohamed=MAN)
+  const romPromptMoh = PromptBuilder.buildSystemInstruction({
     detectedLanguage: 'so',
     voiceSpeaker: 'mohamed',
+    ownerDisplayName: 'Mohamed Dahir',
+    savedContactName: 'Maxamed (Other Phone)',
+    userGender: 'male',
     botPeerGuidance: {
       isBotPeer: true,
-      turnIndex: 7,
+      turnIndex: 2,
       maxTurns: MAX_SAFA_MOHAMED_TURNS,
-      recentOwnTexts: ['Amaan hore'],
-      recentPeerTexts: ['Kaftan hore'],
+      recentOwnTexts: ['hee safa maanta xagee ku maqnayd, maalintaadu sidee ahayd?'],
+      recentPeerTexts: ['maanta shaqo badan baa i haysay'],
       romanceMode: true,
       myPersona: 'mohamed',
       peerPersona: 'safa',
-      storySpark: 'SHAAH HAYL LEH',
       suggestedVoiceMode: 'sing',
     },
   });
   assert(
-    romPrompt.includes('SAFA & MOHAMED') &&
-      romPrompt.includes('ENDLESS') &&
-      romPrompt.includes('3 to 13 words max') &&
-      romPrompt.includes('[SING]') &&
-      romPrompt.includes('ereyo jacayl macaan') &&
-      romPrompt.includes('amaan macaan') &&
-      romPrompt.includes('is-caayid yar') &&
-      romPrompt.includes('NEVER say goodbye'),
-    'PromptBuilder must inject endless Safa & Mohamed romance, [SING] voice lyric, love words, teasing & no-goodbye rules'
+    romPromptMoh.includes('MOHAMED & SAFA') &&
+      romPromptMoh.includes('MAN (wiil)') &&
+      romPromptMoh.includes('Safa**, a real Somali **WOMAN') &&
+      romPromptMoh.includes('CONTINUE THIS EXACT CONVERSATION') &&
+      romPromptMoh.includes('BANNED AI CLICHÉS') &&
+      romPromptMoh.includes('[SING]') &&
+      romPromptMoh.includes('NEVER SAY GOODBYE') &&
+      !romPromptMoh.includes('Mohamed Dahir') &&
+      !romPromptMoh.includes('Maxamed (Other Phone)') &&
+      !romPromptMoh.includes('User is MALE'),
+    'Mohamed romance prompt must be zero-contradiction (no male-user leak or Mohamed Dahir header), locked to Safa (female), and coherent on topic'
   );
+  // Ensure Mohamed's prompt examples never include female-to-male "doqonyahow" or "beenlow" or "shaah"
+  const mohExamplesSection = romPromptMoh.split('REALISTIC CONNECTED EXAMPLES')[1] || '';
+  assert(
+    !mohExamplesSection.includes('doqonyahow') &&
+      !mohExamplesSection.includes('beenlow') &&
+      !/\bshaah/i.test(mohExamplesSection),
+    'Mohamed examples must NEVER contain male-directed vocatives or shaah'
+  );
+
+  const romPromptSafa = PromptBuilder.buildSystemInstruction({
+    detectedLanguage: 'so',
+    voiceSpeaker: 'safa',
+    ownerDisplayName: 'Mohamed Dahir',
+    botPeerGuidance: {
+      isBotPeer: true,
+      turnIndex: 3,
+      maxTurns: MAX_SAFA_MOHAMED_TURNS,
+      recentOwnTexts: [],
+      recentPeerTexts: [],
+      romanceMode: true,
+      myPersona: 'safa',
+      peerPersona: 'mohamed',
+    },
+  });
+  assert(
+    romPromptSafa.includes('SAFA & MOHAMED') &&
+      romPromptSafa.includes('WOMAN (gabadh)') &&
+      !romPromptSafa.includes('Mohamed Dahir'),
+    'Safa romance prompt must identify her strictly as WOMAN talking to Mohamed, never Mohamed Dahir'
+  );
+
+  // Verify enforceRomanceGenderSomali hard-blocks doqonoow/beenlow/mcn/man when Mohamed speaks, and female vocatives when Safa speaks
+  const fixedMoh = enforceRomanceGenderSomali('kkkk doqonoow mcn iga qoslisay beenlow xabiibi boqor man', 'mohamed');
+  assert(
+    !/\b(?:doqonoow|doqonyahow|beenlow|xabiibi|boqor|mcn|man)\b/i.test(fixedMoh) &&
+      fixedMoh.includes('doqonyahay') &&
+      fixedMoh.includes('macaanto') &&
+      fixedMoh.includes('beenlay') &&
+      fixedMoh.includes('xabiibti') &&
+      fixedMoh.includes('boqorad'),
+    `Mohamed gender guard must flip all male vocatives to feminine (got "${fixedMoh}")`
+  );
+  const fixedSafa = enforceRomanceGenderSomali('kkkk doqonyahay macaanto beenlay xabiibti boqorad', 'safa');
+  assert(
+    !/\b(?:doqonyahay|macaanto|beenlay|xabiibti|boqorad)\b/i.test(fixedSafa) &&
+      fixedSafa.includes('doqonyahow') &&
+      fixedSafa.includes('macaanow') &&
+      fixedSafa.includes('beenlow') &&
+      fixedSafa.includes('xabiibi') &&
+      fixedSafa.includes('boqor'),
+    `Safa gender guard must flip all female vocatives to masculine (got "${fixedSafa}")`
+  );
+
+  // Verify cleanTextForSpeech expands mcn -> macaan (never read as "man"), wlhi -> wallaahi, kkkk -> haa haa haa
+  const ttsClean = VoiceReplyService.cleanTextForSpeech('haye mcn wlhi kkkk', 'so');
+  assert(
+    ttsClean.includes('macaan') && ttsClean.includes('wallaahi') && ttsClean.includes('haa haa haa') && !/\bmcn\b/i.test(ttsClean),
+    `TTS speech cleaner must expand mcn/wlhi/kkkk cleanly (got "${ttsClean}")`
+  );
+
+  // Verify same-server spoken voice transcript handoff so bots hear each other's voice notes with 100% accuracy
+  botPeerRegistry.recordRecentSpokenVoice('bot_moh', '252634200001@s.whatsapp.net', 'Safa quruxlay codkaaga waa nabad');
+  const heardBySafa = botPeerRegistry.consumeRecentSpokenVoice('bot_safa', '252634200002@s.whatsapp.net');
+  assert(heardBySafa === 'Safa quruxlay codkaaga waa nabad', `Safa must receive Mohamed's exact spoken voice transcript (got "${heardBySafa}")`);
+
   const singProsody = VoiceReplyService.prosodyForChatEmotion('sing', 'Dayax iyo xiddigo');
   assert(singProsody.rate.startsWith('-') && singProsody.pitch.startsWith('+'), 'Singing prosody should be slower and gently lifted');
 

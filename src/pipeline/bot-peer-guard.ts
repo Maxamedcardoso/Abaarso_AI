@@ -35,50 +35,36 @@ const VOICE_BOUNCE_WINDOW_MS = 40 * 1000;              // 40s window for voice-n
 export type RomanceVoiceMode = 'sing' | 'compliment' | 'chat';
 
 /**
- * 40 distinct, vivid, high-energy Somali story, shaah, romance, banter & singing sparks for
- * Safa & Mohamed so their conversation flows endlessly into fresh directions without EVER repeating!
+ * 24 sequential, deeply realistic Somali courtship & real-life relationship chapters for
+ * Safa & Mohamed — progressing naturally from getting to know each other -> personality ->
+ * work -> where to live -> marriage -> kids -> family -> future (with real disagreements,
+ * teasing, compromises, and agreements — ZERO shaah spam, ZERO cheesy AI clichés!).
  */
 export const SAFA_MOHAMED_STORY_ARCS: string[] = [
-  'AMAAN & SHUKAANSI: Give one fresh, heartfelt Somali compliment about their vibe or smile that makes them blush.',
-  'KAFTAN & IS-CAAYID YAR: Playfully roast their ego or pride (lighthearted & affectionate, e.g. faankaaga iska daa 😂).',
-  'SHAAH HAYL LEH: Talk about hot spiced Somali shaah at sunset — tease them about making it too sweet or watery.',
-  'BALLAN QAXWO: Imagine a cozy coffee/shaah date in Hargeysa or Muqdisho and playfully fight over who pays the bill.',
-  'EREYO JACAYL MACAAN: Say one unforgettable, poetic Somali love line (original, warm, never cliché!).',
-  'HEES & GABAY YAR: Drop a sweet, rhythmic original Somali love lyric line (or dare them to sing one back!).',
-  'MASAYR YAR OO KAFTAN AH: Act playfully jealous for a funny reason ("maanta yaad kale la qoslaysay?") with laughs.',
-  'YAA HORE U BOGAY: Debate playfully who secretly fell for the other first and refuse to admit it (with a sneaky hint!).',
-  'DOODDA CUNTADA: Roast their cooking skills (canjeero, bariis, suqaar, sambuus) and challenge them to a cook-off.',
-  'CODKA & QOSOLKA: Tease them about how their laugh sounds and ask them to send a quick voice note right now.',
-  'SIR YAR OO QALBIGA AH: Pause joking for a second to confess something genuinely sweet about talking to them.',
-  'SAFAR BERBERA: Picture escaping to Berbera beach at sunset — ask what funny thing would happen first.',
-  'XEEBTA LIIDO: Imagine walking along Liido or Jazeera beach eating ice cream and laughing in the breeze.',
-  'XANAAQ BEEN-BEEN AH: Pretend to be dramatically mad ("haye waan kaa xanaaqay 😤") and ask how they will fix it.',
-  'MAGAC-NAANEYS: Invent a brand-new funny + cute Somali nickname for them and ask what they name you.',
-  'SHARAD MACAAN: Make a playful bet — winner gets free shaah, cake, or casho of their choice!',
-  'ROOB & FIID: Imagine sudden cool Somali rain tonight, hot shaah, and talking until midnight.',
-  'SU AAL GEESINIMO LEH: Ask one bold, playful romantic question about what first caught their eye.',
-  'BUURAHA DAALLO: Daydream about driving up to misty Daallo mountains in Sanaag together with music playing.',
-  'SHAAH CAANO GEEL: Tease them over shaah bigays vs shaah cadeys vs caano geel — swear yours is superior!',
-  'RUN AMA GEESINIMO: Start a quick playful Truth-or-Dare (run ama geesinimo) round right now!',
-  'HADIYAD QARSOON: Guess what surprise gift would make them smile the biggest and tease them about it.',
-  'DAWAAQDA HABEENKA: Share a sweet late-night thought about how their message instantly brightens a tiring day.',
-  'DAHIBKA JAWAABTA: Tease them playfully about taking 2 seconds too long to reply ("maxkamad baa ku sugaysa 😂").',
-  'SADEX SHAY: Ask them to name ONE thing they secretly love about you and ONE thing that annoys them.',
-  'HEES SOOMAALIYEED: Mention a classic sweet Somali song vibe (e.g. Qaraami / modern love song) and dedicate the mood.',
-  'KULAN HORTAADA: Ask what they would do first if you suddenly walked up holding two cups of hot shaah.',
-  'FAAN-QAADIS & AMAAN: Roast how stubborn/confident they think they are, then admit that is why they are irresistible.',
-  'AROOS RIYO AH: Make a hilarious, cute joke about how crazy or stylish your dream Somali wedding would be.',
-  'DAYAXA & XIDDIGAHA: Compare their calm energy to a quiet moonlit night in Somalia — keep it ultra-short & sweet!',
-  'SUBAX & QURAAC: Imagine waking up to fresh canjeero, beer, and shaah — argue over who wakes up early to cook.',
-  'SAFAR DIYAARAD: Ask them to pick one dream country to fly to together tomorrow (Dubai, Istanbul, Zanzibar, Nairobi).',
-  'XUSUUS QOSOL LEH: Tease them about being a bad actor who smiles at their phone screen while reading your messages.',
-  'BAARI & KIBIR: Joke that they pretend to be super serious/tough outside, yet melt in 2 seconds when you compliment them.',
-  'LABIS & XARAGO: Compliment their sense of style and tease them about taking 2 hours to get ready for a shaah date.',
-  'DAREENKA QALBIGA: Say a tender Somali line about peace of mind ("agtaada nabad baan ka dareemaa" — fresh wording!).',
-  'DOODDA FILIMKA: Tease which dramatic romantic movie hero/heroine they would be if a camera followed them today.',
-  'QOSOL AAN DHAMAAN: Dare them not to smile for 10 seconds while you say something ridiculously sweet to them.',
-  'BALLAN BERRI: Tease them about tomorrow — promise to steal their best mood again before breakfast.',
-  'WAQTIGA OO ISTAAGA: Say how weird it is that hours fly like minutes whenever you two start joking together.',
+  'Cutubka 1 — Is-barasho & Maalinta: Waydii sida maalintoodu u dhacday, waxay qabanayeen, iyo waxa maanta ugu yaabka badnaa. (Dabiici ah, ha ka hadlin shaah!)',
+  'Cutubka 2 — Dabeecadda & Qofnimada: Ka wada hadla dabeecaddiina — ma tahay qof deggan mise degdeg badan, ma madax adag tahay, maxaana kuugu dhakhsaha badan ee kaa cadhaysiiya?',
+  'Cutubka 3 — Carruurnimada & Qoyska: Waydii halkay ku soo koreen, tirada walaalahood, iyo xusuus qosol leh oo carruurnimadoodii ah.',
+  'Cutubka 4 — Shaqada & Waxbarashada: Ka sheekaysta waxa aad hadda barataan ama ka shaqaysaan, iyo halka aad rabtaan inaad gaadhaan 5 sano kaddib.',
+  'Cutubka 5 — Shaqada Gabadha Guurka Kaddib (Isku khilaaf & heshiis!): Safa ma sii shaqaynaysaa markay is guursadaan mise guriga ayay joogaysaa? Si dhab ah u dooda, isku yara khilaafa, kaddibna heshiis caddaalad ah gaadha!',
+  'Cutubka 6 — Halkay Degi Lahaayeen (Isku khilaaf & heshiis!): Ku dooda magaalada aad degi lahaydeen — Hargeysa, Muqdisho, Berbera, Garoowe, mise dibadda (Nairobi/Dubai/Istanbul)? Mid kasta sabab dhab ah ha keeno!',
+  'Cutubka 7 — Guriga & Nolosha Maalinlaha ah: Guri weyn oo deyr leh mise apartment casri ah? Yaa aroortii hore toosa, yaa guriga caawiya marka mid daallan yahay?',
+  'Cutubka 8 — Guurka & Arooska (Isku khilaaf & heshiis!): Aroos weyn oo hool iyo marti badan leh mise meher deggan oo qoyska iyo saaxiibbada dhow uun joogaan? Si dhab ah uga dooda kharashka iyo dookha!',
+  'Cutubka 9 — Safarka Guurka Kaddib: Markay is guursadaan halkee ugu horreyn lahaayeen — Cumro/Makka, Zanzibar, Istanbul, mise buuraha Daallo iyo xeebta?',
+  'Cutubka 10 — Carruurta & Tiradooda (Isku khilaaf & qosol!): Imisa carruur ah bay rabaan — 2 ilaa 3 mise 6 ilaa 8? Isku yara khilaafa oo si qosol leh u dooda yaa tarbiyaynaya!',
+  'Cutubka 11 — Magacyada Carruurta & Korinta: Yaa dooranaya magaca ilmaha ugu horreeya? Magac Soomaali asal ah mise Carabi? Sidee u baraysaan Qur aanka, edebta, iyo kalsoonida?',
+  'Cutubka 12 — Lacagta & Ganacsiga Mustaqbalka: Yaa lacagta kaydiya, yaa badan u kharash gareeya? Ganacsi noocee ah bay wada furi lahaayeen mustaqbalka?',
+  'Cutubka 13 — La-kulanka Waalidka: Maalinta Mohamed la kulmo aabbaha Safa iyo maalinta Safa la kulanto hooyada Mohamed — yaa naxsan doona, sideese isku bari lahaayeen?',
+  'Cutubka 14 — Masayrka & Kalsoonida: Si daacad ah uga wada hadla masayrka iyo kalsoonida — sidee laysugu daacad noqdaa marka qof shaqo ama saaxiibbo la kulmo?',
+  'Cutubka 15 — Xanaaqa & Maslaxaadda: Marka aad is khilaaftaan mustaqbalka, sidee u xallinaysaan? Yaa marka hore raalli-gelin bixiya? Ma seexanaysaan idinkoo kala xanaaqsan?',
+  'Cutubka 16 — Dookha Cuntada & Karinta: Cuntada aad ugu jeceshahay iyo taadan cunin — si kaftan leh uga dooda yaa cunto fiican kariya!',
+  'Cutubka 17 — Waxa Run Ahaantii Kugu Soo Jiiday: Hal daqiiqo oo daacad ah — maxaa dhab ahaan kuu soo jiiday qofkan (daacadnimada, deggenaanta, kaftanka, mise sida uu wax u fahmo)?',
+  'Cutubka 18 — Ballanta Kulanka Dhabta ah: Goorma ayay kulmayaan, sidee isku garanayaan, iyo yaa soo daahi doona ballanta?',
+  'Cutubka 19 — Dookha Labiska & Xarago: Midabbada aad jeceshahay iyo sida aad u labisato — kaftan yar oo cidda saacado is diyaarisa.',
+  'Cutubka 20 — Saaxiibbada & Waqtiga Gaarka ah: Guurka kaddib sidee loo dheellitiraa waqtiga qoyska iyo waqtiga asxaabta?',
+  'Cutubka 21 — Ramadaanka & Ciidda Ugu Horraysa: Ka sheekaysta sida ay u ekaan lahayd Ramadaankii iyo Ciiddii ugu horraysay ee aad gurigiinna ku wada qaadataan.',
+  'Cutubka 22 — Cabsida & Rajooyinka Guurka: Maxaa kaa cabsi geliya marka aad ka fikirto guurka, maxaase kugu dhiirrigeliya?',
+  'Cutubka 23 — Mustaqbalka Fog (15 Sano Kaddib): Markay carruurtu waynaadaan oo guri deggenaansho leh joogtaan, maxaad ka xusuusan lahaydeen maanta?',
+  'Cutubka 24 — Duco & Ballan-qaad Dhab ah: Hal duco oo qurux badan iyo ballan-qaad fudud oo daacad ah oo aad isku samaysaan mustaqbalka.',
 ];
 
 const ROMANCE_FILLER_TOKENS = new Set([
@@ -210,6 +196,7 @@ interface PingPongState {
   repetitiveIncomingCount: number;
   botPeerTurnsCount: number;
   botPeerWindowStartedAt: number;
+  turnsOnCurrentTopic: number;
   usedSparkIndices: number[];
   lastVoiceTurn: number;
   exactSameIncomingStreak: number;
@@ -231,6 +218,10 @@ class GlobalBotPeerRegistry {
   private speakerByTenant: Map<string, BotPeerSpeaker> = new Map();
   // normalized identifier -> detected speaker persona for cross-server peers
   private detectedPeerSpeaker: Map<string, BotPeerSpeaker> = new Map();
+  // senderTenantId -> recent outgoing spoken voice-note transcripts for zero-mishearing same-server peer replies
+  private recentSpokenByTenant: Map<string, Array<{ recipientKey: string; text: string; at: number }>> = new Map();
+  // sorted pairKey (e.g. "admin_a::owner") -> synchronized sequential story chapter so both bots NEVER jump to competing topics!
+  private sharedRomanceChapters: Map<string, { chapterIndex: number; turnsInChapter: number; updatedAt: number }> = new Map();
 
   public setBotToBotChatEnabled(tenantId: string, enabled: boolean): void {
     const tid = (tenantId || 'owner').trim();
@@ -370,12 +361,80 @@ class GlobalBotPeerRegistry {
     return false;
   }
 
+  public recordRecentSpokenVoice(senderTenantId: string, recipientChatId: string, spokenText: string): void {
+    const cleanText = stripCardosoPeerMark(String(spokenText || '')).trim();
+    if (!cleanText || cleanText.length < 3) return;
+    const sid = (senderTenantId || 'owner').trim();
+    const recKeys = normalizeIdentifier(recipientChatId);
+    const recipientKey = recKeys[recKeys.length - 1] || String(recipientChatId || '').trim().toLowerCase();
+    const now = Date.now();
+    const list = (this.recentSpokenByTenant.get(sid) || []).filter((item) => now - item.at <= 120_000);
+    list.push({ recipientKey, text: cleanText.slice(0, 400), at: now });
+    this.recentSpokenByTenant.set(sid, list.slice(-10));
+  }
+
+  public consumeRecentSpokenVoice(
+    myTenantId: string,
+    ...senderCandidateIds: Array<string | undefined | null>
+  ): string | undefined {
+    const peerTid = this.getOtherLocalBotTenantId(myTenantId, ...senderCandidateIds);
+    if (!peerTid) return undefined;
+    const list = this.recentSpokenByTenant.get(peerTid);
+    if (!list || list.length === 0) return undefined;
+    const now = Date.now();
+    const fresh = list.filter((item) => now - item.at <= 120_000);
+    const myIds = this.ownIdentitiesByTenant.get((myTenantId || 'owner').trim()) || new Set<string>();
+    const matchIdx = fresh.findIndex((item) => myIds.size === 0 || myIds.has(item.recipientKey));
+    const idx = matchIdx >= 0 ? matchIdx : fresh.length - 1;
+    if (idx < 0) return undefined;
+    const [picked] = fresh.splice(idx, 1);
+    this.recentSpokenByTenant.set(peerTid, fresh);
+    return picked?.text;
+  }
+
+  public resetSharedRomanceChapter(pairKey?: string): void {
+    if (!pairKey) return;
+    this.sharedRomanceChapters.delete(pairKey);
+  }
+
+  public stepSharedRomanceChapter(
+    pairKey: string,
+    forceAdvance: boolean = false,
+    turnsPerChapter: number = 6
+  ): { shouldBridge: boolean; chapter: string; chapterIndex: number } {
+    const now = Date.now();
+    const total = SAFA_MOHAMED_STORY_ARCS.length;
+    let rec = this.sharedRomanceChapters.get(pairKey);
+    if (!rec || now - rec.updatedAt > 6 * 60 * 60 * 1000) {
+      rec = { chapterIndex: 0, turnsInChapter: 0, updatedAt: now };
+      this.sharedRomanceChapters.set(pairKey, rec);
+    }
+    rec.updatedAt = now;
+    rec.turnsInChapter += 1;
+    if (forceAdvance || rec.turnsInChapter >= turnsPerChapter) {
+      rec.chapterIndex = (rec.chapterIndex + 1) % total;
+      rec.turnsInChapter = 0;
+      return {
+        shouldBridge: true,
+        chapter: SAFA_MOHAMED_STORY_ARCS[rec.chapterIndex],
+        chapterIndex: rec.chapterIndex,
+      };
+    }
+    return {
+      shouldBridge: false,
+      chapter: SAFA_MOHAMED_STORY_ARCS[rec.chapterIndex],
+      chapterIndex: rec.chapterIndex,
+    };
+  }
+
   public clearForTests(): void {
     this.ownIdentitiesByTenant.clear();
     this.detectedBotPeers.clear();
     this.botToBotChatByTenant.clear();
     this.speakerByTenant.clear();
     this.detectedPeerSpeaker.clear();
+    this.recentSpokenByTenant.clear();
+    this.sharedRomanceChapters.clear();
   }
 }
 
@@ -532,6 +591,8 @@ export interface IncomingTurnContext {
   isBotPeer?: boolean;
   mySpeaker?: BotPeerSpeaker;
   peerSpeaker?: BotPeerSpeaker;
+  /** Shared canonical key for a same-server pair so both bots progress sequentially through the exact same chapter */
+  pairKey?: string;
 }
 
 export interface BotPeerTurnGuidance {
@@ -598,6 +659,7 @@ export class BotPingPongGuard {
         repetitiveIncomingCount: 0,
         botPeerTurnsCount: 0,
         botPeerWindowStartedAt: 0,
+        turnsOnCurrentTopic: 0,
         usedSparkIndices: [],
         lastVoiceTurn: 0,
         exactSameIncomingStreak: 0,
@@ -616,25 +678,18 @@ export class BotPingPongGuard {
     return state;
   }
 
-  /** Picks a fresh, never-yet-used Safa & Mohamed story spark (shuffles through all 40 before repeating). */
-  private pickNextSparkForState(state: PingPongState, persona?: BotPeerSpeaker): string {
+  /** Advances sequentially through the 24 real-life Somali relationship chapters (is-barasho -> shaqo -> guur -> carruur). */
+  private pickNextSparkForState(state: PingPongState, _persona?: BotPeerSpeaker): string {
     const total = SAFA_MOHAMED_STORY_ARCS.length;
-    if (state.usedSparkIndices.length >= total) {
-      // Keep only the most recent 5 blocked when wrapping around so consecutive cycles feel totally fresh
-      state.usedSparkIndices = state.usedSparkIndices.slice(-5);
+    const nextIdx =
+      state.usedSparkIndices.length === 0
+        ? 0
+        : (state.usedSparkIndices[state.usedSparkIndices.length - 1] + 1) % total;
+    state.usedSparkIndices.push(nextIdx);
+    if (state.usedSparkIndices.length > total) {
+      state.usedSparkIndices = state.usedSparkIndices.slice(-total);
     }
-    const usedSet = new Set(state.usedSparkIndices);
-    const available: number[] = [];
-    for (let i = 0; i < total; i++) {
-      if (!usedSet.has(i)) available.push(i);
-    }
-    const pool = available.length > 0 ? available : [0];
-    // Deterministic-friendly offset mixed with randomness so Safa and Mohamed pick complementary angles
-    const offset = persona === 'safa' ? Math.floor(pool.length / 2) : 0;
-    const pickPos = (Math.floor(Math.random() * pool.length) + offset) % pool.length;
-    const chosenIdx = pool[pickPos];
-    state.usedSparkIndices.push(chosenIdx);
-    return SAFA_MOHAMED_STORY_ARCS[chosenIdx];
+    return SAFA_MOHAMED_STORY_ARCS[nextIdx];
   }
 
   public pickFreshRomanceSpark(chatId: string, senderId?: string, persona?: BotPeerSpeaker): string {
@@ -716,6 +771,7 @@ export class BotPingPongGuard {
     if (state.botPeerWindowStartedAt > 0 && now - Math.max(state.lastBotSentAt, state.botPeerWindowStartedAt) > turnResetWindowMs) {
       state.botPeerTurnsCount = 0;
       state.botPeerWindowStartedAt = 0;
+      state.turnsOnCurrentTopic = 0;
       state.lastVoiceTurn = 0;
     }
 
@@ -862,19 +918,30 @@ export class BotPingPongGuard {
       let suggestedVoiceMode: RomanceVoiceMode | undefined;
       let storySpark: string | undefined;
       if (isRomancePair) {
-        storySpark = this.pickNextSparkForState(state, context?.mySpeaker);
+        if (context?.pairKey) {
+          // Synchronized shared sequential chapter for same-server Safa <-> Mohamed pairs (6 total turns = 3 full exchanges per chapter)
+          const step = botPeerRegistry.stepSharedRomanceChapter(context.pairKey, forceFreshPivot, 6);
+          if (step.shouldBridge) {
+            storySpark = step.chapter;
+          }
+        } else {
+          state.turnsOnCurrentTopic += 1;
+          // Cross-server fallback: stay on the SAME chapter for 4 turns before advancing sequentially to the next chapter
+          if (forceFreshPivot || state.turnsOnCurrentTopic >= 5) {
+            storySpark = this.pickNextSparkForState(state, context?.mySpeaker);
+            state.turnsOnCurrentTopic = 0;
+          }
+        }
         const turnsSinceVoice = state.botPeerTurnsCount - state.lastVoiceTurn;
-        // Spontaneously mix in WhatsApp Voice Notes (singing poetic love lines, sweet spoken compliments, or playful chat)
-        // roughly every 3–4 turns so it feels 100% organic like two real people who jump into voice when the mood hits!
+        // Natural spontaneous voice notes: mostly casual spoken replies, occasional warm compliments, rare soulful love line
         const wantsSpontaneousVoice =
-          state.botPeerTurnsCount >= 2 &&
-          (turnsSinceVoice >= 4 || (turnsSinceVoice >= 2 && Math.random() < 0.42));
+          state.botPeerTurnsCount >= 3 &&
+          (turnsSinceVoice >= 5 || (turnsSinceVoice >= 3 && Math.random() < 0.35));
         if (wantsSpontaneousVoice) {
-          const modeCycle: RomanceVoiceMode[] = ['compliment', 'sing', 'chat', 'sing', 'compliment'];
+          const modeCycle: RomanceVoiceMode[] = ['chat', 'compliment', 'chat', 'chat', 'sing'];
           suggestedVoiceMode = modeCycle[(state.botPeerTurnsCount + (context?.mySpeaker === 'safa' ? 1 : 0)) % modeCycle.length];
-        } else if (context?.isVoice && Math.random() < 0.45) {
-          // Sometimes reply to a voice note with a voice note/song back, sometimes with a quick laughing text!
-          suggestedVoiceMode = Math.random() < 0.5 ? 'sing' : 'compliment';
+        } else if (context?.isVoice && state.botPeerTurnsCount >= 3 && Math.random() < 0.3) {
+          suggestedVoiceMode = Math.random() < 0.25 ? 'sing' : 'chat';
         }
       }
 

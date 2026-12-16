@@ -204,15 +204,30 @@ export function sanitizeGenderedSomaliReply(
     (_m, offset) => (offset === 0 ? (gender === 'female' ? 'Walaal' : 'Walaal') : safeTerm)
   );
 
-  // 2. For female or unknown gender: NEVER allow male-only vocatives ("sxb", "bro", "nin rag ah", "waar ...")
+  // 2. For female or unknown gender: NEVER allow male-only vocatives ("sxb", "bro", "nin rag ah", "waar ...", "doqonoow", "beenlow", etc.)
   if (gender === 'female' || gender === 'unknown') {
     out = out.replace(/\b(?:waa?r)\s+(?:sxb|sxp|bro|dude|walaal|wll)\b/gi, femaleVoc);
     out = out.replace(/\bnin\s+rag\s+ah\b/gi, 'qof fiican');
     out = out.replace(/\b(?:sxb|sxp|sxbo|saaxiibow)\b/gi, femaleVoc);
     out = out.replace(/\b(?:bro|dude)\b/gi, safeTerm);
+    if (gender === 'female') {
+      out = out
+        .replace(/\bdoqon(?:yaho+w|yo+w|o+w)\b/gi, 'doqonyahay')
+        .replace(/\bbeen(?:lo+w|alyo+w)\b/gi, 'beenlay')
+        .replace(/\bquruxlo+w\b/gi, 'quruxlay')
+        .replace(/\bmacaano+w\b/gi, 'macaanto')
+        .replace(/\bxabiibi+\b/gi, 'xabiibti')
+        .replace(/\baboowe\b/gi, 'macaanto');
+    }
   } else if (gender === 'male') {
-    // Never accidentally call a confirmed man "abaayo"
-    out = out.replace(/\babaayo(?:\s+macaan)?\b/gi, 'walaal');
+    // Never accidentally call a confirmed man "abaayo" or female-only vocatives
+    out = out
+      .replace(/\babaayo(?:\s+macaan)?\b/gi, 'walaal')
+      .replace(/\bdoqon(?:yahay|e+y)\b/gi, 'doqonyahow')
+      .replace(/\bbeen(?:lay|le+y)\b/gi, 'beenlow')
+      .replace(/\bqurux(?:lay|le+y)\b/gi, 'quruxlow')
+      .replace(/\bmacaanto+y?\b/gi, 'macaanow')
+      .replace(/\bxabiibti+\b/gi, 'xabiibi');
   }
 
   // Clean up accidental double/adjacent vocatives ("walaal walaal", "walaal abaayo", "walaal sxb") and spacing
@@ -225,6 +240,66 @@ export function sanitizeGenderedSomaliReply(
     .trim();
 
   return out;
+}
+
+/**
+ * Strict Somali gender-agreement guard for Safa (female) <-> Mohamed (male) romance/banter mode.
+ * Guarantees Mohamed (speaking in Muuse's male voice) NEVER addresses Safa with male vocatives
+ * ("doqonoow", "doqonyahow", "beenlow", "xabiibi", "boqor", "macaanow", "sxb", "man"), and
+ * Safa (speaking in Ubax's female voice) NEVER addresses Mohamed with female vocatives
+ * ("doqonyahay", "beenlay", "xabiibti", "boqorad", "macaanto", "abaayo").
+ */
+export function enforceRomanceGenderSomali(text: string, speakerPersona: 'safa' | 'mohamed'): string {
+  if (!text || text.trim().length < 2) return text;
+  let out = text;
+
+  if (speakerPersona === 'mohamed') {
+    // Mohamed (MAN) talking to Safa (WOMAN) — strictly feminine vocatives only!
+    out = out
+      .replace(/\b(?:waa?r\s+)?(?:nin[\s-]*yaho+w|nin[\s-]*yo+w|niyo+w|niyaho+w)\b/gi, 'macaanto')
+      .replace(/\bdoqon(?:yaho+w|yo+w|o+w)\b/gi, 'doqonyahay')
+      .replace(/\bnacas(?:yaho+w|yo+w|o+w)\b/gi, 'doqonyahay')
+      .replace(/\bbeen(?:lo+w|alyo+w|ale)\b/gi, 'beenlay')
+      .replace(/\bquruxlo+w\b/gi, 'quruxlay')
+      .replace(/\bfaanlo+w\b/gi, 'faanlay')
+      .replace(/\bkibirlo+w\b/gi, 'kibirlay')
+      .replace(/\b(?:macaano+w|mcno+w|mcn)\b/gi, 'macaanto')
+      .replace(/\bboqoro+w\b/gi, 'boqorad')
+      .replace(/\bboqor\b/gi, 'boqorad')
+      .replace(/\bxabiibi+(?:gayga)?\b/gi, 'xabiibti')
+      .replace(/\baboowe(?:\s+macaan)?\b/gi, 'macaanto')
+      .replace(/\bgacaliye(?:hayga)?\b/gi, 'gacaliso')
+      .replace(/\bgeesiyo+w\b/gi, 'quruxlay')
+      .replace(/\binaadeero+w\b/gi, 'quruxlay')
+      .replace(/\bwiilyaho+w\b/gi, 'gabadhyahay')
+      .replace(/\b(?:sxb|sxp|sxbo|saaxiibow|saaxiib|bro|dude|man)\b/gi, 'macaanto')
+      .replace(/\b(?:walaal|wll|wlo)\b/gi, 'macaanto');
+  } else {
+    // Safa (WOMAN) talking to Mohamed (MAN) — strictly masculine vocatives only!
+    out = out
+      .replace(/\b(?:waa?r\s+)?(?:nin[\s-]*yaho+w|nin[\s-]*yo+w|niyo+w|niyaho+w)\b/gi, 'macaanow')
+      .replace(/\bdoqon(?:yahay|e+y)\b/gi, 'doqonyahow')
+      .replace(/\bnacas(?:yahay|e+y)\b/gi, 'doqonyahow')
+      .replace(/\bbeen(?:lay|le+y)\b/gi, 'beenlow')
+      .replace(/\bqurux(?:lay|le+y)\b/gi, 'quruxlow')
+      .replace(/\bfaan(?:lay|le+y)\b/gi, 'faanlow')
+      .replace(/\bkibir(?:lay|le+y)\b/gi, 'kibirlow')
+      .replace(/\bindha[\s-]*deeralay\b/gi, 'quruxlow')
+      .replace(/\b(?:macaanto+y?|macaane+y|mcnto|mcn)\b/gi, 'macaanow')
+      .replace(/\bboqorad(?:dayda|da)?\b/gi, 'boqor')
+      .replace(/\bxabiibti+(?:gayda|dayda)?\b/gi, 'xabiibi')
+      .replace(/\babaayo(?:\s+macaan)?\b/gi, 'macaanow')
+      .replace(/\bgacaliso(?:dayda)?\b/gi, 'gacaliye')
+      .replace(/\bgacalisadayda\b/gi, 'gacaliyahayga')
+      .replace(/\b(?:gabadhyahay|gabaryahay|gabareey)\b/gi, 'wiilyahow')
+      .replace(/\b(?:sxb|sxp|walaal|wll|wlo)\b/gi, 'macaanow');
+  }
+
+  return out
+    .replace(/\b(macaanto|macaanow|quruxlay|quruxlow|doqonyahay|doqonyahow)\s+\1\b/gi, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,!?.،؟])/g, '$1')
+    .trim();
 }
 
 /**
@@ -363,42 +438,42 @@ export function detectInstantGreetingReply(text: string, context?: GreetingConte
   const GREETING_PAIRS: Array<[RegExp, string[]]> = [
     // Saliga Nabiga (SCW - Sallallaahu Calayhi Wasallam) — STRICT: Never reply with WCS!
     [/^(s[\s.]*c[\s.]*w|scw|sallallahu\s*calayhi\s*wasallam|calayhi\s*salaatu\s*wasalaam|nnkh)(\s+(sxb|wll|walaal|nabiga|rasuulka))?$/i,
-     ['Sallallaahu Calayhi Wasallam ﷺ', 'SCW ﷺ', 'SCW — Calayhi Salaatu Wasalaam ﷺ']],
+      ['Sallallaahu Calayhi Wasallam ﷺ', 'SCW ﷺ', 'SCW — Calayhi Salaatu Wasalaam ﷺ']],
 
     // Combined salam + check-in ("asc sxb iska wrn")
     [/^(?:assalaamu?\s*calaykum|asalamu?\s*calaykum|a[\s.]*s[\s.]*c|asc|salaam)(?:\s+(?:sxb|sxp|wll|wlo|walaal|abaayo|bro))?\s+(?:iska\s*warr?an|iskawarr?an|iska\s*wrn|ii?\s*warr?an|iwaran|iwrn|sidee?d?\s*tahay|see\s*tahy|see\s*tahay)$/i,
-     ['Wcs, alx adna?', 'Wcs, nabad adna?']],
+      ['Wcs, alx adna?', 'Wcs, nabad adna?']],
 
     // Islamic greetings ("asc" -> "Wcs")
     [/^(?:assalaamu?\s*calaykum|asalamu?\s*calaykum|a[\s.]*s[\s.]*c|asc|salaam(?:u?\s*(?:calaykum)?)?|al[\s-]?salaam[\s-]?calaykum|alsalamu\s+alaykum)(?:\s+warahmatullahi(?:\s+wabarakaatuh)?)?(?:\s+(?:sxb|sxp|wll|wlo|walaal|abaayo|bro))?$/i,
-     ['Wcs']],
+      ['Wcs']],
 
     // Reply to wcs
     [/^(?:wa[\s.]*calaykum[\s.]*salaam?|w[\s.]*c[\s.]*s|wcs)(?:\s+warahmatullahi.*)?(?:\s+(?:sxb|wll|walaal))?$/i,
-     ['Iwaran?', 'See tahay?', 'Alx, adna?']],
+      ['Iwaran?', 'See tahay?', 'Alx, adna?']],
 
     // Goodbyes / Farewells (ultra-short, zero trailing questions)
     [/^(?:macasalaam[ao]|macasalaama|nabad[\s-]?gelyo|is\s*arag\s*dambe|ha\s*isku\s*aragno|bye+|goodbye|good\s*bye|bye\s*bye|ok\s*bye|okay\s*bye|haye\s*bye|hye\s*bye|haye\s*nabad[\s-]?gelyo|hye\s*nabad[\s-]?gelyo|haye\s*macasalaam[ao]|hye\s*macasalaam[ao])(?:\s+(?:sxb|sxp|wll|walaal|abaayo|abti|inaadeer|saaxiib|bro))?[.!👋]*$/i,
-     ['Nabad gelyo 👋', 'Haye 👋', 'Macasalaama']],
+      ['Nabad gelyo 👋', 'Haye 👋', 'Macasalaama']],
 
     // Somali check-ins ("iwaran" -> "Alx adna?")
     [/^(?:nabad[\s-]?miyaa)$/i,
-     ['Alx adna?', 'Nabad, adna?']],
+      ['Alx adna?', 'Nabad, adna?']],
 
     [/^(?:iska\s*warr?an|iskawarr?an|iska\s*wrn|warr?an|ii?\s*warr?an|iwaran|iwrn|sidee?d?\s*tahay|see\s*tahy|see\s*tahay)(?:\s+(?:sxb|sxp|wll|wlo|walaal|abaayo|bro))?(\?)?$/i,
-     ['Alx adna?', 'Alx, adna?', 'Nabad, adna?']],
+      ['Alx adna?', 'Alx, adna?', 'Nabad, adna?']],
 
     // Hi / Hello / Hey
     [/^(?:hi+|hey+|hello+|helo|howdy)(?:\s+(?:there|bro|man))?[.!]?$/i,
-     ['Hey', 'Hi', 'Yo']],
+      ['Hey', 'Hi', 'Yo']],
 
     // Somali time-of-day greetings
     [/^(?:subax\s*wanaagsan|subax[\s-]?nabad)$/i,
-     ['Subax wanaagsan', 'Subax nabad']],
+      ['Subax wanaagsan', 'Subax nabad']],
     [/^(?:galab\s*wanaagsan|galab[\s-]?nabad)$/i,
-     ['Galab wanaagsan']],
+      ['Galab wanaagsan']],
     [/^(?:habeenimo\s*wanaagsan|habeenkii\s*wanaagsan)$/i,
-     ['Habeen wanaagsan']],
+      ['Habeen wanaagsan']],
   ];
 
   for (const [pattern, replies] of GREETING_PAIRS) {

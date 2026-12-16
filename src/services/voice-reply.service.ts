@@ -234,12 +234,18 @@ export class VoiceReplyService {
         .replace(/\bswt\b/gi, 'Subxaanahu wa tacaalaa')
         .replace(/\bcsw\b|\bsaw\b/gi, 'Calayhi salaatu wa salaam');
 
-      // 2. Expand common Somali chat abbreviations
+      // 2. Expand common Somali chat abbreviations (so TTS never misreads "mcn" as "man" or "kkkk" as letters!)
       clean = clean
-        .replace(/\bsxb\b/gi, 'saaxiib')
+        .replace(/\bsxpyl\b/gi, 'saaxiibbayaal')
+        .replace(/\bsxb\b|\bsxp\b/gi, 'saaxiib')
         .replace(/\bsxbo\b/gi, 'saaxiibow')
         .replace(/\bwll\b|\bwlo\b/gi, 'walaal')
-        .replace(/\bmcaan\b/gi, 'macaan')
+        .replace(/\bwlhi\b|\bwllhi\b/gi, 'wallaahi')
+        .replace(/\bhye\b/gi, 'haye')
+        .replace(/\bmcnto\b/gi, 'macaanto')
+        .replace(/\bmcno+w\b/gi, 'macaanow')
+        .replace(/\bmcn\b|\bmcaan\b/gi, 'macaan')
+        .replace(/\bk{3,}\b/gi, 'haa haa haa')
         .replace(/\bpls\b|\bplz\b/gi, 'fadlan')
         .replace(/\btnx\b|\bthx\b/gi, 'mahadsanid');
 

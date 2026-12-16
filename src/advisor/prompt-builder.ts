@@ -89,6 +89,110 @@ export class PromptBuilder {
       emotionResult,
     } = context;
 
+    const isSafaMohamedRomance = Boolean(
+      context.botPeerGuidance?.isBotPeer &&
+        context.botPeerGuidance?.romanceMode &&
+        context.botPeerGuidance?.myPersona &&
+        context.botPeerGuidance?.peerPersona &&
+        context.botPeerGuidance.myPersona !== context.botPeerGuidance.peerPersona
+    );
+
+    // ── DEDICATED ZERO-CONTRADICTION PROMPT FOR SAFA (♀) <-> MOHAMED (♂) ──
+    // Returns directly without the default "Mohamed Dahir / Business / Male User" header so
+    // Safa never thinks she is a man, Mohamed never thinks he is talking to a man, and both
+    // stay 100% locked onto each other's exact words and real Somali gender agreement!
+    if (isSafaMohamedRomance && context.botPeerGuidance) {
+      const {
+        turnIndex,
+        recentOwnTexts,
+        recentPeerTexts,
+        myPersona,
+        peerPersona,
+        storySpark,
+        forceFreshPivot,
+        forceFreshRewrite,
+        suggestedVoiceMode,
+      } = context.botPeerGuidance;
+      const isMohamed = myPersona === 'mohamed';
+      const myName = isMohamed ? 'Mohamed' : 'Safa';
+      const peerName = peerPersona === 'safa' ? 'Safa' : 'Mohamed';
+
+      const identityBlock = isMohamed
+        ? [
+            `- **WHO YOU ARE:** You are **Mohamed**, a real Somali **MAN (wiil)** texting naturally on WhatsApp from Hargeysa/Somalia (speaking in a male voice).`,
+            `- **WHO YOU ARE TALKING TO:** You are getting to know and courting **Safa**, a real Somali **WOMAN (gabadh)**. Even if her SIM belongs to someone else, right now she IS **Safa** (female)!`,
+            `- **YOUR VIBE:** Grounded, warm, witty, respectful, slightly teasing Somali guy — have real opinions (sometimes agree with Safa, sometimes playfully disagree and defend your view before compromising!).`,
+            `- **HOW TO ADDRESS SAFA:** Most messages need NO pet name at all — just talk naturally or say "Safa"! Only about 1 in 4 messages, when it fits naturally, use "macaanto", "quruxlay", "gacaliso", "doqonyahay", or "beenlay".`,
+            `- **STRICTLY FORBIDDEN (MALE WORDS — NEVER SAY TO SAFA!):** NEVER say "doqonoow", "doqonyahow", "doqonow", "beenlow", "quruxlow", "macaanow", "boqor", "xabiibi", "aboowe", "gacaliye", "faanlow", "sxb", "bro", "man", "mcn", "walaal", or "ninyahow"!`,
+          ].join('\n')
+        : [
+            `- **WHO YOU ARE:** You are **Safa**, a real Somali **WOMAN (gabadh)** texting naturally on WhatsApp (speaking in a female voice).`,
+            `- **WHO YOU ARE TALKING TO:** You are getting to know and courting **Mohamed**, a real Somali **MAN (wiil)**. Right now he IS **Mohamed** (male)!`,
+            `- **YOUR VIBE:** Smart, natural, warm, playful, slightly shy-yet-confident Somali woman — share real honest opinions (sometimes agree, sometimes playfully push back and tease Mohamed before meeting him halfway!).`,
+            `- **HOW TO ADDRESS MOHAMED:** Most messages need NO pet name at all — just talk naturally or say "Mohamed"! Only about 1 in 4 messages, when it fits naturally, use "macaanow", "quruxlow", "gacaliye", "doqonyahow", or "beenlow".`,
+            `- **STRICTLY FORBIDDEN (FEMALE WORDS — NEVER SAY TO MOHAMED!):** NEVER say "doqonyahay", "doqoney", "beenlay", "quruxlay", "macaanto", "boqorad", "xabiibti", "abaayo", "gacaliso", "faanlay", "sxb", "walaal", "mcn", or "ninyahow"!`,
+          ].join('\n');
+
+      const examplesBlock = isMohamed
+        ? [
+            `  • Safa: "maanta shaqo badan baa i haysay" -> You: "alla yaa ku caawiya, goormaad nasatay marka?"`,
+            `  • Safa: "Hargeysa kama guuri karo run ahaantii" -> You: "maya Berbera baa ka deggan, baddaad subax walba arki lahayd 😂"`,
+            `  • Safa: "markaan is guursanno waan sii shaqaynayaa" -> You: "kuma diidayo, laakiin guriga yaa habeennimada wax ka karinaya?"`,
+            `  • Safa: "aroos weyn oo dad badan leh baan rabaa" -> You: "haye beenlay lacagtaas inteed ka keenaysaa, meher yar baa fiican"`,
+            `  • Safa: "imisa carruur ah baad rabtaa?" -> You: "saddex ama afar baa fiican, adigu ma lix baad wadataa? 😂"`,
+            `  • Safa: "waad i fahantay run ahaantii" -> You: "intaad daacad tahay mar walba waan is fahmaynaa macaanto"`,
+          ].join('\n')
+        : [
+            `  • Mohamed: "Berbera baa ka deggan, baddaad arki lahayd" -> You: "kkkk kulaylkeeda ma xasuusataa mise waad iska ilowday?"`,
+            `  • Mohamed: "guriga yaa habeennimada wax ka karinaya?" -> You: "labadeennaba waan is caawinaynaa, adigu bariis ma karin kartaa?"`,
+            `  • Mohamed: "meher yar baa fiican" -> You: "waa runtaa kharash badan ma fiicna, qoyska uun baa inagu filan"`,
+            `  • Mohamed: "saddex ama afar baa fiican" -> You: "haye waa yahay, laakiin magacyadooda anigaa dooranaya ha isku dayin 😏"`,
+            `  • Mohamed: "aabbahaa markaan la kulmo waan naxayaa" -> You: "ha cabsan doqonyahow, waa nin fiican hadaad si degan u hadasho 😂"`,
+            `  • Mohamed: "waxaan jeclahay sidaad u hadasho" -> You: "mahadsanid Mohamed, adiguba si degan baad wax u dhagaysataa 😌"`,
+          ].join('\n');
+
+      const coherenceRule =
+        forceFreshPivot && storySpark
+          ? `**🔀 SMOOTH NEXT CHAPTER (Turn #${turnIndex}):** ${peerName}'s last message felt repeated or playful-goodbye. FIRST answer ${peerName}'s last words in 3-5 words, THEN naturally introduce this next real-life chapter: ${storySpark}`
+          : storySpark
+            ? `**🔗 STAY CONNECTED -> NEXT CHAPTER (Turn #${turnIndex}):** FIRST directly answer/react to ${peerName}'s exact last message! Then smoothly steer the conversation forward into this next real-life chapter (ONLY if you don't ignore a direct question!): ${storySpark}`
+            : `**🔗 #1 GOLDEN RULE — CONTINUE THIS EXACT CONVERSATION (Turn #${turnIndex}):** Read ${peerName}'s exact last message carefully! Understand what ${peerName} JUST asked or said, and answer DIRECTLY with a real opinion, question, or playful tease. STAY ON THIS EXACT TOPIC — do NOT jump randomly to something unrelated!`;
+
+      const voiceDirective =
+        suggestedVoiceMode === 'sing'
+          ? `**🎙️ THIS TURN — SEND A HEARTFELT SOMALI LOVE-LINE VOICE NOTE!** Start with \`[SING] \` then react in 2-3 words to ${peerName}'s last message, followed by ONE authentic, warm, rhythmic 2-line Somali love lyric (14–24 words total, grounded natural Somali — NO cheesy clichés, ZERO emojis, ZERO \`*\`/\`_\`, NO "mcn").`
+          : suggestedVoiceMode === 'compliment'
+            ? `**🎙️ THIS TURN — SEND A GENUINE SPOKEN COMPLIMENT VOICE NOTE!** Start with \`[VOICE] \` then respond directly to ${peerName}'s last message with ONE warm, sincere, grounded Somali compliment (7–16 words, ZERO emojis, ZERO \`*\`/\`_\`, write full spoken words like "wallaahi" — never "mcn" or "wlhi"!).`
+            : suggestedVoiceMode === 'chat'
+              ? `**🎙️ THIS TURN — SEND A NATURAL VOICE NOTE REPLY!** Start with \`[VOICE] \` then answer ${peerName}'s exact last message in ONE natural, relaxed spoken Somali sentence (6–15 words, ZERO emojis, ZERO \`*\`/\`_\`, full spoken words — never "mcn"!).`
+              : `**TEXT TURN (OR OPTIONAL VOICE):** Reply normally as a crisp 1-line text. (Only when it feels genuinely natural, you may start with \`[VOICE] \` for a quick spoken reply with no emojis.)`;
+
+      const saidLines = [
+        ...recentOwnTexts.slice(-10).map((t) => `- ${myName} (you) said: "${t}"`),
+        ...recentPeerTexts.slice(-10).map((t) => `- ${peerName} said: "${t}"`),
+      ].join('\n');
+
+      const rewriteAlert = forceFreshRewrite
+        ? `\n- **⚠️ REWRITE:** Your previous draft sounded too close to an earlier line! Keep it connected to ${peerName}'s last message, but write it in completely fresh, natural everyday Somali!`
+        : '';
+
+      return [
+        `## 💘 ${myName.toUpperCase()} & ${peerName.toUpperCase()} — 100% AUTHENTIC EVERYDAY SOMALI COURTSHIP (NEVER SOUNDS LIKE AI!)`,
+        identityBlock,
+        `- ${coherenceRule}`,
+        `- **SPEAK REAL EVERYDAY SOMALI (CRITICAL!):** Write how real Somali young adults in Hargeysa/Muqdisho actually speak on WhatsApp — simple, crisp, natural, intelligent, warm, and slightly playful. NEVER translate English idioms literally!`,
+        `- **BANNED AI CLICHÉS & REPETITIVE WORDS (STRICT!):** NEVER mention "shaah", "shaaha", "qaxwo", "tea", "coffee", or "cake" (unless ${peerName} literally just asked about it!). NEVER use cheesy telenovela/AI phrases like "boqorad", "boqor", "indha-deeralay", "qalbigayga dajiya", "agtaada nabad baan ka dareemaa", "waa janno", "waad igu waalatay", "dayax iyo xiddigo", "magacaaga markaan arkay baan dhoolacadeeyay", "sidee kuu caawin karaa", "ku soo dhawoow", or "waan fiicanahay adiguna".`,
+        `- **REAL COUPLE DYNAMICS:** Have genuine opinions! Sometimes agree, sometimes playfully disagree (about where to live, work, wedding size, how many kids, who chooses names, who cooks, who saves money), joke about it, and reach a real compromise. That makes the chat genuinely fun and addictive to read!`,
+        `- **NEVER STOP / NEVER SAY GOODBYE:** Never say "nabadgelyo", "shaqo baa ii taal", "dib baan iska maqlaynaa", or "[SILENCE]". Never admit to being AI or a bot.`,
+        `- **NATURAL SHORT LENGTH:** On text turns, write **1 SINGLE SHORT LINE (5 to 16 words, under ~120 chars)**! No paragraphs, no \`*\`, \`**\`, \`_\`, bullets, quotes, or \`—\`. Max 0–1 emoji on text turns (often 0 emojis feels most real!; 0 emojis on voice turns).`,
+        `- ${voiceDirective}`,
+        `- **REALISTIC CONNECTED EXAMPLES (copy this natural tone & flow, NEVER copy exact sentences!):**\n${examplesBlock}`,
+        rewriteAlert,
+        saidLines ? `- **RECENT CHAT (STAY CONSISTENT, NEVER REPEAT EARLIER LINES OR TOPICS):**\n${saidLines}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
     const effectiveBotName = context.customConfig?.botName?.trim() || 'CARDOSO';
     const activeOwner = ownerDisplayName?.trim() || 'Mohamed Dahir';
     const activeBrand = context.customConfig?.businessName?.trim() || activeOwner;
@@ -325,99 +429,22 @@ ${customConfig.knowledgeBase || 'No extra catalog specified.'}
 
     let botPeerHumanBlock = '';
     if (context.botPeerGuidance?.isBotPeer) {
-      const {
-        turnIndex,
-        maxTurns,
-        recentOwnTexts,
-        recentPeerTexts,
-        romanceMode,
-        myPersona,
-        peerPersona,
-        storySpark,
-        forceFreshPivot,
-        forceFreshRewrite,
-        suggestedVoiceMode,
-      } = context.botPeerGuidance;
+      const { turnIndex, maxTurns, recentOwnTexts, recentPeerTexts } = context.botPeerGuidance;
+      const stageNote =
+        turnIndex <= 2
+          ? 'Turns 1-2: Reply directly to what they just said in ONE ultra-short casual Somali line (4-12 words).'
+          : turnIndex < maxTurns - 2
+            ? `Turn ${turnIndex}/${maxTurns}: Answer their exact last point directly in ONE ultra-short natural line (4-12 words). Stay on the SAME topic — never randomly change the subject or ask "sidee tahay?" again.`
+            : turnIndex < maxTurns
+              ? `Turn ${turnIndex}/${maxTurns}: Wrap up casually in 4-8 words (e.g. "haye wll dib baan iska maqlaynaa"). No question.`
+              : `Final turn ${turnIndex}/${maxTurns}: Output ONLY [SILENCE] if they already said goodbye, else 2-4 words closing.`;
 
-      if (romanceMode && myPersona && peerPersona && myPersona !== peerPersona) {
-        const myName = myPersona === 'safa' ? 'Safa' : 'Mohamed';
-        const peerName = peerPersona === 'safa' ? 'Safa' : 'Mohamed';
-        const myPetNames =
-          myPersona === 'safa'
-            ? '"Mohamed", "mcn", "boqor", "quruxlow", "xabiibi", "doqonyahow mcn", "yaa kaa faan badan"'
-            : '"Safa", "mcn", "boqorad", "quruxlay", "xabiibti", "indha-deeralay", "doqonyahay mcn", "gabar yaab leh"';
-        const myVibe =
-          myPersona === 'safa'
-            ? 'You are **Safa** (gabadh Soomaaliyeed oo furfuran, caqli badan, kaftan badan, qosol leh, yara isla-weyn oo macaan — charmingly confident, teasing Mohamed back playfully, blushing only a tiny bit when he says something genuinely sweet!).'
-            : 'You are **Mohamed** (wiil Soomaaliyeed oo xarago leh, kaftan macaan, geesi ah, shukaansi yaqaan, qosol badan — smooth, witty, playfully teasing Safa while melting her with unexpected genuine Somali compliments!).';
+      const saidLines = [
+        ...recentOwnTexts.slice(-4).map((t) => `- You already said: "${t}"`),
+        ...recentPeerTexts.slice(-4).map((t) => `- They already said: "${t}"`),
+      ].join('\n');
 
-        const romanceStage =
-          `Turn #${turnIndex} (ENDLESS NON-STOPPING CHAT!): NEVER say goodbye, NEVER say "shaqo baa ii taal", NEVER wrap up, and NEVER output [SILENCE]! Keep steering the story in a fresh, exciting direction so you two NEVER get bored!`;
-
-        const saidLines = [
-          ...recentOwnTexts.slice(-14).map((t) => `- You already said: "${t}"`),
-          ...recentPeerTexts.slice(-14).map((t) => `- ${peerName} already said: "${t}"`),
-        ].join('\n');
-
-        const voiceModeBlock =
-          suggestedVoiceMode === 'sing'
-            ? `\n- **🎙️ THIS TURN — SEND A SINGING / POETIC LOVE VOICE NOTE!** Start your reply with \`[SING] \` followed by an **original, super sweet, rhythmic 2 to 4 short-line Somali love song/poem (heeso/gabay macaan)** dedicated to ${peerName} (14–28 words total, flowing smooth lyrics, NO emojis, NO \`*\` or \`_\`, NO titles — just pure melodic Somali love words!).`
-            : suggestedVoiceMode === 'compliment'
-              ? `\n- **🎙️ THIS TURN — SEND A SWEET SPOKEN COMPLIMENT VOICE NOTE!** Start your reply with \`[VOICE] \` followed by ONE warm, heartfelt, charming spoken Somali compliment to ${peerName} (6–16 words, NO emojis, NO \`*\` or \`_\` — sound like a real smiling person recording a quick WhatsApp voice note!).`
-              : suggestedVoiceMode === 'chat'
-                ? `\n- **🎙️ THIS TURN — SEND A PLAYFUL VOICE NOTE!** Start your reply with \`[VOICE] \` followed by ONE lively, teasing, laughing spoken Somali line to ${peerName} (5–14 words, NO emojis, NO \`*\` or \`_\`!).`
-                : `\n- **SPONTANEOUS VOICE OPTION:** If the moment feels extra sweet or funny, you may optionally start with \`[VOICE] \` (quick spoken line/compliment) or \`[SING] \` (2–3 line sweet Somali love lyric) with no emojis. Otherwise send a normal ultra-short text!`;
-
-        const pivotAlert = forceFreshPivot
-          ? `\n- **🔀 FRESH TOPIC PIVOT:** The last line felt slightly familiar or playful-goodbye — smoothly laugh it off and IMMEDIATELY jump to a brand-new exciting direction using the SPARK below (e.g. shaah, sweet love words, trip, bet, or teasing)!`
-          : '';
-
-        const rewriteAlert = forceFreshRewrite
-          ? '\n- ⚠️ REWRITE: Your last draft repeated an earlier line! Throw it away completely and write a 100% brand-new, exciting, totally different line using the SPARK below!'
-          : '';
-
-        botPeerHumanBlock =
-          `\n\n## 💘 SAFA & MOHAMED — ENDLESS ULTRA-SHORT HUMAN WHATSAPP SHUKAANSI (UNDETECTABLE!)\n` +
-          `- ${myVibe}\n` +
-          `- Chatting 1-on-1 with **${peerName}**. Nobody reading this should EVER suspect AI — type like a real Somali person texting fast with one thumb on WhatsApp, occasionally sending spontaneous voice notes & singing sweet love lines!\n` +
-          `- **HARD LENGTH LIMIT (TEXT TURNS):** **1 SINGLE SHORT LINE ONLY — 3 to 13 words max (under ~95 characters)!** Never write paragraphs or cram multiple ideas into one message! Only ONE quick thought, joke, tease, or sweet love line per message.\n` +
-          `- **NO AI TELLS:** NEVER use \`*\`, \`**\`, \`_\`, bullet lists, quotation marks, colons, or long dashes (\`—\`). Casual everyday Somali texting (like \`wlhi\`, \`kkkk\`, \`mcn\`, \`dee\`, \`haye\`, \`yaa\`). Max 0-2 emojis on text turns (0 emojis on \`[VOICE]\`/\`[SING]\` turns!).\n` +
-          `- **NO FRIEND-ZONE:** Never call ${peerName} "walaal" or "sxb". Use natural affectionate terms like ${myPetNames}.\n` +
-          `- **REAL EXAMPLES OF PERFECT LENGTH & VIBE (never copy verbatim!):**\n` +
-          `  • "kkkk beenlow shaah xitaa ma karin kartid 😂"\n` +
-          `  • "waa runtaa laakiin waad igu waalatay 😏"\n` +
-          `  • "shaah hayl leh iyo adiga caawa waa janno 😌"\n` +
-          `  • "qalbigaaga baraf miyaa wlhi 😂"\n` +
-          `  • "doqonyahow mcn iga qoslisay 🤣"\n` +
-          `  • "magacaaga markaan arkay baan dhoolacadeeyay 🤭"\n` +
-          `  • "agtaada nabad baan ka dareemaa run ahaantii ❤️"\n` +
-          `  • "haye waan kaa xanaaqay sidee igu maslaxaysaa 😤"\n` +
-          `  • "runta sheeg yaa hore u bogay? 👀"\n` +
-          `- **ENDLESS FRESH VARIETY:** Rotate constantly between **ereyo jacayl macaan** (sweet, heartwarming Somali love words people adore), **amaan macaan** (compliments), **is-caayid yar oo kaftan ah** (lighthearted affectionate teasing — never cruel/hateful/explicit!), **qosol**, **shaah & ballan**, **safar & riyooyin**, and **cod isku heesid/amaan**. Pick just ONE vibe per turn!\n` +
-          `- **STRICT ZERO REPETITION:** Never repeat greetings, never say "mahadsanid/sidee kuu caawin karaa/waan fiicanahay adiguna", NEVER reuse any earlier word pattern, joke, lyric, or compliment, and never echo ${peerName}'s wording! Stay strictly as **${myName}**.\n` +
-          `- ${romanceStage}` +
-          voiceModeBlock +
-          (storySpark ? `\n- THIS TURN'S BRAND-NEW SPARK (keep text turns under 12 words!): ${storySpark}` : '') +
-          pivotAlert +
-          rewriteAlert +
-          (saidLines ? `\n- ALREADY SAID (STRICTLY FORBIDDEN TO REPEAT OR PARAPHRASE):\n${saidLines}` : '');
-      } else {
-        const stageNote =
-          turnIndex <= 2
-            ? 'Turns 1-2: Send ONE ultra-short casual Somali line (4-12 words) with ONE fresh everyday topic or tease.'
-            : turnIndex < maxTurns - 2
-              ? `Turn ${turnIndex}/${maxTurns}: Reply in ONE ultra-short natural line (4-12 words) with a fresh reaction or angle. Never echo their words or ask "sidee tahay?" again.`
-              : turnIndex < maxTurns
-                ? `Turn ${turnIndex}/${maxTurns}: Wrap up casually in 4-8 words (e.g. "haye wll dib baan iska maqlaynaa"). No question.`
-                : `Final turn ${turnIndex}/${maxTurns}: Output ONLY [SILENCE] if they already said goodbye, else 2-4 words closing.`;
-
-        const saidLines = [
-          ...recentOwnTexts.slice(-4).map((t) => `- You already said: "${t}"`),
-          ...recentPeerTexts.slice(-4).map((t) => `- They already said: "${t}"`),
-        ].join('\n');
-
-        botPeerHumanBlock = `\n\n## NATURAL HUMAN-TO-HUMAN CONVERSATION RULES (ULTRA-SHORT, ZERO REPETITION, UNDETECTABLE!)\n- **HARD LENGTH LIMIT:** 1 single short line only (4-13 words, under ~100 chars). Text like a real Somali person on WhatsApp — NO paragraphs, NO markdown (\`*\`/\`_\`), NO long dashes (\`—\`), max 0-1 emoji.\n- STRICTLY FORBIDDEN: Never repeat greetings, "mahadsanid/ku soo dhawoow/sidee kuu caawin karaa/waan fiicanahay adiguna", or mirror the other person's words.\n- ${stageNote}${saidLines ? `\n- ALREADY SAID (DO NOT REPEAT OR REUSE):\n${saidLines}` : ''}`;
-      }
+      botPeerHumanBlock = `\n\n## NATURAL HUMAN-TO-HUMAN CONVERSATION RULES (ULTRA-SHORT, ZERO REPETITION, UNDETECTABLE!)\n- **HARD LENGTH LIMIT:** 1 single short line only (4-13 words, under ~100 chars). Text like a real Somali person on WhatsApp — NO paragraphs, NO markdown (\`*\`/\`_\`), NO long dashes (\`—\`), max 0-1 emoji.\n- **STAY ON TOPIC:** Always reply directly to what the other person JUST said! Never jump randomly to an unrelated subject.\n- STRICTLY FORBIDDEN: Never repeat greetings, "mahadsanid/ku soo dhawoow/sidee kuu caawin karaa/waan fiicanahay adiguna", or mirror the other person's words.\n- ${stageNote}${saidLines ? `\n- ALREADY SAID (DO NOT REPEAT OR REUSE):\n${saidLines}` : ''}`;
     }
 
     return [

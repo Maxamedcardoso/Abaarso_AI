@@ -14,7 +14,7 @@ import { PhotoEditorService } from '../services/photo-editor.service.js';
 import { VoiceReplyService } from '../services/voice-reply.service.js';
 import { ResponseCacheService } from '../services/response-cache.service.js';
 import { EmotionDetector } from './emotion-detector.js';
-import { detectInstantGreetingReply, polishSomaliReply, sanitizeGenderedSomaliReply } from './somali-dictionary.js';
+import { detectInstantGreetingReply, enforceRomanceGenderSomali, polishSomaliReply, sanitizeGenderedSomaliReply } from './somali-dictionary.js';
 import { evaluateNaturalSilence, detectMoneyRequestReply } from './conversation-filter.js';
 import { SQLiteStudentMemory } from '../memory/sqlite-memory.js';
 import { BroadcastService, broadcastService } from '../services/broadcast.service.js';
@@ -261,7 +261,8 @@ export class StudentAdvisorEngine {
       'mohamed';
 
     // 3c. Fetch recent isolated conversation history early so silence & greeting closure are context-aware
-    const storedHistory = await this.memory.getConversationHistory(student.studentId, 14);
+    // Fetch deeper history (20 turns) in Safa & Mohamed romance mode so their story stays 100% connected!
+    const storedHistory = await this.memory.getConversationHistory(student.studentId, isRomanceBotChat ? 20 : 14);
     const lastBotMsgObj = [...storedHistory].reverse().find((m) => m.role === 'model');
     const lastBotMessage = lastBotMsgObj?.content;
 
@@ -779,14 +780,22 @@ export class StudentAdvisorEngine {
       }
     }
 
-    // 6. Map isolated conversation history fetched above (max 14 turns for context)
-    const aiHistory: ConversationMessage[] = storedHistory.map(m => ({
-      role: m.role,
-      content: m.content,
-    }));
+    // 6. Map isolated conversation history fetched above (strip error banners & raw placeholder voice stubs in romance mode)
+    const aiHistory: ConversationMessage[] = storedHistory
+      .filter((m) => {
+        if (!m.content || !m.content.trim()) return false;
+        if (isRomanceBotChat && /^🎙️?\s*\[(?:View Once )?Voice Note\]$/i.test(m.content.trim())) return false;
+        if (isRomanceBotChat && /(?:CARDOSO AI Error|Zero-Cost Safeguard|API key is missing)/i.test(m.content)) return false;
+        return true;
+      })
+      .map(m => ({
+        role: m.role,
+        content: m.content,
+      }));
 
     // 7. Handle pure greeting intent — ultra-short natural everyday WhatsApp replies
-    if (intentResult.intent === 'greeting') {
+    // Skip canned robotic greeting replies during bot-to-bot chats so Safa & Mohamed stay 100% in character & connected!
+    if (intentResult.intent === 'greeting' && !input.botPeerGuidance?.isBotPeer) {
       const clean = content.toLowerCase().trim();
       const pick = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
       let greetingReply: string;
@@ -817,7 +826,7 @@ export class StudentAdvisorEngine {
 
     // 7.5. Handle Creator / Author inquiry — natural & concise WhatsApp reply in user's language
     // In stealth human group tag mode (no @cardoso), never break character with a bot creator bio!
-    if (intentResult.intent === 'creator' && !(isGroup && input.isDirectGroupTag)) {
+    if (intentResult.intent === 'creator' && !(isGroup && input.isDirectGroupTag) && !input.botPeerGuidance?.isBotPeer) {
       if (lang === 'so') {
         const isLocationQuery = /(halkee|meelkee|halkuu|xaggee|xagguu)/i.test(content);
         const creatorReply = isLocationQuery
@@ -887,7 +896,7 @@ export class StudentAdvisorEngine {
 
     // 8. Handle Help command — reply in user's language
     // In stealth human group tag mode (no @cardoso), never dump a bot command menu into a group!
-    if (intentResult.intent === 'help' && !(isGroup && input.isDirectGroupTag)) {
+    if (intentResult.intent === 'help' && !(isGroup && input.isDirectGroupTag) && !input.botPeerGuidance?.isBotPeer) {
       if (lang === 'so') {
         const helpText = `*🌟 CARDOSO AI — La-Taliyahaaga Caqliga*\nWaxaad i weydiin kartaa wax kasta — xoriyad buuxda!\n• Su'aalo, talo, sharaxaad mawduuc kasta ah.\n• Sayniska, xisaabta, taariikhda, diinta, teknoolajiyada, caafimaadka, xiriirka, iwm.\n• 🎙️ Codadka, 🖼️ Sawirrada (eegista & qurxinta/edit-ka sawirrada), iyo 📄 Dukumentiyada — waan akhriyaa oo waxaan kuu qurxiyaa sawirrada!\n• 🌐 Baadhi tooska ah wararka, cayaaraha, sarifka lacagta, iwm.\n• ⏰ Xasuusin-dejin (dheh "i xasuusi 30 daqiiqo gudahood").\n• Af-Soomaali, Ingiriis, Carabi — waxaan kuu qabsadaa.\n\n*Awaamiirta:*\n• \`!tirtir\` ama \`!clear\` — Si aad u tirtirto dhammaan xogtaada wada-hadalka.`;
         return { replyText: helpText, studentId: student.studentId, intent: 'help', language: lang, latencyMs: Date.now() - startTime };
@@ -915,7 +924,7 @@ export class StudentAdvisorEngine {
     const profileUpdates: { firstName?: string; interests?: string; occupation?: string } = {};
     let currentStudent = student;
 
-    if (detectedName && detectedName !== student.firstName) {
+    if (detectedName && detectedName !== student.firstName && !isRomanceBotChat) {
       profileUpdates.firstName = detectedName;
       // Also update the user's real name in the broadcast contacts list
       if (!isGroup) {
@@ -990,13 +999,22 @@ export class StudentAdvisorEngine {
       recentPhrases = this.memory.getRecentPhrases(chatId, 12);
     }
 
+    const effectivePromptUserName =
+      isRomanceBotChat && input.botPeerGuidance?.peerPersona
+        ? (input.botPeerGuidance.peerPersona === 'safa' ? 'Safa' : 'Mohamed')
+        : effectiveUserName;
+    const effectivePromptGender: 'male' | 'female' | 'unknown' =
+      isRomanceBotChat && input.botPeerGuidance?.peerPersona
+        ? (input.botPeerGuidance.peerPersona === 'safa' ? 'female' : 'male')
+        : detectedGender;
+
     const systemInstruction = PromptBuilder.buildSystemInstruction({
-      detectedLanguage: lang,
+      detectedLanguage: isRomanceBotChat ? 'so' : lang,
       isGroupChat: isGroup,
       isDirectGroupTag: Boolean(input.isDirectGroupTag),
-      userName: effectiveUserName,
-      savedContactName,
-      userGender: detectedGender,
+      userName: effectivePromptUserName,
+      savedContactName: isRomanceBotChat ? undefined : savedContactName,
+      userGender: effectivePromptGender,
       userInterests: currentStudent.interests,
       userOccupation: currentStudent.occupation,
       isReturningUser: isReturning || storedHistory.length > 0,
@@ -1019,8 +1037,8 @@ export class StudentAdvisorEngine {
     // 10. Preserve user's raw everyday texting vibe (slang, typos, multi-line bursts) so AI matches their energy naturally!
     let enrichedPrompt = PromptBuilder.enrichUserPrompt(
       content,
-      lang,
-      customConfig?.knowledgeBase || ''
+      isRomanceBotChat ? 'so' : lang,
+      isRomanceBotChat ? '' : (customConfig?.knowledgeBase || '')
     );
     if (isGroup && input.quotedText && input.quotedText.trim()) {
       enrichedPrompt = `[Group context — message being replied to: "${input.quotedText.trim().slice(0, 220)}"]\n${enrichedPrompt}`;
@@ -1029,14 +1047,24 @@ export class StudentAdvisorEngine {
       enrichedPrompt = `[Note: The user sent these lines together in one quick burst — reply naturally once to the whole thought.]\n${enrichedPrompt}`;
     }
 
+    const romanceMyName = input.botPeerGuidance?.myPersona === 'safa' ? 'Safa' : 'Mohamed';
+    const romancePeerName = input.botPeerGuidance?.peerPersona === 'safa' ? 'Safa' : 'Mohamed';
+    const romanceGenderCue =
+      input.botPeerGuidance?.myPersona === 'mohamed'
+        ? 'You are Mohamed (MAN) replying to Safa (WOMAN) — use feminine words (macaanto/quruxlay/doqonyahay/beenlay), NEVER doqonoow/doqonyahow/beenlow/mcn!'
+        : 'You are Safa (WOMAN) replying to Mohamed (MAN) — use masculine words (macaanow/quruxlow/doqonyahow/beenlow), NEVER doqonyahay/macaanto/beenlay/mcn!';
+    const isRawAudioPlaceholder = Boolean(media?.type === 'audio' && /^🎙️?\s*\[(?:View Once )?Voice Note\]$/i.test(content.trim()));
+
     // Spoken Voice Note Natural & Proportional Guidance:
     if (wantsVoice) {
       if (isRomanceBotChat && romanceSuggestedVoice === 'sing') {
-        enrichedPrompt = `[🎙️ SINGING / POETIC LOVE VOICE NOTE]: Start with [SING] then write an original, sweet, rhythmic 2-3 short-line Somali love lyric/poem (14-28 words, NO emojis, NO markdown, NO intro text) so it sounds soulful and melodic as a voice note.\n\n${enrichedPrompt}`;
+        enrichedPrompt = `[${romanceMyName} -> ${romancePeerName} | SINGING VOICE NOTE]: First react directly in 2-4 words to what ${romancePeerName} JUST said, then write [SING] + an original, sweet, rhythmic 2-line Somali love lyric (14-26 words, NO emojis, NO markdown, NO "mcn"). Start your ENTIRE reply with [SING]. ${romanceGenderCue}\n${romancePeerName}: ${enrichedPrompt}`;
       } else if (isRomanceBotChat && romanceSuggestedVoice === 'compliment') {
-        enrichedPrompt = `[🎙️ SWEET COMPLIMENT VOICE NOTE]: Start with [VOICE] then say ONE warm, heartfelt, smiling Somali compliment (6-16 words, NO emojis, NO markdown).\n\n${enrichedPrompt}`;
+        enrichedPrompt = `[${romanceMyName} -> ${romancePeerName} | COMPLIMENT VOICE NOTE]: Start with [VOICE] then answer ${romancePeerName}'s EXACT message below with ONE warm, heartfelt spoken Somali compliment (7-16 words, NO emojis, NO markdown, full words — never "mcn"). ${romanceGenderCue}\n${romancePeerName}: ${enrichedPrompt}`;
+      } else if (isRomanceBotChat) {
+        enrichedPrompt = `[${romanceMyName} -> ${romancePeerName} | QUICK VOICE REPLY]: Start with [VOICE] then directly answer ${romancePeerName}'s EXACT message below in ONE lively, teasing spoken Somali sentence (6-14 words, NO emojis, NO markdown, never "mcn"). ${romanceGenderCue}\n${romancePeerName}: ${enrichedPrompt}`;
       } else if (input.botPeerGuidance?.isBotPeer) {
-        enrichedPrompt = `[🎙️ QUICK VOICE REPLY]: Reply in ONE ultra-short, natural spoken Somali sentence (5-13 words max, 3-6 seconds, no emojis/markdown) — sound 100% like a real person sending a quick voice note.\n\n${enrichedPrompt}`;
+        enrichedPrompt = `[🎙️ QUICK VOICE REPLY]: Reply directly to what they just said in ONE ultra-short, natural spoken Somali sentence (5-13 words max, 3-6 seconds, no emojis/markdown).\n\n${enrichedPrompt}`;
       } else {
         enrichedPrompt = `[🎙️ SPOKEN VOICE NOTE MODE — NATURAL & PROPORTIONAL DIRECTIVE]:
 The user is listening to your answer as a SPOKEN AUDIO VOICE NOTE on WhatsApp.
@@ -1050,15 +1078,21 @@ The user is listening to your answer as a SPOKEN AUDIO VOICE NOTE on WhatsApp.
 
 ${enrichedPrompt}`;
       }
+    } else if (isRomanceBotChat) {
+      const pivotTag = input.botPeerGuidance?.forceFreshPivot ? ' Briefly react first, then pivot smoothly to the new spark.' : ' STAY ON THIS EXACT TOPIC — do NOT jump to a random unrelated subject!';
+      enrichedPrompt = `[${romanceMyName} -> ${romancePeerName} | ANSWER DIRECTLY]: Read ${romancePeerName}'s exact words below and reply DIRECTLY to them in ONE ultra-short Somali line (4-14 words, NO markdown, NO "—").${pivotTag} ${romanceGenderCue}\n${romancePeerName}: ${enrichedPrompt}`;
     } else if (input.botPeerGuidance?.isBotPeer) {
-      const pivotTag = input.botPeerGuidance.forceFreshPivot ? ' PIVOT to a brand-new exciting topic!' : '';
-      const voiceHint = isRomanceBotChat ? ' (Or optionally prefix [VOICE]/[SING] to drop a spontaneous sweet voice note with no emojis.)' : '';
-      enrichedPrompt = `[Reply in ONE ultra-short real Somali WhatsApp line: 3-13 words max, under 95 chars, NO paragraphs, NO markdown, NO "—".${pivotTag}${voiceHint}]\n${enrichedPrompt}`;
+      enrichedPrompt = `[Reply DIRECTLY to what they just said in ONE ultra-short Somali WhatsApp line: 4-13 words max, under 95 chars, NO paragraphs, NO markdown, NO "—"]\n${enrichedPrompt}`;
     }
 
     // Audio Understanding Enhancement (Normal & View-Once / One-Click 1️⃣ Voice Notes):
     // If incoming message contains an audio voice note, instruct Gemini with high-accuracy speech comprehension.
-    if (media?.type === 'audio') {
+    if (media?.type === 'audio' && isRomanceBotChat) {
+      if (isRawAudioPlaceholder) {
+        enrichedPrompt = `[🎧 ${romancePeerName} sent you a Somali voice note! Listen carefully to every word ${romancePeerName} actually says/sings, reply directly to THAT exact message, and at the very end append: <!-- transcript: exact words ${romancePeerName} said -->]\n${enrichedPrompt}`;
+      }
+      // If we already recovered the exact same-server spoken transcript into `content`, Gemini has both the crisp text and audio without a bulky override block!
+    } else if (media?.type === 'audio') {
       const viewOnceNote = media.isViewOnce ? ' (sent as a WhatsApp View-Once / One-Click 1️⃣ Voice Note)' : '';
       enrichedPrompt = `[🎧 HIGH-ACCURACY VOICE NOTE COMPREHENSION DIRECTIVE${viewOnceNote}]:
 You are listening directly to an authentic human voice message (spoken audio)${viewOnceNote}.
@@ -1270,7 +1304,7 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       !media &&
       (/[?؟]/.test(content) || content.trim().length >= 16);
 
-    if (isExactSilenceToken && !userAskedRealQuestion) {
+    if (isExactSilenceToken && !userAskedRealQuestion && !isRomanceBotChat) {
       aiResult.text = '[SILENCE]';
     } else {
       if (aiResult.text.includes('[SILENCE]')) {
@@ -1278,17 +1312,24 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
       }
       if (!aiResult.text.trim()) {
         // Safety fallback if a thinking model mistakenly emitted only [SILENCE] to a real DM question
-        const fallbackVoc = detectedGender === 'female' ? 'abaayo' : detectedGender === 'male' ? 'sxb' : 'walaal';
-        aiResult.text = lang === 'en' ? 'Hey, tell me what is up?' : `Haye ${fallbackVoc}, bal ii sheeg waxa jira?`;
+        if (isRomanceBotChat && input.botPeerGuidance?.myPersona) {
+          aiResult.text =
+            input.botPeerGuidance.myPersona === 'mohamed'
+              ? 'haye macaanto bal ii wad maxaad damacsanayd? 😌'
+              : 'haye macaanow maxaa kaa aamusiiyay? 😏';
+        } else {
+          const fallbackVoc = detectedGender === 'female' ? 'abaayo' : detectedGender === 'male' ? 'sxb' : 'walaal';
+          aiResult.text = lang === 'en' ? 'Hey, tell me what is up?' : `Haye ${fallbackVoc}, bal ii sheeg waxa jira?`;
+        }
       }
-      if (lang === 'so' || lang === 'mixed' || lang === 'other') {
-        // Polish Somali / mixed replies & strictly block "ninyahow"/"niyow" and gender-mismatched vocatives!
-        const effectiveGender =
-          isRomanceBotChat && input.botPeerGuidance?.peerPersona
-            ? (input.botPeerGuidance.peerPersona === 'safa' ? 'female' : 'male')
-            : detectedGender;
+      if (isRomanceBotChat && input.botPeerGuidance?.myPersona) {
+        // Always enforce exact Somali gender agreement & polish in Safa <-> Mohamed mode (even on short 3-word lines!)
         aiResult.text = polishSomaliReply(aiResult.text);
-        aiResult.text = sanitizeGenderedSomaliReply(aiResult.text, effectiveGender);
+        aiResult.text = enforceRomanceGenderSomali(aiResult.text, input.botPeerGuidance.myPersona);
+      } else if (lang === 'so' || lang === 'mixed' || lang === 'other') {
+        // Polish Somali / mixed replies & strictly block "ninyahow"/"niyow" and gender-mismatched vocatives!
+        aiResult.text = polishSomaliReply(aiResult.text);
+        aiResult.text = sanitizeGenderedSomaliReply(aiResult.text, detectedGender);
       }
       // Enforce crisp brevity WITHOUT starving Gemini's thinking budget!
       if (input.botPeerGuidance?.isBotPeer && !aiResult.text.includes('```')) {
@@ -1305,15 +1346,15 @@ You are looking directly at a ${mediaLabel}${viewOnceTag} sent by the user on Wh
             .replace(/\s+/g, ' ')
             .replace(/^["'“”]+|["'“”]+$/g, '')
             .trim();
-          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(lyricClean, 230, 34);
+          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(lyricClean, 240, 36);
         } else if (isSpokenRomanceVoice) {
           const spokenClean = aiResult.text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
-          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(spokenClean, 135, 20);
+          aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(spokenClean, 145, 22);
         } else {
-          // Text turns: ultra-short 1-line human WhatsApp texting (88–116 chars, 12–15 words)
+          // Text turns: ultra-short 1-line human WhatsApp texting with just enough room to answer coherently (98–128 chars, 13–17 words)
           const turnIdx = input.botPeerGuidance.turnIndex || 1;
-          const maxChars = isRomanceBotChat ? (turnIdx % 3 === 0 ? 88 : turnIdx % 2 === 0 ? 104 : 116) : 115;
-          const maxWords = isRomanceBotChat ? (turnIdx % 3 === 0 ? 12 : 15) : 15;
+          const maxChars = isRomanceBotChat ? (turnIdx % 3 === 0 ? 102 : turnIdx % 2 === 0 ? 116 : 128) : 120;
+          const maxWords = isRomanceBotChat ? (turnIdx % 3 === 0 ? 14 : 17) : 16;
           aiResult.text = StudentAdvisorEngine.enforceBotPeerHumanBrevity(aiResult.text, maxChars, maxWords);
         }
       } else {

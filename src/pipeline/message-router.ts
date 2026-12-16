@@ -997,6 +997,12 @@ SHURUUCDA DUGSIIYA:
         }
         // Use consistent server wall-clock when live burst debounce is active so phone/WhatsApp
         // second-rounded rawTimestamp skew NEVER causes false ping-pong mutes on real humans!
+        const localPeerTidForPair = isPeerBotConversation
+          ? botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, message.senderId, message.senderPhone, message.chatId)
+          : undefined;
+        const romancePairKey = localPeerTidForPair
+          ? [this.tenantId, localPeerTidForPair].sort().join('::')
+          : undefined;
         const turnNow = this.resolveBurstWindowMs(transport) > 0 ? Date.now() : (message.rawTimestamp || Date.now());
         const pingPongCheck = this.pingPongGuard.checkIncomingTurn(message.chatId, turnNow, {
           text,
@@ -1005,6 +1011,7 @@ SHURUUCDA DUGSIIYA:
           isBotPeer: isPeerBotConversation,
           mySpeaker,
           peerSpeaker,
+          pairKey: romancePairKey,
         });
         if (pingPongCheck.blocked) {
           console.log(`🛡️ [BotPeerGuard:${this.tenantId}] ${pingPongCheck.reason} (${message.chatId})`);
@@ -3398,14 +3405,32 @@ SHURUUCDA DUGSIIYA:
         const mySpk = VoiceReplyService.getDefaultSpeaker(this.tenantId);
         const defaultOpener =
           mySpk === 'safa'
-            ? 'hee mohamed maanta ma iga cabsatay? 😏😂'
-            : 'hee safa maanta xagee ku maqnayd mcn? 😌';
+            ? 'hee mohamed maanta ma mashquulsanayd mise waad i ilowday? 😏'
+            : 'hee safa maanta xagee ku maqnayd, maalintaadu sidee ahayd?';
         const opener = (romanceStartMatch[2] || '').trim() || defaultOpener;
         botPeerRegistry.setBotToBotChatEnabled(this.tenantId, true);
         if (this.memory?.saveBotConfig) await this.memory.saveBotConfig({ botToBotChat: true });
         this.pingPongGuard.resetChat(targetJid);
+        const startPeerTid = botPeerRegistry.getOtherLocalBotTenantId(this.tenantId, targetJid, romanceStartMatch[1]);
+        if (startPeerTid) {
+          botPeerRegistry.resetSharedRomanceChapter([this.tenantId, startPeerTid].sort().join('::'));
+        }
         await transport.sendMessage(targetJid, opener);
         this.pingPongGuard.recordBotReply(targetJid, Date.now(), { text: opener, isVoice: false });
+        // Persist opener into SQLite conversation history so the first reply is 100% connected to what we asked!
+        if (this.memory) {
+          try {
+            const peerStu = await this.memory.getOrCreateStudent(targetJid);
+            await this.memory.saveMessage({
+              studentId: peerStu.studentId,
+              chatId: targetJid,
+              role: 'model',
+              content: opener,
+              languageDetected: 'so',
+              timestamp: Date.now(),
+            });
+          } catch {}
+        }
         await transport.sendMessage(
           message.chatId,
           `💘 *Sheekada Safa & Mohamed (Aan Istaagayn + Cod & Hees!) waa la bilaabay* \`${targetJid}\`!\n` +
@@ -3425,6 +3450,19 @@ SHURUUCDA DUGSIIYA:
         this.pingPongGuard.resetChat(targetJid);
         await transport.sendMessage(targetJid, opener);
         this.pingPongGuard.recordBotReply(targetJid, Date.now(), { text: opener, isVoice: false });
+        if (this.memory) {
+          try {
+            const peerStu = await this.memory.getOrCreateStudent(targetJid);
+            await this.memory.saveMessage({
+              studentId: peerStu.studentId,
+              chatId: targetJid,
+              role: 'model',
+              content: opener,
+              languageDetected: 'so',
+              timestamp: Date.now(),
+            });
+          } catch {}
+        }
         await transport.sendMessage(
           message.chatId,
           `💬 *Sheeko Dabiici ah ayaa loo bilaabay* \`${targetJid}\`!\n• Fariinta koowaad: _"${opener}"_\n• _Haddii mid yahay **Safa** midna **Mohamed**, si toos ah ayay isku shukaansanayaan, isku amaanayaan, isku kaftamayaan, u qoslayaan (0% celcelin)!_`,
@@ -4967,6 +5005,24 @@ SHURUUCDA DUGSIIYA:
     const whatsappContext = await this.buildWhatsAppLiveContext(message, transport);
 
     // 7. Process message through Advisor Engine (pass media attachment + live WhatsApp context if present)
+    // For same-server bot-to-bot voice notes, recover the exact spoken transcript so the receiving bot
+    // understands 100% of what the other bot just said/sang and replies coherently without mishearing!
+    if (
+      isPeerBotConversation &&
+      (message as any).media?.type === 'audio' &&
+      /^🎙️?\s*\[(?:View Once )?Voice Note\]$/i.test(queryText.trim())
+    ) {
+      const recoveredSpoken = botPeerRegistry.consumeRecentSpokenVoice(
+        this.tenantId,
+        message.senderId,
+        message.senderPhone,
+        message.chatId
+      );
+      if (recoveredSpoken) {
+        queryText = recoveredSpoken;
+      }
+    }
+
     const advisorResult = await this.engine.processMessage({
       rawSenderId: message.senderId,
       chatId: message.chatId,
@@ -5161,6 +5217,9 @@ SHURUUCDA DUGSIIYA:
       senderId: message.senderId,
       isVoice: advisorResult.replyMedia?.type === 'audio',
     });
+    if (advisorResult.replyMedia?.type === 'audio' && advisorResult.replyText) {
+      botPeerRegistry.recordRecentSpokenVoice(this.tenantId, message.chatId, advisorResult.replyText);
+    }
     console.log(`✅ [Router:${this.tenantId}] Jawaabtii si guul leh ayaa loogu diray WhatsApp!`);
 
     return { handled: true };
